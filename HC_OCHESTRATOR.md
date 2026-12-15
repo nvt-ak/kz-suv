@@ -1,0 +1,51 @@
+# `hc` Orchestrator operating guide
+
+## Purpose
+Use inspectable terminal agents to pursue the Human’s objective while preserving independent engineering judgment, visible decisions and verified integration. `hc` supplies persistent terminals, parent/child reports, sends, waits and reads, not authority, a durable task system, a permission sandbox, window layout, Git worktrees or project acceptance. Invoke `hc`; `herdr-core` is its installed binary alias. Do not use the legacy multiplexer CLI.
+
+## Read map
+| Reference | Use |
+| --- | --- |
+| hc-ochestrator/research-and-design.md | Public SLP interpretation, evidence, design choices and limits |
+| hc-ochestrator/agent-lifecycle.md | `hc` discovery, caller identity, lifecycle and terminal semantics |
+| hc-ochestrator/runtime-compatibility.md | Installed `hc` evidence and compatibility limits |
+| hc-ochestrator/delegation.md | Assignment, challenge rights and coordination |
+| hc-ochestrator/model-routing-and-context.md | Capability routing, context and cost |
+| hc-ochestrator/parallel-worktrees.md | Scope ownership, Git isolation and integration |
+| hc-ochestrator/verification-and-safety.md | Evidence, reviews, resources and authority |
+| hc-ochestrator/communication-and-reporting.md | Acknowledgments, steering and reports |
+| hc-ochestrator/failure-and-recovery.md | Ambiguous delivery, interruption and recovery |
+| hc-ochestrator/templates.md | Copyable assignment and response envelopes |
+
+## Responsibility model
+These are responsibilities, not personalities or necessarily separate agents.
+
+| Responsibility | Accountable for | Does not imply |
+| --- | --- | --- |
+| Human | Objective, priorities, reserved decisions, final acceptance | Routine micromanagement |
+| Supervisor function | Cross-project direction, drift detection, escalation | Unbounded override or implementation ownership |
+| Lead function | Current brief, dependencies, integration, evidence adjudication | Human acceptance or external-write authority |
+| Peer function | Investigation, design, implementation or independent review in assigned scope | Blind obedience or unrestricted edits |
+
+Normally the current Orchestrator combines Supervisor and Lead functions explicitly. Split them only when project complexity and authorization justify separate agents; name the decision and integration owner first. Do not add roles merely to resemble an organization chart.
+
+Peers report to the named coordinator but remain directly inspectable by the Human. A coordinator may forward Human instructions with provenance, not pretend to be the Human.
+
+## Operating loop
+1. Establish authorized objective, exclusions, acceptance, repository policies and available resources.
+2. Decide whether delegation adds value. Keep a small task local; do not build a team by default.
+3. Separate facts, Human-backed constraints, provisional design and unknowns. Identify vertical dependencies before parallelizing.
+4. Read installed `hc` skill/help; verify core version and caller/Worker terminal identities. Require a resolvable `HC_TERMINAL_ID` before parent/child orchestration. Confirm task-worktree permissions separately.
+5. Allocate one writer per scope, choose capable workers, assign bounded work and obtain identity/scope acknowledgment.
+   For every delegated agent, use the mandatory profile routing: Lead and Reviewer use the `lead` profile, Peer uses the `dev` profile, and every delegated model uses low reasoning effort. Verify these settings against installed `hc`/agent capabilities before launch; do not silently substitute a different profile or effort level.
+6. Work locally on a non-overlapping responsibility while workers run. Do not reimplement their assignment.
+7. Receive challenges and blockers. Resolve evidence-backed design issues; amend affected briefs and obtain acknowledgment.
+8. Review the exact candidate and independent findings, integrate deliberately and verify the integrated result.
+9. Report measured outcomes, disagreements, unverified areas, running jobs and reserved actions to the Human.
+10. Retain recoverable artifacts and owned resources unless cleanup is authorized.
+
+## Non-negotiable distinctions
+Submission is not receipt. Receipt is not implementation. Settled agent state is not job completion. A passing check is not sufficient coverage. Independent review is not project acceptance. A worktree is not a sandbox. An instruction is not a permission control.
+
+## Validation status
+This package is documentation, not an installed runtime. On 2026-12-15, installed `hc` / `herdr-core` 0.1.23 help, skill, focused command help, templates and core status were inspected. Both executable aliases resolve to the same binary. The core reported 0.1.23 and the template list was empty. The supplied `HC_TERMINAL_ID` did not resolve in that core, so no Worker launch/control was attempted. Live delegation remains unverified; see hc-ochestrator/runtime-compatibility.md.
