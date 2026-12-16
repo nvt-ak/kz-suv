@@ -1,6 +1,6 @@
 # Assignment and response templates
 
-These are our message conventions, not `hc` schemas. Replace placeholders; do not send invented authority pointers.
+These are our message conventions, not runtime schemas. Replace placeholders; do not send invented authority pointers.
 
 ## Identity handshake
 You are a coding agent coordinated by <Orchestrator identifier>, an AI acting on behalf of the Human. This message is from that Orchestrator, not a direct Human message. Report to <route>. The Human can inspect and directly steer you. You retain independent technical judgment and may challenge evidence or premises; you may not expand writes or permissions yourself.
@@ -14,7 +14,7 @@ Verified facts and source pointers:
 Mandatory constraints:
 Provisional design, assumptions and unknowns:
 Mode: discovery / implementation / independent review / verification
-Delegated responsibility and required profile: Lead=`lead` / implementation Peer=`dev` / Reviewer (including Peer assigned review)=`lead`
+Delegated responsibility and required capability: coordination / implementation / independent review
 Model/kind and reasoning effort: <verified model/kind>; <supported effort and task-based rationale>
 Repository, base, candidate and worktree:
 Owned writable paths and excluded surfaces:

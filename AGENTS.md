@@ -8,9 +8,9 @@ Do not install skills or modify parent-workspace instructions, global Codex inst
 
 ## Entry point
 
-Read [HC_OCHESTRATOR.md](HC_OCHESTRATOR.md) before any `hc` orchestration. It is the operating entry point; its read map identifies the authoritative reference for each procedure. Load only the references relevant to the task. Preserve the historical spelling `ochestrator` in paths.
+Read [HC_OCHESTRATOR.md](HC_OCHESTRATOR.md) before any orchestration. It is the operating entry point; its read map identifies the authoritative reference for each procedure. Load only the references relevant to the task. Preserve the historical spelling `ochestrator` in paths.
 
-Researching or editing these instructions does not authorize launching Workers. Delegation requires explicit Human authorization. When authorized, use `hc` exclusively for persistent terminal and agent operations; verify installed capabilities and caller identity as described in `hc-ochestrator/agent-lifecycle.md`. Do not silently substitute another runtime. Without delegation authorization, work locally within the permitted scope.
+Researching or editing these instructions does not authorize launching Workers. Delegation requires explicit Human authorization. When authorized, use Herdr-first visible delegation subject to the capability and identity gates in `hc-ochestrator/agent-lifecycle.md`. No Herdr adapter or live runtime is currently validated; do not claim automatic pane delegation works. A blocked delegation does not authorize local implementation or a runtime substitution: report the blocker and obtain Human direction. Without delegation authorization, static research and documentation within the permitted scope remain possible; implementation requires applicable authorization.
 
 ## Invariants
 

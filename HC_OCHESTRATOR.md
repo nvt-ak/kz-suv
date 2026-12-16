@@ -1,14 +1,14 @@
-# `hc` Orchestrator operating guide
+# Herdr-first supervisor operating guide
 
 ## Purpose
-Use inspectable terminal agents to pursue the Human’s objective while preserving independent engineering judgment, visible decisions and verified integration. `hc` supplies persistent terminals, parent/child reports, sends, waits and reads, not authority, a durable task system, a permission sandbox, window layout, Git worktrees or project acceptance. Invoke `hc`; `herdr-core` is its installed binary alias. Do not use the legacy multiplexer CLI.
+Use inspectable terminal agents to pursue the Human’s objective while preserving independent engineering judgment, visible decisions and verified integration. Herdr is the preferred terminal mechanism, not a source of authority, a permission sandbox, a worktree manager or acceptance. The intended workflow creates a visible sibling pane in the current tab and requested cwd without stealing focus, or reuses an explicitly selected, identity-checked available worker. This is a target contract, not currently verified operational support: the concrete Herdr adapter and live runtime validation remain blocked. Do not claim auto-split works or silently fall back to another mechanism.
 
 ## Read map
 | Reference | Use |
 | --- | --- |
 | hc-ochestrator/research-and-design.md | Public SLP interpretation, evidence, design choices and limits |
-| hc-ochestrator/agent-lifecycle.md | `hc` discovery, caller identity, lifecycle and terminal semantics |
-| hc-ochestrator/runtime-compatibility.md | Installed `hc` evidence and compatibility limits |
+| hc-ochestrator/agent-lifecycle.md | Herdr discovery, caller identity, lifecycle and terminal semantics |
+| hc-ochestrator/runtime-compatibility.md | Runtime capability records and compatibility limits |
 | hc-ochestrator/delegation.md | Assignment, challenge rights and coordination |
 | hc-ochestrator/model-routing-and-context.md | Capability routing, context and cost |
 | hc-ochestrator/parallel-worktrees.md | Scope ownership, Git isolation and integration |
@@ -33,11 +33,11 @@ Peers report to the named coordinator but remain directly inspectable by the Hum
 
 ## Operating loop
 1. Establish authorized objective, exclusions, acceptance, repository policies and available resources.
-2. Decide whether delegation adds value. Keep a small task local; do not build a team by default.
+2. Decompose the work and identify authorized delegation. Do not build a team by default; local implementation requires explicit Human direction.
 3. Separate facts, Human-backed constraints, provisional design and unknowns. Identify vertical dependencies before parallelizing.
-4. Read installed `hc` skill/help; verify core version and caller/Worker terminal identities. Require a resolvable `HC_TERMINAL_ID` before parent/child orchestration. Confirm task-worktree permissions separately.
-5. Allocate one writer per scope, choose capable workers, assign bounded work and obtain identity/scope acknowledgment. Apply the profile precedence and task-based reasoning-effort policy in `hc-ochestrator/model-routing-and-context.md`; do not duplicate or infer routing rules here.
-6. Work locally on a non-overlapping responsibility while workers run. Do not reimplement their assignment.
+4. Discover installed Herdr capabilities and verify caller and worker identities as described in agent-lifecycle.md; block when unverified. Confirm task-worktree permissions separately.
+5. Allocate one writer per scope, choose capable workers, assign bounded work and obtain identity/scope acknowledgment. Apply the capability and task-based reasoning-effort policy in `hc-ochestrator/model-routing-and-context.md`; do not duplicate or infer routing rules here.
+6. Monitor and review without reimplementing worker assignments. Local implementation requires explicit Human direction.
 7. Receive challenges and blockers. Resolve evidence-backed design issues; amend affected briefs and obtain acknowledgment.
 8. Review the exact candidate and independent findings, integrate deliberately and verify the integrated result.
 9. Report measured outcomes, disagreements, unverified areas, running jobs and reserved actions to the Human.

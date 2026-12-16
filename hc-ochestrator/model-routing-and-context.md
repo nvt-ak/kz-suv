@@ -1,28 +1,24 @@
 # Model routing and context
 
 ## Delegation profiles and reasoning effort
-This file owns profile and effort routing. Every delegated agent uses the profile assigned to its current responsibility:
+This file owns profile and effort routing. Classify the responsibility first. These are capability requirements, not portable runtime profile names:
 
-| Delegated responsibility | Required profile |
+| Delegated responsibility | Required capability |
 | --- | --- |
-| Lead | `lead` |
-| Peer doing investigation, design or implementation | `dev` |
-| Reviewer / independent reviewer, including a Peer assigned review | `lead` |
+| Lead | coordination and technical judgment |
+| Peer doing investigation, design or implementation | relevant investigation or implementation capability |
+| Reviewer / independent reviewer, including a Peer assigned review | independent review capability |
 
-Reviewer routing takes precedence over Peer membership in the SLP model. Classify the assignment before launch; do not use `dev` for independent review merely because the reviewer is a Peer.
+Reviewer routing takes precedence over Peer membership in the SLP model. Classify the assignment before launch; do not infer review capability merely from Peer membership.
 
 Select reasoning effort for the assignment: low for bounded lookup or routine edits; medium for multi-step implementation or analysis; high for difficult debugging, architectural synthesis or consequential independent review. Use a more specific Human instruction when one exists. Verify the installed provider's supported effort values and syntax rather than assuming these labels are universal. If the chosen setting or required profile cannot be verified or applied, report the limitation and obtain direction for a material routing change; do not silently substitute defaults.
 
 Record the responsibility, selected profile, model/kind, supported effort setting and selection rationale in the ownership record and worker brief. Recheck them when reusing or resuming an agent.
 
-Profiles and effort are provider settings passed to Codex launched by `hc run`, or encoded in a verified template; they are not native `hc` flags. Recheck installed Codex help and actual profile configuration before launch. Codex must use `--no-daemon` to keep execution inside its terminal. Do not infer endpoint/model capability from configuration alone.
-
 ## Choose capability within the required routing
-Discover supported agent kinds and provider-native options from installed help/configuration. Honor the Human’s requested model while preserving the mandatory profile and low-effort settings above. Do not invent available models, pricing, quotas, context sizes or reasoning options.
+Discover each provider’s supported options from installed help and configuration, then validate the actual route. Honor the Human’s requested model and any explicit effort instruction. Select task-appropriate effort as above only where supported; do not invent flags, profiles, models, pricing, quotas or context sizes, or inherit options from another provider. Provider settings are not Herdr flags.
 
-Choose a model capable of the assigned work at low effort. If low effort is insufficient to produce required evidence, escalate the task or routing decision to the Human rather than increasing effort automatically. Security/payment decisions still require appropriate evidence and independent review, not simply a large model label.
-
-Record chosen responsibility/profile/kind/model, the low-effort setting, why the route fits, capability uncertainty and resource limit. If selection cannot be verified, ask or report the blocker; do not silently substitute another provider, profile or effort level.
+Record responsibility, capability, runtime, model, supported effort where applicable, rationale, uncertainty and resource bound. If a required capability or setting cannot be verified or applied, report the blocker and obtain direction rather than silently substituting a provider, profile or effort. Security and payment decisions still require appropriate evidence and independent review.
 
 ## Independent context
 Give each worker enough outcome context to challenge the premise, but not the entire conversation by default. Separate:
