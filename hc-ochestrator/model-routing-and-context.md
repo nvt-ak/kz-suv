@@ -16,7 +16,7 @@ Select reasoning effort for the assignment: low for bounded lookup or routine ed
 Record the responsibility, selected profile, model/kind, supported effort setting and selection rationale in the ownership record and worker brief. Recheck them when reusing or resuming an agent.
 
 ## Choose capability within the required routing
-Discover each provider’s supported options from installed help and configuration, then validate the actual route. Honor the Human’s requested model and any explicit effort instruction. Select task-appropriate effort as above only where supported; do not invent flags, profiles, models, pricing, quotas or context sizes, or inherit options from another provider. Provider settings are not Herdr flags.
+Discover each provider’s supported options from installed help and configuration, then validate the actual route. Honor the Human’s requested model and any explicit effort instruction. Select task-appropriate effort as above only where supported; do not invent flags, profiles, models, pricing, quotas or context sizes, or inherit options from another provider. Provider settings belong to provider adapters, not the tmux transport.
 
 Record responsibility, capability, runtime, model, supported effort where applicable, rationale, uncertainty and resource bound. If a required capability or setting cannot be verified or applied, report the blocker and obtain direction rather than silently substituting a provider, profile or effort. Security and payment decisions still require appropriate evidence and independent review.
 

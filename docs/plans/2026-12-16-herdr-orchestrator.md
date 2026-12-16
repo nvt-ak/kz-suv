@@ -1,128 +1,44 @@
 ---
-title: Herdr-first orchestration with a deterministic delegation wrapper
+title: tmux-first supervisor and provider-neutral orchestration plan
 date: 2026-12-16
-type: implementation_plan
+status: design
 ---
 
-# Herdr-first Orchestration
+# tmux-first Supervisor Orchestration
 
-## Goal Capsule
+The filename is historical and retained for existing links. The chosen target is tmux, not Herdr. This document specifies future work; it does not assert that the current CLI supports tmux or that automatic splitting works. `scripts/herdr_orchestrator.py` is a partial legacy core, not a tmux adapter, and requires migration. No implementation or live acceptance is authorized by this plan.
 
-- Objective: kz-suv acts as the Human's supervisor, delegating implementation into visible panes and independently checking outcomes.
-- Means: instruction policy plus a small executable wrapper around the supported Herdr CLI.
-- Authority: planning is authorized; worker launches, production implementation and external publication are not authorized by this document.
-- Stop conditions: outside Herdr, unverified caller identity, unsupported runtime, ambiguous delivery, permission questions, or incompatible CLI behavior must produce an explicit blocked outcome rather than silent fallback.
-- Completion: local deterministic tests plus separately authorized live acceptance for each supported runtime.
+## Objective and boundaries
 
-## Product Contract
+The orchestrator is the Human's supervisor, not an implementation worker: it frames and delegates bounded assignments, coordinates, challenges and independently verifies outcomes. It must not treat blocked delegation as permission to do the worker's implementation itself. The Human retains authority over product decisions, permissions, approvals and external effects. Workers receive explicit scope, acceptance criteria, reporting route and resource limits; they may challenge instructions but cannot expand their authority.
 
-### Problem Frame
+The target backend automatically creates visible sibling tmux panes while preserving the caller's focus, with an explicit route for reusing an identified available worker. tmux is transport, not an authority source, permission sandbox, worktree manager or acceptance judge. No Herdr environment or service is a prerequisite. Do not silently substitute a different backend or provider when a capability is unavailable.
 
-The repository currently supplies Markdown instructions rather than executable orchestration.
-Its hc-oriented operating model does not establish visible pane creation, and it allows the supervisor to implement critical-path work locally.
-The desired behavior requires both a revised supervisor contract and deterministic terminal operations.
+## Target architecture
 
-### Requirements
+- A supervisor owns durable task and attempt records, assignment revisions, authority, resource ownership, evidence, reconciliation and independent verification. Separate provider-neutral interfaces cover transport, provider launch/readiness/delivery, lifecycle evidence and storage. Provider-specific OMP, Claude Code and Codex adapters discover and record their own supported versions, command-line options, identity and permission behavior; unsupported options block rather than being borrowed from another provider.
+- A future tmux adapter verifies the caller's explicit pane ID and corresponding window/session on the intended server. It targets that verified window explicitly with `split-window`, specifies the intended absolute cwd, captures the returned pane ID and avoids selecting the new pane. Never infer identity from whichever pane happens to be active. Verify ownership and context before subsequent actions; missing or ambiguous caller context blocks launch. Existing worker reuse requires explicit selection and identity, availability, scope and cwd checks.
+- Provider adapters start the selected runtime and establish readiness using verified provider-specific behavior. Submission records evidence separately from acknowledgement. A paste, keystroke or Enter is not proof the task was received or accepted; require an acknowledgment of task, revision, scope and reporting route. Screen or `capture-pane` output is potentially incomplete observational evidence, not lifecycle truth. Preserve completeness warnings and reconcile against identity and other available evidence.
+- States distinguish prepared, submitted, acknowledged, working, blocked, settled and independently verified. Idle, pane existence, process exit or a worker's success claim alone is not task acceptance. Protect secrets and preserve evidence, candidate revisions, existing work and ownership boundaries.
+- Approval prompts are always Human decisions. Never automatically answer, bypass or infer approval from an instruction. Separate worktree authorization from delegation and follow repository worktree rules; cleanup requires explicit authority and confirmed ownership.
 
-- R1. Supervisor responsibilities are decomposition, assignment, monitoring, review, integration coordination and reporting. Local implementation is an explicit fallback, never an unannounced response to delegation failure.
-- R2. Authorized delegation creates a sibling Herdr pane in the current tab and intended cwd without stealing focus. An explicitly selected existing worker can instead be reused after identity and availability checks.
-- R3. OMP, Claude Code and Codex have separate capability records and adapters; unsupported capabilities must fail clearly, not inherit another runtime's flags.
-- R4. Every task records owner, runtime, cwd, scope, acceptance criteria, pane/agent identity, delivery evidence and verification state.
-- R5. Submitted, acknowledged, working, blocked, settled and verified are distinct. Terminal idle/done is not task acceptance.
-- R6. Ambiguous start/prompt timeouts require reconciliation before retry; no automatic duplicate prompts or launches.
-- R7. Approval dialogs remain Human decisions. Worker output cannot grant authority or bypass a denied action.
-- R8. Cleanup affects only task-owned resources, with running work and uncertain ownership preserved and reported.
-- R9. Existing worktree ownership, independent review and secret-protection rules remain intact. jwcsr-* environment-copy requirements apply before any commands in newly created worktrees.
+## Delivery uncertainty and recovery
 
-### Scope Boundaries
+Persist attempt identity and intent before side effects; serialize competing operations on a task and record returned identities. A timeout or interruption during launch or prompt submission may mean the action occurred. Do not automatically replay a launch, paste or submission. Reconcile with recorded identities, provider evidence and bounded terminal observation. If delivery remains uncertain, mark blocked and obtain Human direction rather than guessing. Waiting does not cancel work. Recovery must survive process restart without duplicate side effects or loss of evidence.
 
-Herdr is the only initial terminal backend. No tmux nesting, tmux adapter, scheduler, autonomous task selection, automatic Git publication, global skill installation, or edits to personal OMP/Claude/Codex configuration.
-Native in-process subagents are not represented as visible pane workers; their use must be separately identified rather than described as auto-pane delegation.
-The wrapper is a mechanism, not another LLM supervisor.
+## Migration and implementation sequence
 
-## Planning Contract
+1. Inventory the partial legacy core, existing contracts and deterministic tests; identify reusable orchestration logic and Herdr-specific coupling. Preserve existing behavior until migration is deliberately implemented and tested. Do not describe the legacy script as a tmux adapter.
+2. Define transport and provider interfaces, task/attempt persistence, ownership and explicit state transitions; isolate legacy backend assumptions. Specify capability failures and secret-safe diagnostics.
+3. Implement the tmux adapter with explicit caller context, target and returned pane IDs, cwd and focus preservation; fail closed on missing identity or capability. Implement independently selectable OMP, Claude Code and Codex adapters against observed provider capabilities, not shared assumed flags.
+4. Implement delivery acknowledgement, bounded observation, durable uncertainty and restart reconciliation. Keep approvals manual and make cleanup ownership-aware.
+5. Add deterministic tests with fakes for targeting, cwd, focus, provider compatibility, state transitions, concurrency, output truncation, approvals, timeout/no-replay, restart and ownership. Verify that existing tests and contracts are intentionally migrated rather than implying live support.
+6. Update capability records and operational documentation only when supported by evidence. Roll out incrementally; report blocked providers individually and retain an explicit recovery path.
 
-### Key Technical Decisions
+## Acceptance and authority
 
-- KTD1. session-settled: instruction plus executable wrapper. The Human selected this over instruction-only operation.
-- KTD2. Herdr-first. Keep policy provider-neutral while using the installed Herdr CLI for terminal mechanics; do not infer current Herdr limitations from historical hc snapshots.
-- KTD3. Use a small Python 3 standard-library CLI and unittest tests, avoiding a package/dependency framework. Invoke processes with argument arrays, never interpolated shell commands. Implementation must verify Python availability before adopting this choice; lack of Python is a surfaced prerequisite, not permission to install it.
-- KTD4. Proposed additions live under `scripts/` and `tests/`; task state is local, ignored, private and versioned independently of source. Persist only task metadata and operational receipts, not credentials or full transcripts by default. State updates are atomic, and concurrent operations on one task are rejected or serialized.
-- KTD5. Capability discovery precedes adapter implementation. The existing Herdr skill prohibits inspecting/controlling a focused session outside Herdr; the current session has HERDR_ENV!=1. No live validation is claimed.
-- KTD6. Preserve existing historical `ochestrator` paths. Replace hc-exclusive active policy consistently; retain historical observations only with explicit scope/version labels.
+Local deterministic checks establish implementation properties, not live provider support. Separately authorized live acceptance must use a bounded task for each provider, record versions and evidence, and verify the intended caller context, visible sibling split, preserved focus and cwd, provider readiness, acknowledgement, output limitations, blocker handling and independently checked artifact. Exercise ambiguous delivery with controlled fixtures where practical; never auto-handle approvals. A provider remains unverified or blocked until its own evidence is recorded. Permission to edit this plan or implement it does not authorize launching, controlling or testing live agents.
 
-### Evidence and Constraints
+## Open decisions
 
-- `AGENTS.md:11-13` makes hc the operating entry point and exclusive runtime for persistent operations; this must be revised explicitly, not silently bypassed.
-- `HC_OCHESTRATOR.md:34-42` and `hc-ochestrator/delegation.md:3-4` establish local-worker behavior that conflicts with the desired supervisor default.
-- `hc-ochestrator/model-routing-and-context.md:14,21-25` and `hc-ochestrator/agent-lifecycle.md:18` contain inconsistent effort policies.
-- `hc-ochestrator/verification-and-safety.md:3-15` already distinguishes claims, verification and acceptance; preserve that distinction.
-- CodeGraph initialization was attempted for this checkout but failed due to missing tool-version selection. Direct source/document reads were used instead; do not install or reconfigure shared tooling without permission.
-- Pre-existing untracked `.codegraph/` and `.tool-versions` are outside implementation ownership.
-
-## Implementation Units
-
-### U1. Supervisor policy and capability contract
-
-**Files:** `AGENTS.md`, `HC_OCHESTRATOR.md`, `hc-ochestrator/delegation.md`, `hc-ochestrator/model-routing-and-context.md`, `hc-ochestrator/runtime-compatibility.md`.
-
-Make orchestration-first responsibilities and explicit authorization boundaries consistent. Replace hc exclusivity with the verified Herdr workflow. Reconcile task-based effort policy without fabricating equivalent flags across runtimes.
-Define the capability matrix: binary/version, Herdr kind, startup readiness, prompt submission, blocked-state behavior, output retrieval, model/effort configuration and permission behavior.
-Unknown OMP support remains unknown until observed.
-
-**Verification:** documentation consistency checks plus a manual contract review; no worker launch required.
-
-### U2. Safe wrapper and delegation receipts
-
-**Proposed files:** `scripts/kz-suv`, `scripts/kz_suv/` modules, `tests/` fixtures and unit tests, `.gitignore` additions for local task state only.
-
-Implement explicit preflight, delegate, inspect/wait, result and owned-resource cleanup operations with machine-readable outcomes.
-Preflight verifies HERDR_ENV, inherited caller context, CLI/server compatibility and runtime capability before creating resources.
-Read layout and preserve caller cwd/focus. Obtain IDs from JSON responses rather than guessing.
-Create pane before agent start; wait for actual readiness before submitting the brief.
-Persist each completed operation and any uncertain outcome so restart/reconciliation does not duplicate work.
-Bound subprocess waits and output; sanitize errors and keep secret values out of state/logs.
-Reject arbitrary native CLI options initially; expose only verified adapter options.
-Do not automatically close a partially started or blocked agent after a failed delegation.
-
-**Tests:** fake Herdr executable/transport covers outside-Herdr rejection, malformed JSON, incompatible server, unavailable shell, split success/start failure, blocked startup, prompt stalled/timeout, duplicate task IDs, concurrent operations and restart reconciliation. Assert no mutation occurs after failed preflight and no blind replay occurs after ambiguous delivery.
-
-### U3. Runtime adapters and operational instructions
-
-**Files:** wrapper adapter modules; `hc-ochestrator/agent-lifecycle.md`, `failure-and-recovery.md`, `communication-and-reporting.md`, `templates.md`, `parallel-worktrees.md` and `verification-and-safety.md` as affected.
-
-Implement only mappings established by installed CLI help and permitted live probes. Use structured agent start/prompt/read/wait surfaces where supported.
-If OMP is not recognized as a supported Herdr agent kind, report it unsupported for automated lifecycle management; do not silently label a raw pane process as a fully supported agent. A raw-pane adapter requires a separately documented readiness/completion protocol before use.
-Record acknowledgement or working-state evidence separately from prompt write receipts. Handle unknown/blocked states and retained background identities conservatively.
-Keep main-agent versus subagent roles explicit in briefs; all workers remain under supervisor ownership and Human authority.
-
-**Tests:** provider-specific fixtures prove argument construction, absent/unsupported options, readiness and error classification without launching paid inference.
-
-### U4. Verification, recovery and acceptance
-
-**Files:** wrapper result/reconciliation modules, tests and `hc-ochestrator/runtime-compatibility.md`.
-
-Collect changed scope, worker-reported checks, independently executed checks, unresolved blockers and live jobs separately.
-Associate verification with the actual candidate revision/diff; new changes invalidate stale verification.
-Keep result collection bounded and prefer file-artifact fallback only when terminal history cannot recover output; treat returned paths as untrusted and enforce scope before reading.
-Cleanup verifies ownership and running state immediately before any close. Never close the caller pane or unrelated resources.
-
-**Tests:** stale verification, forged completion text, task/pane mismatch, timeout followed by late result, permission dialog, foreign-resource cleanup refusal and state-file corruption.
-
-**Live acceptance:** after explicit authorization and inside Herdr, run one bounded task per runtime. Observe visible sibling pane, preserved focus/cwd, correct runtime, initial delivery, blocker reporting, collected artifact and independent verification. Include one ambiguous-delivery scenario using controlled fixtures where practical. Mark each runtime verified or blocked with exact version and evidence; do not claim overall support if one remains unverified.
-
-## Verification Contract
-
-Deterministic unit tests use fake terminal responses and incur no model charges. No existing automated suite was found; this work establishes the test home rather than claiming existing coverage.
-Live model requests require separate approval and a bounded workload. A successful fake test suite proves wrapper control flow, not GUI layout, detection or provider authentication.
-Review the complete instruction set for conflicting runtime, effort, fallback and authorization policies.
-No commits, pushes, global config changes or shared-tool installation are implied by execution approval.
-
-## Definition of Done
-
-- Supervisor responsibilities and fallback boundaries are consistent across entry points and references.
-- Authorized delegate operations either create/start/track one visible worker or return an actionable, recoverable blocked outcome.
-- No duplicate launches/submissions on uncertain delivery; no automatic approval bypass.
-- Local tests cover lifecycle, concurrency, recovery, ownership and secret-safe errors.
-- OMP, Claude and Codex each have an honest capability record with live verification evidence or an explicit blocker.
-- The Human receives completed, verified, pending, blocked and still-running work as distinct outcomes.
+Confirm the exact supported tmux versions and portable command options, provider readiness and acknowledgment mechanisms, persistence and concurrency strategy, and safe recovery when the server or caller pane disappears. Resolve these from implementation and tests; do not assert unverified runtime capabilities.

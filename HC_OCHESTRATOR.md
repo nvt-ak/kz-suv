@@ -1,13 +1,13 @@
-# Herdr-first supervisor operating guide
+# tmux-first supervisor operating guide
 
 ## Purpose
-Use inspectable terminal agents to pursue the Human’s objective while preserving independent engineering judgment, visible decisions and verified integration. Herdr is the preferred terminal mechanism, not a source of authority, a permission sandbox, a worktree manager or acceptance. The intended workflow creates a visible sibling pane in the current tab and requested cwd without stealing focus, or reuses an explicitly selected, identity-checked available worker. This is a target contract, not currently verified operational support: the concrete Herdr adapter and live runtime validation remain blocked. Do not claim auto-split works or silently fall back to another mechanism.
+Use inspectable terminal agents to pursue the Human’s objective while preserving independent engineering judgment, visible decisions and verified integration. tmux is the chosen target backend, not a source of authority, a permission sandbox, a worktree manager or acceptance. The future workflow automatically splits the explicitly identified caller window into a visible sibling pane at the requested cwd without stealing focus, or reuses an explicitly selected, identity-checked worker. This is a target, not a claim that the current CLI supports tmux or that auto-split works. `scripts/herdr_orchestrator.py` is a partial legacy core, not a tmux adapter; it requires migration. Do not silently fall back to another mechanism.
 
 ## Read map
 | Reference | Use |
 | --- | --- |
 | hc-ochestrator/research-and-design.md | Public SLP interpretation, evidence, design choices and limits |
-| hc-ochestrator/agent-lifecycle.md | Herdr discovery, caller identity, lifecycle and terminal semantics |
+| hc-ochestrator/agent-lifecycle.md | tmux discovery, caller identity, lifecycle and terminal semantics |
 | hc-ochestrator/runtime-compatibility.md | Runtime capability records and compatibility limits |
 | hc-ochestrator/delegation.md | Assignment, challenge rights and coordination |
 | hc-ochestrator/model-routing-and-context.md | Capability routing, context and cost |
@@ -35,7 +35,7 @@ Peers report to the named coordinator but remain directly inspectable by the Hum
 1. Establish authorized objective, exclusions, acceptance, repository policies and available resources.
 2. Decompose the work and identify authorized delegation. Do not build a team by default; local implementation requires explicit Human direction.
 3. Separate facts, Human-backed constraints, provisional design and unknowns. Identify vertical dependencies before parallelizing.
-4. Discover installed Herdr capabilities and verify caller and worker identities as described in agent-lifecycle.md; block when unverified. Confirm task-worktree permissions separately.
+4. Discover installed tmux capabilities and verify caller and worker identities as described in agent-lifecycle.md; block when unverified. Confirm task-worktree permissions separately.
 5. Allocate one writer per scope, choose capable workers, assign bounded work and obtain identity/scope acknowledgment. Apply the capability and task-based reasoning-effort policy in `hc-ochestrator/model-routing-and-context.md`; do not duplicate or infer routing rules here.
 6. Monitor and review without reimplementing worker assignments. Local implementation requires explicit Human direction.
 7. Receive challenges and blockers. Resolve evidence-backed design issues; amend affected briefs and obtain acknowledgment.
@@ -47,4 +47,4 @@ Peers report to the named coordinator but remain directly inspectable by the Hum
 Submission is not receipt. Receipt is not implementation. Settled agent state is not job completion. A passing check is not sufficient coverage. Independent review is not project acceptance. A worktree is not a sandbox. An instruction is not a permission control.
 
 ## Validation status
-This package is documentation, not an installed runtime. The following is a historical snapshot, not a current health gate; repeat capability and identity checks for each orchestration session as described in hc-ochestrator/agent-lifecycle.md and hc-ochestrator/runtime-compatibility.md. On 2026-12-15, installed `hc` / `herdr-core` 0.1.23 help, skill, focused command help, templates and core status were inspected. Both executable aliases resolve to the same binary. The core reported 0.1.23 and the template list was empty. The supplied `HC_TERMINAL_ID` did not resolve in that core, so no Worker launch/control was attempted. Live delegation remains unverified; see hc-ochestrator/runtime-compatibility.md.
+This package describes a future runtime, not working tmux support. The existing `scripts/herdr_orchestrator.py` is a partial legacy core and needs migration; it is not a tmux adapter. No live tmux delegation or provider acceptance is established by this design. Separate Human authorization is required for live acceptance. See `hc-ochestrator/runtime-compatibility.md`.
