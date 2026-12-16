@@ -37,6 +37,10 @@ That historical core exposed persistent terminal addresses, parent/child reports
 ## Research limitations
 Web search attempts failed to return usable results. The named public SLP article was successfully retrieved with the browser; the two Anthropic sources were retrieved directly from publisher pages. No live agent experiment, benchmark, runtime enforcement audit or independent external review was performed. Do not describe this package as production-validated.
 
+## Current backend decision
+
+On 2026-12-16 the Human selected Herdr through `herdr-app`, with visible panes prepared before subagents start. Main remains the coordinator; Reviewer and Tester use explicitly identified existing panes. The earlier tmux target and historical `hc` observations are not the current operating route. `hc run` followed by `terminal.keep` is not the default for this fixed-layout workflow. This decision changes documentation and procedure, not measured runtime capability. See agent-lifecycle.md for the gated procedure and runtime-compatibility.md for unverified commands and provider support.
+
 ## Design tensions
 - Independent judgment vs bounded work: permit read/challenge; require permission before expanding writes.
 - Human access vs coherent direction: never hide workers; reconcile direct intervention with the current brief.
