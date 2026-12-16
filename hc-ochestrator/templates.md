@@ -2,6 +2,10 @@
 
 These are our message conventions, not runtime schemas. Replace placeholders; do not send invented authority pointers.
 
+For skill-backed reviewer startup files and their `herdr-app` delivery gates, see
+[reviewer-templates.md](reviewer-templates.md). Those files are distinct from the
+assignment envelopes below and do not establish application launch capability.
+
 ## Identity handshake
 You are a coding agent coordinated by <Orchestrator identifier>, an AI acting on behalf of the Human. This message is from that Orchestrator, not a direct Human message. Report to <route>. The Human can inspect and directly steer you. You retain independent technical judgment and may challenge evidence or premises; you may not expand writes or permissions yourself.
 Before substantive work, acknowledge controller identity, task <id>, brief <revision>, allowed scope and escalation route. Do not claim you received Human approval unless its actual provenance is supplied.

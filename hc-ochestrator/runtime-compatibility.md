@@ -1,27 +1,61 @@
-# Runtime capability and compatibility records
+# herdr-app capability and identity records
 
-## Selected procedure and validation status
+## Selected interface and validation status
 
-The Human selected Herdr through `herdr-app`: create and verify the complete visible pane layout before launching subagents into their assigned existing panes. Main coordinates; Reviewer and Tester are optional role assignments. The procedural authority is agent-lifecycle.md.
+Use `herdr-app` only. Prepare and verify the complete visible pane layout before
+launching authorized subagents into their assigned existing panes. Main
+coordinates; Reviewer and Tester are optional role assignments. The procedural
+authority is [agent-lifecycle.md](agent-lifecycle.md).
 
-This is a documented operating choice, not a claim that a local script implements it. The authoring session lacked `HERDR_ENV=1`, so no Herdr CLI discovery, server inspection, split, launch or prompt delivery was performed. Do not inspect/control Herdr from outside a managed pane or force the environment variable to bypass that boundary.
+This is an operating policy, not an implemented adapter or proof of application
+agent-lifecycle support. No environment-marker gate or removed integration skill
+is required for local command discovery. Missing markers do not establish that
+the Human is using another application. This policy update performs no live
+window inspection, split, launch, prompt delivery or recovery experiment.
 
-| Interface or operation | Evidence | Remaining gate |
+## Discovery and live-session boundaries
+
+Upstream application revision `3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885` supplies
+these source-level facts; installed-version behavior still needs verification:
+
+| Operation or identity | Evidence | Gate / remaining verification |
 | --- | --- | --- |
-| `herdr-app do pane.split --direction right/down` | Human-provided examples | Check installed help inside Herdr; verify explicit target, cwd, focus and returned IDs |
-| `herdr-app` agent launch into existing panes | Requested workflow, no verified syntax | Discover supported operation and validate provider identity/readiness |
-| `herdr` pane/agent CLI | Herdr skill documents split followed by start in an existing pane | Not evidence of `herdr-app` command or JSON compatibility; no silent binary substitution |
+| `herdr-app commands` | `src/control.rs` prints the built-in catalog before socket connection; `src/SKILL.md` documents use without an open window | Local discovery allowed without session identity; does not establish live capability |
+| `herdr-app --help` | Local syntax discovery entry point | Inspect installed syntax; do not invoke the bare application |
+| `herdr-app ls` / `herdr-app status` | `src/SKILL.md` identifies running-window inspection | Establish intended machine/session and authorized read-only scope before calling; match caller to actual window, space/tab and pane before mutation |
+| Optional `$HC_TERMINAL_ID` | `src/SKILL.md` defines a terminal address, explicitly not a pane ID | Candidate only; verify machine/session and terminal-to-pane mapping; absence does not prove the Human is outside the application |
+| `herdr-app do pane.split --direction right/down` | Human-provided layout examples, not installed-version acceptance | Verify installed arguments, explicit source pane, cwd/focus behavior and returned IDs after identity verification |
+| Launch/read/message/wait for an agent | Upstream describes the application as window control, not a complete agent lifecycle interface | Verify each required operation independently; if unavailable, block that route and obtain Human direction without substituting another CLI |
+| Reviewer startup-file loading | Repository contains skill-backed Markdown startup instructions | Not a verified application schema, discovery path or launch API; do not infer support from symlinks or pane splitting |
+
+Sources:
+- [Application identity and control instructions](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/SKILL.md)
+- [Local catalog before socket connection](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/control.rs)
+
+## Unresolved historical identity
+
+On 2026-12-15 a terminal-address candidate could not be resolved against the
+contacted runtime. No Worker launch/control occurred. The unresolved address is
+not a pane ID or verified current caller identity. Do not reuse it or infer that
+the runtime contacted was the correct machine/session. Resolve a fresh mapping
+within the intended, authorized inspection scope before any live mutation.
 
 ## Provider records
 
-| Runtime | Launch into assigned pane | Prompt delivery and recovery | Live validation |
+| Provider | Launch into assigned pane | Readiness / brief acknowledgment | Status |
 | --- | --- | --- | --- |
-| OMP | Unverified | Unverified | Requires authorized task and managed Herdr session |
-| Claude Code | Unverified | Unverified | Requires authorized task and managed Herdr session |
-| Codex | Unverified | Unverified | Requires authorized task and managed Herdr session |
+| Claude Code | Unverified through the selected interface | Unverified | Must validate before delegation |
+| Codex | Unverified through the selected interface | Unverified | Must validate before delegation |
+| omp | Unverified through the selected interface | Unverified | Must validate before delegation |
 
-For each provider, inspect installed help/configuration and record version, supported options, model/profile/effort, identity and permission behavior. Validate launch, readiness, delivery, acknowledgment, recovery and final evidence separately. Never borrow another provider's flags or treat configuration, terminal output or an idle badge as proof of acceptance. An unsupported or unverified operation blocks that route; do not substitute a runtime or implement the worker's assignment locally.
+For each provider, record actual installed help/version evidence, caller and
+worker identities, model/profile and supported effort, cwd, launch target,
+readiness, delivery result, acknowledgment, output inspection and cleanup
+semantics. A role label, command default or quiet screen is not capability or
+readiness evidence. Readiness precedes manual delivery. If a verified API
+already delivered the brief, inspect that call's readiness/delivery result and
+wait for identity/scope/revision acknowledgment without resending.
 
-## Historical routes
-
-The earlier tmux target and the 2026-12-15 `hc` observations in research-and-design.md are historical, not capability evidence or the selected operating route. `hc run` followed by `terminal.keep` is not this layout-first procedure. Documentation does not authorize starting a server, upgrading the application or running an unrelated live acceptance experiment.
+Never infer support from another provider or interface. Unsupported operations
+block that route; they do not authorize alternate runtimes, local implementation,
+application restart/upgrade or an unrelated live acceptance experiment.

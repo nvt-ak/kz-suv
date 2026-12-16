@@ -1,24 +1,28 @@
-# Herdr layout-first agent lifecycle
+# herdr-app layout-first agent lifecycle
 
-## Authority and environment
+## Authority and discovery boundaries
 
-The Human selected `herdr-app` and a fixed, visible layout prepared before subagents start. Documentation does not authorize arbitrary tasks or external effects. Identify the authorized assignment, owner, resource bound and writable scope first. Read the Herdr skill before control.
+The Human selected `herdr-app` as the only orchestration interface and a fixed, visible layout prepared before subagents start. Documentation does not authorize arbitrary tasks or external effects. Identify the authorized assignment, owner, resource bound and writable scope first. No removed integration skill or environment-marker gate is a prerequisite.
 
-Before any Herdr discovery or control command, run:
+### Local discovery: no session access
 
-```bash
-test "${HERDR_ENV:-}" = 1
-```
+Read `herdr-app --help` and the built-in `herdr-app commands` catalog to discover installed syntax. Upstream `src/control.rs` handles the catalog locally before connecting to a window socket; `src/SKILL.md` documents that it works without an open window. This does not grant live inspection authority. Use only additional help/schema operations established to be local; a read-only operation may still contact a live session. Never invoke the bare application to discover syntax: it can open or raise a window. Never probe a mutating command with missing arguments.
 
-If it fails, stop live operations. Do not inspect or control a focused Herdr session from outside Herdr, set the variable to bypass the gate, or substitute background jobs, tmux or another runtime. The documentation authoring session failed this gate; the instructions below are not a live-validation record.
+### Live inspection: intended session and inspection scope required
 
-Inside a managed pane, start discovery with `herdr-app --help`. Use only read-only help/schema operations documented there to discover pane inspection, explicit split targeting, cwd/focus options, agent launch, readiness, delivery, output and cleanup. The installed binary is the syntax authority. The Herdr skill describes a different `herdr` CLI; do not translate its flags into `herdr-app` by assumption or silently switch binaries. If the requested interface is missing or incompatible, report the exact limitation before proceeding. Never probe a mutating command with missing arguments.
+`herdr-app ls` and `herdr-app status` contact a running window. Before using them, establish the intended machine, application instance/session and authorized read-only inspection scope from actual caller context or explicit Human designation. Do not query whichever window happens to be focused to discover whether it belongs to this task. If the target is ambiguous, continue local discovery but request the missing session designation before live inspection; do not invent a selector or rewrite the environment.
+
+Within that scope, use supported read-only output to match the caller terminal to the correct window, space/tab and pane. An optional `$HC_TERMINAL_ID` is a terminal-address candidate, not a pane ID, permission or proof of machine/session ownership. Match its machine/session and terminal-to-pane mapping against observed evidence; missing, stale or unresolved addresses must not be substituted for pane IDs. The historical unresolved terminal address in runtime-compatibility.md remains unresolved. Absence of a marker does not prove the Human is outside the application.
+
+### Mutation and delivery: verified caller and capability required
+
+Before splitting, launching, sending, focusing or cleanup, record the verified caller mapping, target IDs, ownership, current occupants and allowed action. The installed binary is the syntax authority. Upstream describes `herdr-app` as window control, not a complete agent lifecycle API. Discover each needed operation independently; do not infer launch, messaging, status reporting or template support from a pane command. If an operation is missing or incompatible, block that operation, report the exact limitation and obtain Human direction. Do not switch to another runtime or CLI, or implement the blocked worker's task locally.
 
 ## Prepare scopes and record identity
 
 Record task/attempt, brief revision, authority, owner, responsibility, provider/model and supported effort, absolute cwd, repository/base/candidate, worktree, writable scope, acceptance criteria, permissions and resource bound. Apply model-routing-and-context.md.
 
-Identify the calling Main pane and its workspace/tab from actual caller context and read-only inspection; never assume pane numbers or whichever pane is focused. Capture returned opaque IDs rather than predicting them. Verify identity and ownership again before subsequent actions.
+Identify the calling Main pane and its space/tab using the staged inspection procedure above; never assume pane numbers or whichever pane is focused. Keep terminal addresses and pane IDs in separate fields. Capture returned opaque IDs rather than predicting them. Verify identity and ownership again before subsequent actions.
 
 Prepare dedicated task worktrees for code-changing assignments under parallel-worktrees.md before launch. Pane creation does not create or authorize a worktree. Reviewer/Tester may inspect the same pinned candidate read-only; any code-changing role needs its own verified task worktree. Point each pane to its authorized absolute cwd rather than silently sharing a writable checkout.
 
@@ -42,7 +46,7 @@ These exact commands have not been checked against installed help. They express 
 
 For each split:
 
-1. Verify the source pane, workspace/tab, ownership and requested direction.
+1. Verify the source pane, space/tab, ownership and requested direction.
 2. Supply the intended absolute cwd through the supported mechanism. Preserve Main's focus when the installed interface supports it; otherwise disclose the focus effect instead of claiming no focus change.
 3. Capture the returned new pane ID and inspect the resulting topology and cwd.
 4. Record the role-to-pane mapping. Never infer IDs from visual order or labels such as “Pane 2”.
@@ -51,16 +55,16 @@ Do not start any subagent until all planned panes exist and their identities, to
 
 ## Phase 2: start agents in existing panes
 
-Use only the installed `herdr-app` launch operation confirmed by help, targeting each recorded pane explicitly. Do not invent `herdr-app` agent commands from examples for `herdr`. Launch must not allocate another pane; if the interface cannot start in an existing pane, block rather than changing the layout or launching in the background.
+Use only an installed `herdr-app` launch operation whose semantics are verified, targeting each recorded pane explicitly. Window-control support does not imply such an operation exists. Launch must not allocate another pane; if the interface cannot start in an existing pane, block that route rather than changing the layout or launching through another interface.
 
-Select each provider, model/profile and supported reasoning effort under model-routing-and-context.md, verifying native options separately. Do not assume `hc run` or `terminal.keep` performs this sequence. That dynamic-agent route is outside this fixed-layout procedure and requires a separate Human decision.
+Select each provider, model/profile and supported reasoning effort under model-routing-and-context.md, verifying native options separately. A provider command in a reviewer startup file is not a verified application launch API or routing record.
 
 For each worker:
 
 1. Launch the verified provider in its assigned existing pane at its authorized cwd, with a unique identity.
 2. Establish readiness from supported lifecycle evidence and terminal output. A startup approval, timeout or unknown state is not ready.
-3. Deliver the bounded brief through the verified interface. Include role, task/attempt, brief revision, pane/worktree/candidate, write scope, acceptance criteria, reporting route and stop conditions.
-4. Require acknowledgment of identity, scope and brief revision. A successful send, pasted text or Enter is delivery evidence, not acceptance.
+3. Deliver the bounded brief through the verified interface only after readiness. Include role, task/attempt, brief revision, pane/worktree/candidate, write scope, acceptance criteria, reporting route and stop conditions. If a verified startup API automatically delivers it, inspect that call's readiness and delivery result rather than sending the brief again.
+4. In either delivery path, require acknowledgment of identity, scope and brief revision. A successful send, pasted text or Enter is delivery evidence, not acceptance.
 
 For review and testing, pin the candidate first and give both workers its exact identity. Tests use only the authorized checks and environment; neither a Tester nor Reviewer role authorizes edits, installs or external effects by itself. Independent review remains independent; Main does not replace required reviewer acceptance.
 
@@ -70,4 +74,4 @@ Keep output accessible in each pane so the Human can inspect and steer workers. 
 
 An ambiguous launch or delivery timeout is not proof of failure. Inspect the same recorded pane, occupant, output and task acknowledgment before retrying. If uncertainty remains, stop and report it; do not duplicate workers, prompts or splits. If a pane moves or identity changes, reconcile the mapping from returned identity evidence before sending more work.
 
-Review the actual candidate and independently verify acceptance. Preserve pane output, worktrees and task evidence. Do not close Main, unrelated panes, the Herdr application/server or task resources without applicable cleanup authority. Completion or idle does not authorize cleanup.
+Review the actual candidate and independently verify acceptance. Preserve pane output, worktrees and task evidence. Do not close Main, unrelated panes, the application or task resources without applicable cleanup authority. Completion or idle does not authorize cleanup.

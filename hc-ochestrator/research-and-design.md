@@ -29,17 +29,33 @@ https://www.anthropic.com/engineering/multi-agent-research-system
 
 Retrieved directly; the publisher redirected to /research/multi-agent-research-system. The paper describes an orchestrator-worker research architecture, context/cost trade-offs and prompt-driven coordination failure modes. Research workloads are not evidence that tightly coupled coding tasks parallelize equally well.
 
-## Source D: installed `hc` usage contract
-Re-inspected on 2026-12-15 using `hc --version`, `herdr-core --version`, `hc --skill`, top-level and focused command help, `hc templates --json` and `hc server status --json`. Both CLI aliases resolve to the same installed binary and report 0.1.23; the live core also reports 0.1.23. No templates were configured in the returned list.
+## Source D: herdr-app discovery and identity contract
 
-That historical core exposed persistent terminal addresses, parent/child reports, `run`/`send`/`wait`/`read` and seconds-based timeouts; this does not establish current Herdr pane capabilities. The injected `HC_TERMINAL_ID` was unresolved in the contacted core, so no Worker launch/control occurred. See runtime-compatibility.md. No global configuration or installed skill was changed. These observations are historical only and do not select or validate the future tmux adapter.
+The application source at revision `3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885`
+distinguishes local discovery from live window inspection:
+
+- [src/SKILL.md](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/SKILL.md) documents the terminal address as distinct from a pane ID, identifies `ls`/`status` as live-window requests and `commands` as a local catalog, and limits the application's role to window control rather than a complete agent lifecycle.
+- [src/control.rs](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/control.rs) handles the built-in command catalog before the socket connection.
+
+These sources justify allowing local discovery without an environment-marker gate;
+they do not authorize live inspection or establish installed-version support.
+A historical terminal-address candidate could not be resolved against the
+contacted runtime on 2026-12-15. No Worker launch/control occurred; that failed
+mapping is not a valid current caller identity. See runtime-compatibility.md.
 
 ## Research limitations
 Web search attempts failed to return usable results. The named public SLP article was successfully retrieved with the browser; the two Anthropic sources were retrieved directly from publisher pages. No live agent experiment, benchmark, runtime enforcement audit or independent external review was performed. Do not describe this package as production-validated.
 
 ## Current backend decision
 
-On 2026-12-16 the Human selected Herdr through `herdr-app`, with visible panes prepared before subagents start. Main remains the coordinator; Reviewer and Tester use explicitly identified existing panes. The earlier tmux target and historical `hc` observations are not the current operating route. `hc run` followed by `terminal.keep` is not the default for this fixed-layout workflow. This decision changes documentation and procedure, not measured runtime capability. See agent-lifecycle.md for the gated procedure and runtime-compatibility.md for unverified commands and provider support.
+The Human selected `herdr-app` as the only orchestration interface, with visible
+panes prepared before subagents start. Main remains the coordinator; Reviewer and
+Tester use explicitly identified existing panes. No alternate CLI or background
+route is authorized by an unsupported application operation. Local discovery,
+scoped live inspection and identity-verified mutation have separate gates. This
+decision changes documentation and procedure, not measured runtime capability.
+See agent-lifecycle.md and runtime-compatibility.md for evidence and remaining
+capability limits.
 
 ## Design tensions
 - Independent judgment vs bounded work: permit read/challenge; require permission before expanding writes.
