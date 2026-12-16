@@ -1,61 +1,33 @@
-# herdr-app capability and identity records
+# Runtime capability evidence
 
-## Selected interface and validation status
+This file records evidence, not a second operating procedure. Follow [agent-lifecycle.md](agent-lifecycle.md) for authorization, controlled validation, reuse/invalidation, live binding and recovery. The selected interface remains `herdr-app`; targets are prepared incrementally with no full-layout barrier. This documentation update performs no live validation and changes no installed configuration.
 
-Use `herdr-app` only. Prepare and verify the complete visible pane layout before
-launching authorized subagents into their assigned existing panes. Main
-coordinates; Reviewer and Tester are optional role assignments. The procedural
-authority is [agent-lifecycle.md](agent-lifecycle.md).
+## Source and syntax evidence, not installed acceptance
 
-This is an operating policy, not an implemented adapter or proof of application
-agent-lifecycle support. No environment-marker gate or removed integration skill
-is required for local command discovery. Missing markers do not establish that
-the Human is using another application. This policy update performs no live
-window inspection, split, launch, prompt delivery or recovery experiment.
+Upstream revision `3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885` supplies these source-level facts:
 
-## Discovery and live-session boundaries
-
-Upstream application revision `3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885` supplies
-these source-level facts; installed-version behavior still needs verification:
-
-| Operation or identity | Evidence | Gate / remaining verification |
+| Operation / identity | Evidence | Remaining gap |
 | --- | --- | --- |
-| `herdr-app commands` | `src/control.rs` prints the built-in catalog before socket connection; `src/SKILL.md` documents use without an open window | Local discovery allowed without session identity; does not establish live capability |
-| `herdr-app --help` | Local syntax discovery entry point | Inspect installed syntax; do not invoke the bare application |
-| `herdr-app ls` / `herdr-app status` | `src/SKILL.md` identifies running-window inspection | Establish intended machine/session and authorized read-only scope before calling; match caller to actual window, space/tab and pane before mutation |
-| Optional `$HC_TERMINAL_ID` | `src/SKILL.md` defines a terminal address, explicitly not a pane ID | Candidate only; verify machine/session and terminal-to-pane mapping; absence does not prove the Human is outside the application |
-| `herdr-app do pane.split --direction right/down` | Human-provided layout examples, not installed-version acceptance | Verify installed arguments, explicit source pane, cwd/focus behavior and returned IDs after identity verification |
-| Launch/read/message/wait for an agent | Upstream describes the application as window control, not a complete agent lifecycle interface | Verify each required operation independently; if unavailable, block that route and obtain Human direction without substituting another CLI |
-| Reviewer startup-file loading | Repository contains skill-backed Markdown startup instructions | Not a verified application schema, discovery path or launch API; do not infer support from symlinks or pane splitting |
+| `herdr-app commands` | `src/control.rs` handles catalog before socket connection; `src/SKILL.md` documents local use | Installed syntax/version evidence when needed |
+| `herdr-app --help` | Local syntax-discovery entry point | Installed syntax; do not invoke bare application |
+| `ls` / `status` | `src/SKILL.md` describes live-window inspection | Intended authorized session and actual caller mapping |
+| `$HC_TERMINAL_ID` | Terminal address, explicitly distinct from pane ID | Current machine/session and terminal-to-pane binding |
+| `pane.split --direction right/down` | Historical Human layout examples | Installed explicit-target/cwd/focus semantics and observed result; layout examples are not launch requirements |
+| Agent launch/read/delivery/wait | Application described as window control, not a complete lifecycle API | Verify only needed operations; window control alone proves none of these |
+| Reviewer startup-file loading | Repository has Markdown adapters | No verified loading schema/API; optional if verified delivery supplies instructions |
 
-Sources:
-- [Application identity and control instructions](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/SKILL.md)
-- [Local catalog before socket connection](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/control.rs)
+Sources: [application control instructions](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/SKILL.md), [catalog implementation](https://github.com/herdrdev/herdr-app/blob/3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885/src/control.rs).
 
-## Unresolved historical identity
+## Provider execution evidence
 
-On 2026-12-15 a terminal-address candidate could not be resolved against the
-contacted runtime. No Worker launch/control occurred. The unresolved address is
-not a pane ID or verified current caller identity. Do not reuse it or infer that
-the runtime contacted was the correct machine/session. Resolve a fresh mapping
-within the intended, authorized inspection scope before any live mutation.
-
-## Provider records
-
-| Provider | Launch into assigned pane | Readiness / brief acknowledgment | Status |
+| Provider | Launch into assigned existing pane | Readiness / brief acknowledgment | Evidence status |
 | --- | --- | --- | --- |
-| Claude Code | Unverified through the selected interface | Unverified | Must validate before delegation |
-| Codex | Unverified through the selected interface | Unverified | Must validate before delegation |
-| omp | Unverified through the selected interface | Unverified | Must validate before delegation |
+| Claude Code | Unverified through selected interface | Unverified | Controlled validation needed before depending on this route |
+| Codex | Unverified through selected interface | Unverified | Controlled validation needed before depending on this route |
+| omp | Unverified through selected interface | Unverified | Controlled validation needed before depending on this route |
 
-For each provider, record actual installed help/version evidence, caller and
-worker identities, model/profile and supported effort, cwd, launch target,
-readiness, delivery result, acknowledgment, output inspection and cleanup
-semantics. A role label, command default or quiet screen is not capability or
-readiness evidence. Readiness precedes manual delivery. If a verified API
-already delivered the brief, inspect that call's readiness/delivery result and
-wait for identity/scope/revision acknowledgment without resending.
+For a validated route append installed version/config identity, operation and supported arguments, required capability/model/settings, observed result/evidence pointer, limitations and relevant invalidation conditions. Record `not configurable` for optional effort where applicable; never infer a setting was applied. Live session/worker identities and delivery receipts belong in the task record, referenced here only if appropriate to the authorized evidence scope. Syntax discovery is not execution acceptance.
 
-Never infer support from another provider or interface. Unsupported operations
-block that route; they do not authorize alternate runtimes, local implementation,
-application restart/upgrade or an unrelated live acceptance experiment.
+## Historical observation — not current binding
+
+On 2026-12-15 a terminal-address candidate could not be resolved against the contacted runtime; no Worker launch/control occurred. This is historical evidence only: it neither supplies current identity nor blocks a new correctly bound session. Resolve current live bindings through [agent-lifecycle.md](agent-lifecycle.md).

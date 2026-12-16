@@ -12,7 +12,7 @@ The article was retrieved and read during this task. It is an opinionated method
 The important distinction is between coordinating responsibilities and restricting independent judgment. A narrow editing boundary does not justify suppressing evidence that the premise is wrong. Roles describe decision obligations, not personalities. Human steering must reach actual work and remain visible to the integration owner.
 
 ### Our adaptation, not source quotations
-We operationalize those principles with versioned briefs, identity acknowledgments, decision receipts, explicit write scopes, review pins and stop conditions. Those formats are our recommendations; the article does not prescribe them or establish `hc` support.
+We operationalize those principles with task-level Human grants, one versioned task record, explicit ownership, independent review obligations and evidence-based acceptance. Runtime safeguards are applied to the dependent phase, not repeated as prerequisites for every action. These mechanics are local design choices, not prescriptions of the article or proof of runtime support.
 
 ### What not to import
 No mandatory three-agent hierarchy; no dissent quota; no presolved review verdict; no “green tests therefore accepted”; no unbounded redesign. Our detailed mechanics in the other files are original safeguards rather than an attribution of every rule to SLP.
@@ -48,14 +48,11 @@ Web search attempts failed to return usable results. The named public SLP articl
 
 ## Current backend decision
 
-The Human selected `herdr-app` as the only orchestration interface, with visible
-panes prepared before subagents start. Main remains the coordinator; Reviewer and
-Tester use explicitly identified existing panes. No alternate CLI or background
-route is authorized by an unsupported application operation. Local discovery,
-scoped live inspection and identity-verified mutation have separate gates. This
-decision changes documentation and procedure, not measured runtime capability.
-See agent-lifecycle.md and runtime-compatibility.md for evidence and remaining
-capability limits.
+The Human retained `herdr-app` as the only orchestration interface and approved removal of the full-layout barrier. Targets are prepared incrementally; independent authorized workers need not wait for unrelated panes. Main remains available for coordination and Human steering. Reviewer and Tester are assignments, not mandatory agents. No alternate CLI or background-worker route is authorized by this policy.
+
+This remains a procedural choice, not proof of installed launch, loading, messaging or lifecycle support. The operating guide owns the three phase gates; [agent-lifecycle.md](agent-lifecycle.md) owns controlled validation and evidence reuse, while [runtime-compatibility.md](runtime-compatibility.md) records observed facts and gaps. Task-specific launch and fallback authority still come from the Human grant.
+
+Simplification removes repeated checks and competing records, not authority or independence: capability evidence can survive unchanged versions/configuration, live bindings must remain valid, and candidate changes invalidate affected acceptance evidence. A blocker applies only to dependent actions. Project/skill obligations and reserved external approvals remain intact.
 
 ## Design tensions
 - Independent judgment vs bounded work: permit read/challenge; require permission before expanding writes.

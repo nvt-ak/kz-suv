@@ -1,77 +1,57 @@
-# herdr-app layout-first agent lifecycle
+# herdr-app lifecycle and capability reuse
 
-## Authority and discovery boundaries
+## Boundaries and local discovery
 
-The Human selected `herdr-app` as the only orchestration interface and a fixed, visible layout prepared before subagents start. Documentation does not authorize arbitrary tasks or external effects. Identify the authorized assignment, owner, resource bound and writable scope first. No removed integration skill or environment-marker gate is a prerequisite.
+Use only `herdr-app` for orchestration under the task grant in [delegation.md](delegation.md). No removed integration skill or environment marker is required. Missing markers do not prove the Human is outside the application. Local discovery is permitted without a worker-launch grant; live inspection and mutation have separate scopes.
 
-### Local discovery: no session access
+Read installed `herdr-app --help` and `herdr-app commands` when capability evidence is absent or invalidated. The upstream catalog is handled locally before socket connection; use only additional discovery operations established to be local. Never invoke the bare application to discover syntax or probe mutations with missing arguments. Installed syntax is authoritative; upstream examples do not prove installed behavior.
 
-Read `herdr-app --help` and the built-in `herdr-app commands` catalog to discover installed syntax. Upstream `src/control.rs` handles the catalog locally before connecting to a window socket; `src/SKILL.md` documents that it works without an open window. This does not grant live inspection authority. Use only additional help/schema operations established to be local; a read-only operation may still contact a live session. Never invoke the bare application to discover syntax: it can open or raise a window. Never probe a mutating command with missing arguments.
+## Live binding
 
-### Live inspection: intended session and inspection scope required
+Before `ls`/`status` or other live-window requests, establish the intended machine/session and authorized inspection scope from actual caller context or Human designation. Do not query an arbitrary focused window to discover whether it is yours. If the intended target cannot be established, ask only for that designation while continuing permitted local work.
 
-`herdr-app ls` and `herdr-app status` contact a running window. Before using them, establish the intended machine, application instance/session and authorized read-only inspection scope from actual caller context or explicit Human designation. Do not query whichever window happens to be focused to discover whether it belongs to this task. If the target is ambiguous, continue local discovery but request the missing session designation before live inspection; do not invent a selector or rewrite the environment.
+Within that scope, match the caller to the actual window, space/tab and pane through supported read-only evidence. `$HC_TERMINAL_ID`, if present, is a terminal-address candidate, not a pane ID or authority. Keep addresses and pane IDs distinct. Record returned opaque IDs, ownership, occupants and cwd; never infer targets from visual order or role labels.
 
-Within that scope, use supported read-only output to match the caller terminal to the correct window, space/tab and pane. An optional `$HC_TERMINAL_ID` is a terminal-address candidate, not a pane ID, permission or proof of machine/session ownership. Match its machine/session and terminal-to-pane mapping against observed evidence; missing, stale or unresolved addresses must not be substituted for pane IDs. The historical unresolved terminal address in runtime-compatibility.md remains unresolved. Absence of a marker does not prove the Human is outside the application.
+Keep a valid session binding across related operations rather than repeating discovery. Before mutation/delivery ensure the recorded target still resolves to the intended owned occupant; refresh changed or uncertain facts. Reconnect, session/window changes, unresolved IDs or contradictory output invalidate the affected binding. Never send to an uncertain target.
 
-### Mutation and delivery: verified caller and capability required
+## Capability validation and reuse
 
-Before splitting, launching, sending, focusing or cleanup, record the verified caller mapping, target IDs, ownership, current occupants and allowed action. The installed binary is the syntax authority. Upstream describes `herdr-app` as window control, not a complete agent lifecycle API. Discover each needed operation independently; do not infer launch, messaging, status reporting or template support from a pane command. If an operation is missing or incompatible, block that operation, report the exact limitation and obtain Human direction. Do not switch to another runtime or CLI, or implement the blocked worker's task locally.
+Window control does not establish agent launch, read, message, wait, reporting or template support. Validate only operations needed for the assignment, including provider/model settings under [model-routing-and-context.md](model-routing-and-context.md).
 
-## Prepare scopes and record identity
+A controlled bootstrap may establish missing evidence when the Human grant covers the intended live inspection and validation actions, including any worker launch and resource effects. Record target, bounded operation, expected observable result, stop condition and owned resources before the trial. Use installed documented syntax; do not invent flags or simulate an unsupported API. A mutation trial requires verified live binding. The bounded trial establishes execution evidence and does not require prior execution proof of that same operation; it never waives documented syntax, authority, target safety or approval controls. If validation authority is missing, ask for that bounded permission, not broad access. Unsupported syntax or uncertain delivery is not permission to keep experimenting.
 
-Record task/attempt, brief revision, authority, owner, responsibility, provider/model and supported effort, absolute cwd, repository/base/candidate, worktree, writable scope, acceptance criteria, permissions and resource bound. Apply model-routing-and-context.md.
+| Evidence layer | Reuse | Invalidation / refresh |
+| --- | --- | --- |
+| Static capability | Installed binary/provider version/config, syntax and observed operation semantics | Relevant version/config changes, contradictory behavior or unsupported operation |
+| Session binding | Intended machine/session and observed caller mapping during a continuous session | Reconnect, session/window change, unresolved or conflicting identity evidence |
+| Worker binding | Identity, pane, cwd, scope and applied route | Restart, reassignment, occupant/cwd/permission change or unknown state |
+| Candidate evidence | Checks/review for the pinned state and obligations | Relevant code, dirty patch, dependency or integration changes; see verification-and-safety.md |
 
-Identify the calling Main pane and its space/tab using the staged inspection procedure above; never assume pane numbers or whichever pane is focused. Keep terminal addresses and pane IDs in separate fields. Capture returned opaque IDs rather than predicting them. Verify identity and ownership again before subsequent actions.
+Store observations and evidence pointers, not an unsupported `verified` boolean. Separate syntax/source evidence from observed execution. No arbitrary expiry is required, but reuse requires checking relevant invalidation events. Record gaps in [runtime-compatibility.md](runtime-compatibility.md); historical addresses are not current identity evidence.
 
-Prepare dedicated task worktrees for code-changing assignments under parallel-worktrees.md before launch. Pane creation does not create or authorize a worktree. Reviewer/Tester may inspect the same pinned candidate read-only; any code-changing role needs its own verified task worktree. Point each pane to its authorized absolute cwd rather than silently sharing a writable checkout.
+A missing optional operation blocks only use of that feature. For example, template loading is unnecessary if a verified brief-delivery route supplies the needed instructions. Do not fall back to another interface. A required operation that remains unavailable blocks that route; Main implementation is possible only under the grant's explicit fallback and safe ownership transfer.
 
-## Phase 1: create the entire layout
+## Per-target preparation and launch — Gate B
 
-The requested layout is Main on the left, Reviewer upper-right, Tester lower-right. Reviewer and Tester are role examples, not a mandatory team for every task. Create only panes needed by the authorized work.
+There is no full-layout barrier or fixed pane arrangement. Main remains available for Human coordination. Create/reuse only panes needed by authorized assignments. A ready independent worker need not wait for other panes; dependencies between assignments still apply.
 
-The Human supplied these layout examples:
+For each target:
 
-```bash
-# Pane 1: Main, in the current workspace
+1. Confirm the assignment/grant, owned scope, valid capability and live binding. Prepare its authorized absolute cwd and, for code changes, dedicated worktree under verification-and-safety.md. Read-only workers can inspect the same pinned candidate without separate writable worktrees.
+2. If splitting, verify the explicit source target, supported arguments, intended cwd and focus effects; capture the returned pane ID and inspect the result. If only interactive focus selection is supported, the Human must deliberately select the verified source; do not guess target flags. Disclose focus effects and preserve Main access.
+3. Verify target ownership, cwd and availability. A fresh launch target must be an interactive shell without a foreground editor, command or agent. Reuse an existing agent only after verifying its identity, compatible scope and readiness; never adopt unrelated work.
+4. Launch only through a verified operation targeting that assigned existing pane. A launch that necessarily creates another pane does not meet this route; do not silently change semantics. Record unique worker identity and applied provider/model/effort reference.
+5. Establish readiness from supported lifecycle evidence and terminal output. Startup approval, timeout, a quiet screen or unknown state is not ready. Before manual delivery, verify readiness. If a verified startup API delivers the brief automatically, inspect its readiness/delivery result without resending.
+6. Require one acknowledgment of actual sender, task, scope and operative revision before substantive work. Record it in the execution receipt. A successful send/paste/Enter is only delivery evidence, not acknowledgment or acceptance.
 
-# Pane 2: Reviewer; split Main to the right
-herdr-app do pane.split --direction right
+For review/testing pin the actual candidate and specify authorized checks/environment. A role does not authorize edits, installs or external effects. If report messaging is unsupported, retain the full report in the worker terminal and mark the parent route undelivered; do not invent a send.
 
-# Pane 3: Tester; split Reviewer downward
-herdr-app do pane.split --direction down
-```
+## Monitoring, recovery and cleanup
 
-These exact commands have not been checked against installed help. They express layout intent, not a verified unattended script. In particular, the second split must target Reviewer, not implicitly Main or whichever pane happens to be focused. First discover the supported explicit-target mechanism; capture Reviewer's returned pane ID and use it for the downward split. If only an interactive focused-pane operation is available, the Human must deliberately select the verified Reviewer pane before splitting downward. Do not guess a target flag or JSON response path.
+Keep worker output accessible to the Human. Use supported read/wait controls rather than polling or interpreting silence/idle as completion. Report actual results, completeness warnings, disagreements and blockers separately.
 
-For each split:
+For ambiguous launch/delivery, inspect the same attempt, target, occupant, output and acknowledgment before retrying. A timeout does not prove non-delivery. If uncertainty remains, stop the dependent action and seek direction; do not duplicate agents, splits or briefs. Waits do not cancel jobs or prove success.
 
-1. Verify the source pane, space/tab, ownership and requested direction.
-2. Supply the intended absolute cwd through the supported mechanism. Preserve Main's focus when the installed interface supports it; otherwise disclose the focus effect instead of claiming no focus change.
-3. Capture the returned new pane ID and inspect the resulting topology and cwd.
-4. Record the role-to-pane mapping. Never infer IDs from visual order or labels such as “Pane 2”.
+After interruption, refresh only potentially invalidated identity, runtime/settings, permissions, cwd, revision, candidate and pending-job facts; preserve dirty work and decisions. A crash does not establish that jobs stopped or work reverted. On scope overlap quiesce writers and reconcile ownership. On Human stop, conflict, unsafe action, invalid foundations or exhausted bounds pause affected work; continue independent authorized work when safe.
 
-Do not start any subagent until all planned panes exist and their identities, topology, cwd and availability have been verified. Main stays available for coordination. Reviewer/Tester target panes must be shells at interactive prompts with no foreground editor, command or agent. If reusing a pane, explicitly select and verify its owner, occupant, scope and cwd; do not adopt unrelated work. Existing agents require verified identity and readiness instead of being treated as empty shells.
-
-## Phase 2: start agents in existing panes
-
-Use only an installed `herdr-app` launch operation whose semantics are verified, targeting each recorded pane explicitly. Window-control support does not imply such an operation exists. Launch must not allocate another pane; if the interface cannot start in an existing pane, block that route rather than changing the layout or launching through another interface.
-
-Select each provider, model/profile and supported reasoning effort under model-routing-and-context.md, verifying native options separately. A provider command in a reviewer startup file is not a verified application launch API or routing record.
-
-For each worker:
-
-1. Launch the verified provider in its assigned existing pane at its authorized cwd, with a unique identity.
-2. Establish readiness from supported lifecycle evidence and terminal output. A startup approval, timeout or unknown state is not ready.
-3. Deliver the bounded brief through the verified interface only after readiness. Include role, task/attempt, brief revision, pane/worktree/candidate, write scope, acceptance criteria, reporting route and stop conditions. If a verified startup API automatically delivers it, inspect that call's readiness and delivery result rather than sending the brief again.
-4. In either delivery path, require acknowledgment of identity, scope and brief revision. A successful send, pasted text or Enter is delivery evidence, not acceptance.
-
-For review and testing, pin the candidate first and give both workers its exact identity. Tests use only the authorized checks and environment; neither a Tester nor Reviewer role authorizes edits, installs or external effects by itself. Independent review remains independent; Main does not replace required reviewer acceptance.
-
-## Monitor, reconcile and clean up
-
-Keep output accessible in each pane so the Human can inspect and steer workers. Use verified read/wait operations rather than polling or treating silence as completion. Idle/done badges do not prove acceptance, background-job completion or successful tests. Report source/candidate evidence, actual execution results and unresolved blockers separately.
-
-An ambiguous launch or delivery timeout is not proof of failure. Inspect the same recorded pane, occupant, output and task acknowledgment before retrying. If uncertainty remains, stop and report it; do not duplicate workers, prompts or splits. If a pane moves or identity changes, reconcile the mapping from returned identity evidence before sending more work.
-
-Review the actual candidate and independently verify acceptance. Preserve pane output, worktrees and task evidence. Do not close Main, unrelated panes, the application or task resources without applicable cleanup authority. Completion or idle does not authorize cleanup.
+Read approval UI and relay its exact question; never impersonate the Human to approve. Do not spoof identity, adopt another owner's pane, restart shared services or kill broadly. Cleanup needs applicable authority and verified ownership; completion/idle grants none. Preserve Main, unrelated resources, pane output, worktrees and evidence unless their cleanup is authorized.
