@@ -5,7 +5,7 @@ Read `hc --skill`, `hc --help` and the relevant command help. Use `hc server sta
 
 Before parent/child orchestration, verify nonempty `HC_TERMINAL_ID` with `hc get "$HC_TERMINAL_ID" --json`. Missing or stale context blocks control/delegation, not static research. Never spoof identity, adopt another owner's terminal or restart the core to bypass the gate.
 
-Record task/attempt, core/machine, coordinator terminal, Worker name/terminal, role/profile/model/low effort, permissions, repository/base/candidate/worktree, writable scope, brief revision and resource bound. Targets are IDs such as `t7`, unique live names, or `machine/t7`; examples are not actual targets. Capture returned JSON IDs rather than guessing.
+Record task/attempt, core/machine, coordinator terminal, Worker name/terminal, responsibility/profile/model/verified reasoning effort, permissions, repository/base/candidate/worktree, writable scope, brief revision and resource bound. Apply the routing policy in model-routing-and-context.md. Targets are IDs such as `t7`, unique live names, or `machine/t7`; examples are not actual targets. Capture returned JSON IDs rather than guessing.
 
 ## Interactive launch
 Delegation requires explicit Human authorization. Inspect `hc templates --json`; use a fitting template or a directly launched interactive agent. Always use `--bg`, an exact scope and an authorized absolute working directory. Create and verify Git worktrees separately before code edits; `hc` has no worktree command.

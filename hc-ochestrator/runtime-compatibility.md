@@ -1,6 +1,12 @@
 # Installed `hc` / `herdr-core` audit
 
-## Verified on 2026-12-15
+## Current-run capability check
+
+This document is historical evidence, not a statement of current runtime health. Before each orchestration session, follow agent-lifecycle.md: inspect installed help, core version/status, caller identity, relevant command options and actual profile/template settings. Record the new observations with the task. A historical missing terminal or empty template list does not prove today's state; a historical success does not authorize or verify today's launch.
+
+If a current check fails, block only the affected operation and report the evidence. Static research and documentation remain permitted. Updating this snapshot does not require launching a Worker; live launch/delivery validation requires explicit authorization.
+
+## Historical snapshot: verified on 2026-12-15
 - `hc --version` and `herdr-core --version` both returned `hc 0.1.23`.
 - Both executable symlinks resolve to the same installed `herdr-core` binary.
 - `hc --skill`, top-level help and focused run/send/wait/read/get/interrupt/keys/label/keep/events/templates help were inspected.

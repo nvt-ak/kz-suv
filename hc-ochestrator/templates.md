@@ -14,8 +14,8 @@ Verified facts and source pointers:
 Mandatory constraints:
 Provisional design, assumptions and unknowns:
 Mode: discovery / implementation / independent review / verification
-Delegated responsibility and required profile: Lead=`lead` / Peer=`dev` / Reviewer=`lead`
-Model/kind and reasoning effort: <verified model/kind>; low effort (mandatory)
+Delegated responsibility and required profile: Lead=`lead` / implementation Peer=`dev` / Reviewer (including Peer assigned review)=`lead`
+Model/kind and reasoning effort: <verified model/kind>; <supported effort and task-based rationale>
 Repository, base, candidate and worktree:
 Owned writable paths and excluded surfaces:
 Dependencies, shared resources and integration owner:

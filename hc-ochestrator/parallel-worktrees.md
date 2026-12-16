@@ -5,9 +5,15 @@ Before code edits, inspect repository root, branch, base, HEAD, status, existing
 
 Do not edit code in the original checkout, stash/reset someone else’s work, switch an occupied branch or use shared dependency caches as an unexamined shortcut.
 
-Create/verify the dedicated worktree with the authorized Git workflow before launch; `hc` does not create worktrees. Pass its absolute path through `hc run --bg --name <worker> --cwd <path> <agent-command> <brief>`. Capture the returned terminal address and verify actual Git state. Never let cwd defaults establish ownership or justify shared-checkout edits.
+Create/verify the dedicated worktree with the authorized Git workflow before launch; `hc` does not create worktrees. Never let cwd defaults establish ownership or justify shared-checkout edits.
 
-Immediately after worktree creation, run codegraph init -i <actual-worktree-path> before the first CodeGraph call. Keep .codegraph untracked. Inspect applicable instructions in the new path.
+Prepare the worktree before launching a Worker or running project commands:
+1. Inspect the applicable instructions in the new path.
+2. Apply inherited repository-family setup rules first. In particular, a source repository directory matching `jwcsr-*` requires the complete environment-file copy and verification defined in `/Users/nvt/CLAUDE.md`; do not print or commit secret contents.
+3. Before the first CodeGraph call, verify that `codegraph` is executable and initialized for the exact worktree path. Run `codegraph init -i <actual-worktree-path>` only when available and initialization is required. Keep `.codegraph` untracked. If CodeGraph is unavailable or initialization fails, record the limitation and use file search and direct source reads; do not reconfigure shared tooling without authorization.
+4. Verify actual Git state and the prepared environment without exposing secret values.
+
+Then pass the absolute worktree path through `hc run --bg --name <worker> --cwd <path> <agent-command> <brief>` and capture the returned terminal address.
 
 ## Partition more than files
 Assign one writer for each moving scope. Include generated files, lockfiles, migrations, shared schemas, ports, databases, fixtures, build directories and services. Different worktrees isolate files but not machine resources or external state.

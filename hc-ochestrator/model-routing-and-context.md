@@ -1,19 +1,21 @@
 # Model routing and context
 
-## Mandatory delegation profiles and effort
-Every delegated agent must use the profile assigned to its responsibility:
+## Delegation profiles and reasoning effort
+This file owns profile and effort routing. Every delegated agent uses the profile assigned to its current responsibility:
 
 | Delegated responsibility | Required profile |
 | --- | --- |
 | Lead | `lead` |
-| Peer | `dev` |
-| Reviewer / independent reviewer | `lead` |
+| Peer doing investigation, design or implementation | `dev` |
+| Reviewer / independent reviewer, including a Peer assigned review | `lead` |
 
-Every delegated model must use low reasoning effort. This applies regardless of provider, model, task size or responsibility. Before launch, verify the installed `hc` and provider-native syntax supports the required profile and low-effort setting. If either setting cannot be verified or applied, do not silently substitute defaults, another profile or another effort level; report the blocker or ask the Human for a material routing change.
+Reviewer routing takes precedence over Peer membership in the SLP model. Classify the assignment before launch; do not use `dev` for independent review merely because the reviewer is a Peer.
 
-Record the delegated responsibility, selected profile, model/kind and confirmed low-effort setting in the ownership record and worker brief. Recheck them when reusing or resuming an agent.
+Select reasoning effort for the assignment: low for bounded lookup or routine edits; medium for multi-step implementation or analysis; high for difficult debugging, architectural synthesis or consequential independent review. Use a more specific Human instruction when one exists. Verify the installed provider's supported effort values and syntax rather than assuming these labels are universal. If the chosen setting or required profile cannot be verified or applied, report the limitation and obtain direction for a material routing change; do not silently substitute defaults.
 
-The required profiles and low effort are workflow settings passed to Codex launched by `hc run`, or encoded in a verified template; they are not native `hc` flags. Recheck installed Codex help and actual profile configuration before launch. Codex must use `--no-daemon` to keep execution inside its terminal. Do not infer endpoint/model capability from configuration alone.
+Record the responsibility, selected profile, model/kind, supported effort setting and selection rationale in the ownership record and worker brief. Recheck them when reusing or resuming an agent.
+
+Profiles and effort are provider settings passed to Codex launched by `hc run`, or encoded in a verified template; they are not native `hc` flags. Recheck installed Codex help and actual profile configuration before launch. Codex must use `--no-daemon` to keep execution inside its terminal. Do not infer endpoint/model capability from configuration alone.
 
 ## Choose capability within the required routing
 Discover supported agent kinds and provider-native options from installed help/configuration. Honor the Human’s requested model while preserving the mandatory profile and low-effort settings above. Do not invent available models, pricing, quotas, context sizes or reasoning options.
