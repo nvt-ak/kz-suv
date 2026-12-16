@@ -27,7 +27,7 @@ Before final report account for every started job: observed completion/exit, del
 Keep workload, candidate, configuration, environment and machine contention comparable. Record concurrent processes; a promised CPU handoff is not observed quiescence. Do not infer performance improvement from incomparable runs.
 
 ## Permissions
-`hc` prompts and keystrokes are execution, not authorization. Workers inherit no broader grants than the task. Never approve an unfamiliar dialog, trust a repository, install/upgrade a server, push, publish, merge, deploy, delete data or modify infrastructure without the required explicit authority. Do not use raw terminal input or keystrokes to bypass agent-blocked checks, Human drafts or approval dialogs.
+Terminal prompts and keystrokes are execution, not authorization. Workers inherit no broader grants than the task. Never approve an unfamiliar dialog, trust a repository, install/upgrade a server, push, publish, merge, deploy, delete data or modify infrastructure without the required explicit authority. Do not use raw terminal input or keystrokes to bypass agent-blocked checks, Human drafts or approval dialogs.
 
 Read blocked approval/question UI and bring the exact question to the Human. Never type approval while pretending to be the Human. Use actual runtime controls; prompt boundaries and worktrees are not enforcement.
 

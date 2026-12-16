@@ -1,7 +1,7 @@
 # Delegation and independent judgment
 
 ## Choose a useful unit
-Keep critical-path work local if the next step immediately depends on it. Delegate a concrete sidecar that can proceed while the Orchestrator advances another responsibility. Do not delegate a task and then duplicate it locally.
+The supervisor decomposes, assigns, monitors, reviews, coordinates integration and reports. Delegate implementation when authorized, including critical-path implementation; sequence dependent work rather than silently taking it over. Local implementation is an explicit fallback requiring Human direction, not an automatic response to blocked or failed delegation. Do not duplicate delegated work locally.
 
 Choose discovery for uncertain premises, execution for an established contract, review for independent judgment, or verification for specified behavior. These are mandates, not fixed personalities.
 
