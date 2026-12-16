@@ -1,8 +1,42 @@
 # Runtime capability evidence
 
-This file records evidence, not a second operating procedure. Follow [agent-lifecycle.md](agent-lifecycle.md) for authorization, controlled validation, reuse/invalidation, live binding and recovery. The selected interface remains `herdr-app`; targets are prepared incrementally with no full-layout barrier. This documentation update performs no live validation and changes no installed configuration.
+This file records evidence, not a second operating procedure. Follow [agent-lifecycle.md](agent-lifecycle.md) for authorization, controlled validation, reuse/invalidation, live binding and recovery. The selected interface remains `herdr-app`; prepare each target incrementally in the current Main tab, with no full-layout barrier.
 
-## Source and syntax evidence, not installed acceptance
+## Current installed execution evidence
+
+Observed versions: `herdr-app 0.1.21`, `omp 19.7.0`. Reuse the following syntax while this capability evidence remains valid; do not run `omp --help` on every task or guide read. Rediscover only missing syntax or relevant version/configuration changes or contradictory behavior.
+
+Start an interactive Peer in the authorized project cwd:
+
+```sh
+omp --model "kz/room-peer"
+```
+
+Observed read-only one-shot form (`brief` contains the assignment):
+
+```sh
+omp --model "kz/room-peer" --thinking low --no-session --no-tools --tools read -p "$brief"
+```
+
+The one-shot form produced an acknowledgment, report and exit 0. Model/effort flags were selected, not independently attested by the runtime. This read-only tool list does not authorize an implementation assignment; choose tools and effort under the actual grant.
+
+Split the verified Main pane in its current tab, not a new tab or space:
+
+```sh
+herdr-app do pane.split --direction right --pane "$verified_current_pane_id" --argv "$argv_json"
+```
+
+`pane.split` accepts no folder argument. For an interactive worker, `argv_json` can contain the following JSON; replace the project path with the authorized absolute cwd, quoting it for the shell:
+
+```json
+["/bin/bash", "-c", "cd '/absolute/authorized/project' && exec omp --model \"kz/room-peer\""]
+```
+
+Current-tab split, returned pane/terminal mapping, acknowledgment and a completed report with exit 0 were observed. A later attempt ended with exit 130 after emitting a handback; its handback is not successful completion. Human reported slow pane creation and an apparent error; cause remains unresolved. Do not treat this route as an end-to-end SLP PASS.
+
+Receipts remain in the authorized task conversation; local logs `/tmp/slp-smoke-01-author-a3.log` and `/tmp/slp-smoke-01-doc-author-r4.log` show exit 0, while `/tmp/slp-smoke-01-doc-r5.log` shows exit 130. These logs are ephemeral, not durable capability prerequisites or reusable live identities. Structured parent messaging and native lifecycle wait remain unverified; reading a retained log does not establish those APIs.
+
+## Upstream source and syntax evidence
 
 Upstream revision `3b155aa71d8945d8fc3c5fbeb2be9ac711ce7885` supplies these source-level facts:
 
@@ -24,7 +58,7 @@ Sources: [application control instructions](https://github.com/herdrdev/herdr-ap
 | --- | --- | --- | --- |
 | Claude Code | Unverified through selected interface | Unverified | Controlled validation needed before depending on this route |
 | Codex | Unverified through selected interface | Unverified | Controlled validation needed before depending on this route |
-| omp | Unverified through selected interface | Unverified | Controlled validation needed before depending on this route |
+| omp | Existing-pane launch unverified; current-tab atomic split+argv observed | ACK and completed report with exit 0 observed for r4, not r5 | Partial capability evidence only; r5 exited 130, latency cause unresolved; independent review and Lead acceptance of final documentation not completed |
 
 For a validated route append installed version/config identity, operation and supported arguments, required capability/model/settings, observed result/evidence pointer, limitations and relevant invalidation conditions. Record `not configurable` for optional effort where applicable; never infer a setting was applied. Live session/worker identities and delivery receipts belong in the task record, referenced here only if appropriate to the authorized evidence scope. Syntax discovery is not execution acceptance.
 
