@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 
-PATH = Path(__file__).resolve().parents[1] / 'scripts' / 'herdr_orchestrator.py'
+PATH = Path(__file__).resolve().parents[1] / 'scripts' / 'tmux_orchestrator.py'
 spec = importlib.util.spec_from_file_location('orchestrator', PATH)
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
@@ -115,12 +115,74 @@ class StoreTests(unittest.TestCase):
         self.assertEqual([p.wait() for p in processes], [0, 0, 0])
         self.assertEqual(self.store.read('task')['count'], 90)
 
-    def test_cli_preflight_blocks_without_calls(self):
-        for value, reason in [('0', 'outside Herdr'), ('1', 'runtime contract unverified')]:
-            env = dict(os.environ, HERDR_ENV=value)
-            p = subprocess.run([sys.executable, str(PATH), 'preflight'], env=env, capture_output=True, text=True)
-            self.assertNotEqual(p.returncode, 0)
-            self.assertIn(reason, json.loads(p.stdout)['reason'])
+class TmuxTests(unittest.TestCase):
+    def test_preflight_and_split_exact_target(self):
+        calls = []
+        def runner(argv):
+            calls.append(argv)
+            return {1: "%4\t@2\t$1", 2: "%4\t@2\t$1", 3: "%8"}[len(calls)]
+        adapter = m.Tmux({"TMUX": "/tmp/tmux.sock,123,1", "TMUX_PANE": "%4"}, runner)
+        binding = adapter.preflight()
+        self.assertEqual(adapter.split(binding, "/work"), "%8")
+        self.assertEqual(calls, [
+            ["tmux", "-S", "/tmp/tmux.sock", "display-message", "-p", "-t", "%4", "#{pane_id}\t#{window_id}\t#{session_id}"],
+            ["tmux", "-S", "/tmp/tmux.sock", "display-message", "-p", "-t", "%4", "#{pane_id}\t#{window_id}\t#{session_id}"],
+            ["tmux", "-S", "/tmp/tmux.sock", "split-window", "-d", "-P", "-F", "#{pane_id}", "-t", "%4", "-c", "/work"],
+        ])
+
+    def test_missing_or_invalid_context_blocks_without_calls(self):
+        for env in ({}, {"TMUX": "/tmp/s,1,0", "TMUX_PANE": "bad"}):
+            calls = []
+            with self.assertRaises(ValueError):
+                m.Tmux(env, lambda argv: calls.append(argv)).preflight()
+            self.assertEqual(calls, [])
+
+    def test_invalid_binding_and_relative_cwd_block(self):
+        adapter = m.Tmux({"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%1"}, lambda argv: "%1\t@2\t$3")
+        binding = adapter.preflight()
+        with self.assertRaises(ValueError):
+            adapter.split(binding, "relative")
+
+    def test_runtime_is_conservatively_blocked(self):
+        for name in ("omp", "claude", "codex"):
+            self.assertEqual(m.runtime_status(name)["status"], "blocked")
+        with self.assertRaises(ValueError):
+            m.runtime_status("unknown")
+
+class ReceiptTests(unittest.TestCase):
+    def test_timeout_does_not_replay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = m.Store(Path(tmp) / "state")
+            store.create("task", {"cwd": "/work", "runtime": "omp"})
+            calls = []
+            def runner(argv):
+                calls.append(argv)
+                if "split-window" in argv:
+                    raise subprocess.TimeoutExpired(argv, 1)
+                return "%1\t@2\t$3"
+            tmux = m.Tmux({"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%1"}, runner)
+            self.assertEqual(m.delegate(store, "task", tmux, "/work")["status"], "uncertain")
+            with self.assertRaises(m.UncertainOperation):
+                m.delegate(store, "task", tmux, "/work")
+            self.assertEqual(sum("split-window" in call for call in calls), 1)
+            self.assertEqual(store.read("task")["operations"]["split"]["status"], "uncertain")
+
+    def test_cleanup_is_manual_and_checks_ownership(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = m.Store(Path(tmp) / "state")
+            store.create("task", {"cwd": "/work", "runtime": "omp"})
+            calls = []
+            def runner(argv):
+                calls.append(argv)
+                if "split-window" in argv:
+                    return "%9"
+                if "#{pane_current_path}" in argv[-1]:
+                    return "%9\t@2\t$3\t/work"
+                return "%1\t@2\t$3"
+            tmux = m.Tmux({"TMUX": "/tmp/s,1,0", "TMUX_PANE": "%1"}, runner)
+            m.delegate(store, "task", tmux, "/work")
+            self.assertEqual(m.cleanup(store, "task", tmux)["status"], "blocked")
+            self.assertFalse(any("kill-pane" in call for call in calls))
 
 if __name__ == '__main__':
     unittest.main()
