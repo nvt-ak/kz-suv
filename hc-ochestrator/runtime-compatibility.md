@@ -6,35 +6,37 @@ This file records evidence, not a second operating procedure. Follow [agent-life
 
 Observed versions: `herdr-app 0.1.21`, `omp 19.7.0`. Reuse the following syntax while this capability evidence remains valid; do not run `omp --help` on every task or guide read. Rediscover only missing syntax or relevant version/configuration changes or contradictory behavior.
 
-Start an interactive Peer in the authorized project cwd:
+The Human requested direct interactive mode for all delegated workers after the successful retry. Launch policy is owned by [agent-lifecycle.md](agent-lifecycle.md); the commands below are the reusable interactive syntax, not permission to launch.
+
+Start an interactive Peer in the authorized project cwd, optionally supplying the assignment as a positional startup message:
 
 ```sh
-omp --model "kz/room-peer"
+exec omp --model "kz/room-peer" "$brief"
 ```
 
-Observed read-only one-shot form (`brief` contains the assignment):
+For a read-only assignment, the observed interactive retry selected model `kz/room-peer`, thinking `low`, and tools limited to `read`. Model/effort flags were selected, not independently attested by the runtime. This read-only tool list does not authorize an implementation assignment; choose tools and effort under the actual grant.
+
+`pane.split` accepts no folder argument. Build argv with the authorized absolute cwd and brief as separate arguments so shell metacharacters in either are not evaluated:
 
 ```sh
-omp --model "kz/room-peer" --thinking low --no-session --no-tools --tools read -p "$brief"
-```
-
-The one-shot form produced an acknowledgment, report and exit 0. Model/effort flags were selected, not independently attested by the runtime. This read-only tool list does not authorize an implementation assignment; choose tools and effort under the actual grant.
-
-Split the verified Main pane in its current tab, not a new tab or space:
-
-```sh
+argv_json=$(jq -cn --arg cwd "$authorized_cwd" --arg brief "$brief" \
+  '["/bin/bash", "-c", "cd \"$1\" && shift && exec omp --model kz/room-peer --thinking low --no-session --no-tools --tools read \"$@\"", "slp-worker", $cwd, $brief]')
 herdr-app do pane.split --direction right --pane "$verified_current_pane_id" --argv "$argv_json"
 ```
 
-`pane.split` accepts no folder argument. For an interactive worker, `argv_json` can contain the following JSON; replace the project path with the authorized absolute cwd, quoting it for the shell:
+This splits the verified Main pane in its current tab, not a new tab or space. It runs OMP interactively without `-p`/`--print`, an output pipeline or a process timeout. `--no-session` does not select print mode; the observed interactive worker remained available after handback. Do not resend a startup brief already delivered through argv.
 
-```json
-["/bin/bash", "-c", "cd '/absolute/authorized/project' && exec omp --model \"kz/room-peer\""]
-```
+### Observed interactive retry — 2026-12-16
 
-Current-tab split, returned pane/terminal mapping, acknowledgment and a completed report with exit 0 were observed. A later attempt ended with exit 130 after emitting a handback; its handback is not successful completion. Human reported slow pane creation and an apparent error; cause remains unresolved. Do not treat this route as an end-to-end SLP PASS.
+The retry created a right-hand pane in the verified Main tab. The fresh Peer visibly acknowledged the task/revision, read `HC_OCHESTRATOR.md`, returned the requested exact sentence and Vietnamese explanation, and emitted `REVIEW_DONE`. The terminal showed a 6.8-second turn and then `idle`, with the interactive pane still open. Main inspected the actual surface and compared the response with the source before technical acceptance. Receipts and screenshots are retained in the authorized task conversation; opaque pane/terminal IDs are historical evidence, not reusable live bindings.
 
-Receipts remain in the authorized task conversation; local logs `/tmp/slp-smoke-01-author-a3.log` and `/tmp/slp-smoke-01-doc-author-r4.log` show exit 0, while `/tmp/slp-smoke-01-doc-r5.log` shows exit 130. These logs are ephemeral, not durable capability prerequisites or reusable live identities. Structured parent messaging and native lifecycle wait remain unverified; reading a retained log does not establish those APIs.
+This establishes the bounded interactive smoke test, not code-implementation capability, native parent messaging or a lifecycle wait API. The earlier three-invariant report/review was not fully accepted: the reviewer missed incorrect source line references despite reporting PASS.
+
+### Historical one-shot observations — not launch recipes
+
+Earlier print-mode workers piped output through `tee`: they initially displayed only `Working...`, later returned reports with exit 0, and their panes disappeared after process exit. A log-wait operation timed out; that did not prove the worker was stuck or the split had failed. One attempt to split a completed worker's vanished pane returned `no pane`; Main refreshed its binding before launching elsewhere. These observations do not establish the cause of the Human-reported slowness and do not justify repeating that launch mode.
+
+Older receipts include exit 0 in `/tmp/slp-smoke-01-author-a3.log` and `/tmp/slp-smoke-01-doc-author-r4.log`, and exit 130 after handback in `/tmp/slp-smoke-01-doc-r5.log`; that last handback was not successful completion. These ephemeral logs are not durable prerequisites. Structured parent messaging and native lifecycle wait remain unverified; retained logs do not establish those APIs.
 
 ## Upstream source and syntax evidence
 

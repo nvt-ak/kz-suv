@@ -33,7 +33,7 @@ Establish a Human task grant, outcome/scope, ownership, resource bound, review o
 
 ### B — Safe start
 
-Use recorded capability evidence while valid; bind the intended live session and target. Prepare that assignment's cwd, permissions and worktree when needed. Launch into the verified assigned pane through a supported operation, establish readiness, deliver once and require task/scope/revision acknowledgment. Do not wait for unrelated panes. See agent-lifecycle.md and model-routing-and-context.md.
+Use recorded capability evidence while valid; bind the intended live session and target. Prepare that assignment's cwd, permissions and worktree when needed. Always launch delegated workers in direct interactive mode in the verified assigned pane; do not use one-shot/print mode or pipe the worker through a log wrapper. Establish readiness, deliver once and require task/scope/revision acknowledgment. Keep the session available for Human steering after handback. Do not wait for unrelated panes. See agent-lifecycle.md and model-routing-and-context.md.
 
 ### C — Evidence-based acceptance
 
