@@ -1,3 +1,5 @@
 audits/
 __pycache__/
 .slp-smoke-xXsnvh/
+docs/*.png
+docs/*.json
