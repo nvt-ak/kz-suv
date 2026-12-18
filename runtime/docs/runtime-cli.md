@@ -1,0 +1,142 @@
+# kz-suv runtime — daemon lifecycle (KZ-05)
+
+Process lifecycle bootstrap for the kz-suv daemon: `start`, `status`, `stop`, `config`, `logs`.
+Node.js 24.15.0, TypeScript, Zod-validated configuration, Pino structured logs with redaction.
+
+This package owns **process lifecycle only**. Persistence, single-writer fencing beyond the local
+lock, local IPC, command ledger, provider adapters and dispatch belong to KZ-06/KZ-07/KZ-08 and are
+reported as `not_implemented`. `process: ready` never means dispatch-ready.
+
+## Build and run
+
+```bash
+cd runtime
+npm ci            # or: npm install
+npm run build     # tsc -> dist/
+node dist/cli.js start
+node dist/cli.js status
+node dist/cli.js stop
+```
+
+`npm test` builds first, then runs the scoped Vitest suites (config, redaction, lifecycle).
+
+## Commands
+
+| Command | Behaviour |
+| --- | --- |
+| `start` | Acquires the ownership lock, spawns a detached daemon, waits until it publishes `ready`, prints the pid. Never removes an existing lock |
+| `status` | Reports process lifecycle (`not_started`, `starting`, `ready`, `stopping`, `unresponsive`, `unknown`), pid, heartbeat age, capability status and notes |
+| `stop` | Sends `SIGTERM` to the lock owner only, after re-verifying `(pid, start time)`; waits for exit |
+| `config` | Prints the effective configuration (file + env + flags), redacted |
+| `logs` | Prints trailing log lines, re-redacted on read; `--follow` streams new lines |
+
+Exit codes: `0` ok · `1` error · `2` invalid configuration · `3` already running · `4` not running ·
+`5` stale lock · `6` refused (ownership/authority) · `7` Node version mismatch · `8` timeout.
+
+## Configuration
+
+Precedence, lowest to highest: built-in defaults → config file → environment → flags.
+
+Default config file: `<data-dir>/kz-suv.config.json` (JSON, strict: unknown keys are rejected).
+
+```json
+{
+  "logging": { "level": "info", "file": "~/kz-suv-logs/daemon.log", "redactExtraKeys": ["tenantIdentifier"] },
+  "lifecycle": { "heartbeatIntervalMs": 2000, "startTimeoutMs": 10000, "stopTimeoutMs": 10000 },
+  "runtime": { "enforceExactNodeVersion": true, "expectedNodeVersion": "24.15.0" }
+}
+```
+
+| Flag | Environment | Meaning |
+| --- | --- | --- |
+| `--data-dir` | `KZ_SUV_DATA_DIR` | Data root, default `~/.local/share/kz-suv` |
+| `--config` | `KZ_SUV_CONFIG` | Config file path |
+| `--log-level` | `KZ_SUV_LOG_LEVEL` | `trace`…`fatal` |
+| `--log-file` | `KZ_SUV_LOG_FILE` | Log file, default `<data-dir>/logs/daemon.log` |
+| `--heartbeat-ms` | `KZ_SUV_HEARTBEAT_MS` | Heartbeat interval (100–60000) |
+| `--start-timeout-ms` | `KZ_SUV_START_TIMEOUT_MS` | Ready timeout for `start` |
+| `--stop-timeout-ms` | `KZ_SUV_STOP_TIMEOUT_MS` | Exit timeout for `stop` |
+| `--no-enforce-node-version` | `KZ_SUV_ENFORCE_NODE_VERSION=false` | Allow an unexpected Node version |
+
+A leading `~` is expanded. Paths are resolved before use. Invalid values fail with exit 2 and a
+per-field issue list; secret-looking values are never echoed.
+
+## Data directory layout
+
+```text
+<data-dir>/
+  kz-suv.config.json        # optional
+  kz-suv.db                 # reserved (KZ-06, not created here)
+  logs/daemon.log
+  artifacts/
+  snapshots/
+  runtime/
+    daemon.sock             # reserved (KZ-08, not created here)
+    daemon.lock             # ownership record: pid + process start time
+    daemon.state.json       # phase, heartbeat, capability report
+```
+
+Directories are created `0700`; the lock and state files are `0600`.
+
+Existing paths are validated before use, not repaired (plan §7 requires checking existing path
+permissions). A managed directory that is a symlink, is not a directory, is owned by another uid, or
+grants any group/other permission bit makes every command exit 6 with the offending mode. Nothing is
+chmodded — tightening a shared path silently is not this command's decision. Intermediate directories
+created by the tool get `0755`; only the managed leaf gets `0700`.
+
+## Lifecycle semantics
+
+- **Started ≠ ready.** `start` returns only after the daemon writes `phase: "ready"` with a fresh
+  heartbeat. A process that exits first yields exit 1; no ready within the timeout yields exit 8.
+- **One owner per data directory.** The lock is created with `O_EXCL`. A live owner means exit 3.
+- **Stale locks require manual intervention.** A dead owner, or a pid whose start time no longer
+  matches (recycled pid), is reported as stale with exit 5. KZ-05 never unlinks a lock it did not
+  create: a check-then-unlink would race a concurrent `start` that has just acquired the same path,
+  and no proven serialization primitive spans cleanup and acquisition yet. Inspect the process, then
+  delete `<data-dir>/runtime/daemon.lock` manually. There is no `--clear-stale-lock` flag.
+- **Unverifiable ownership blocks everything.** If the recorded pid is alive but its start time
+  cannot be read (`ps` missing, failing, timing out, or contradicting `kill(pid, 0)`), the lock is
+  `unverified`, not stale. `start` refuses (exit 6), `stop` refuses without signalling, and `status`
+  reports `process: unknown` with no capabilities. Only proof of death (kernel `ESRCH`, or a reused
+  pid) permits treating an owner as gone.
+- **Stop touches only owned resources.** Ownership is verified immediately before `SIGTERM`; a
+  mismatched, reused or unverifiable pid is refused (exit 6) and never signalled. `stop` does not
+  escalate to `SIGKILL`, does not restart Herdr, and does not touch provider processes.
+- **Unresponsive is not ready.** A stale heartbeat reports `process: unresponsive` with a note.
+- **State must belong to the current owner.** Phase and capabilities are reported only when the
+  state file matches the lock owner on pid, process start time *and* boot id. A mismatch reports
+  `process: unknown`, no capabilities and a note naming the differing fields.
+- **Clean shutdown** removes state and lock, closes the log sink and exits 0.
+
+## Logging and redaction
+
+Structured Pino JSON lines with ISO timestamps and a `component` base field. Redaction is applied
+twice: when a line is written and again when `logs` reads it.
+
+Redacted: field names matching password/secret/token/api-key/authorization/cookie/credential/
+private-key/session-id patterns (camel, snake, kebab), URL credentials, `Bearer`/`Token`/`Basic`
+credentials, known provider token prefixes, and `key=value` pairs inside free-form text. Errors keep
+`name`, `code` and a redacted `message`/`stack`. Circular structures, buffers and deep objects are
+bounded.
+
+Add project-specific names with `logging.redactExtraKeys`.
+
+A sink failure emits one sanitized stderr diagnostic and stops the daemon;
+flush/close reject instead of silently claiming success. Detached `start` does
+not capture child stderr: operators should retain stderr under their supervisor.
+Embedded callers own injected loggers and must close them; the daemon closes
+only loggers it creates. Shutdown is idempotent and returns the same completion.
+
+State/lock cleanup compares the owner generation before removal. This is not a
+filesystem compare-and-unlink primitive: manual replacement must happen only
+with writers quiescent. In-band stale reclaim remains disabled.
+
+## Known limits (not acceptance gaps hidden)
+
+- Capabilities for KZ-06/07/08 are hard-coded `not_implemented` in the state file; no runtime probe.
+- No socket, no IPC, no command dispatch, no provider activation.
+- No service installation. The macOS supervision design is documented in
+  [`docs/adr/ADR-013-macos-supervision.md`](../adr/ADR-013-macos-supervision.md) and is **not**
+  enabled; enabling needs separate authorization and runtime evidence.
+- The lock is advisory against other kz-suv processes; it is not a sandbox against same-user
+  processes that write files directly.
