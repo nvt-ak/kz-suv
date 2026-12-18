@@ -4,6 +4,10 @@ Trạng thái: **discovery pass — source/local-help only**, chưa runtime-acce
 
 ## 1. Ranh giới
 
+Baseline §3.3 gồm incidental historical process observations (`ps`) bên cạnh help/catalog/path checks; không phải inventory, identity validation hoặc live Core probe. Không mở rộng evidence đó thành current runtime proof. Khả năng `hc schema` từng liên hệ shared runtime tại §5.1 vẫn là unresolved authority caveat, không được coi là safe validated command.
+
+Current revision direct-tasks-r1 retains the m0-r1 source/local-help baseline below. Human conditionally approved published Core integration on 2026-12-18, not live probes. Current runtime control is still gated on capability validation, policy/permission gateway and target binding. No endpoint, topology completeness, process lifetime or installed-version refresh is claimed here. Main's independent-review pane mapping through `herdr-app` is not all-machines discovery evidence.
+
 - Chỉ đọc local help/catalog, tài liệu pinned và kiểm tra tồn tại đường dẫn. Không `hello`, không `events.subscribe`, không `doc.get`, không `herdr-app ls/status`, không attach/read/send, không socket scan, không restart/probe.
 - Revision pinned: herdr-app `11ca88ff7f968cf7bb6503b9707893ebb7b53bef`, herdr-core `0a7e36a674b8c9eca175cfac48331ae3c1078768` ([plan](../plans/brief-orchestration.md) §1.1); đi trước tag đã cài (app 21 commit, core 40 commit).
 - Cài đặt quan sát: `herdr-app 0.1.21`, `herdr-core`/`hc 0.1.23` (§3); trùng byte với help/API ở tag tương ứng (§3.2).

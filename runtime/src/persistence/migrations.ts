@@ -1,0 +1,62 @@
+import type { DatabaseSync } from "node:sqlite";
+import { chmodSync } from "node:fs";
+import { TOPOLOGY_SCHEMA } from "./topology-schema.js";
+import { WORKFLOW_SCHEMA } from "./workflow-schema.js";
+import { PROVENANCE_SCHEMA } from "./provenance-schema.js";
+
+const INITIAL_SCHEMA = `
+CREATE TABLE events (
+  journal_sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_id TEXT NOT NULL UNIQUE,
+  aggregate_id TEXT NOT NULL,
+  aggregate_sequence INTEGER NOT NULL CHECK(aggregate_sequence > 0),
+  source_id TEXT NOT NULL,
+  source_sequence INTEGER,
+  connection_epoch TEXT NOT NULL,
+  lifetime TEXT NOT NULL,
+  observed_at TEXT NOT NULL,
+  occurred_at TEXT,
+  correlation_id TEXT,
+  payload_version INTEGER NOT NULL CHECK(payload_version > 0),
+  payload TEXT NOT NULL CHECK(json_valid(payload)),
+  UNIQUE(aggregate_id,aggregate_sequence)
+) STRICT;
+CREATE TABLE state_snapshots (
+  aggregate_id TEXT PRIMARY KEY,
+  version INTEGER NOT NULL CHECK(version > 0),
+  state TEXT NOT NULL CHECK(json_valid(state)),
+  event_id TEXT NOT NULL REFERENCES events(event_id)
+) STRICT;
+CREATE TABLE ingestion_cursors (
+  source_id TEXT NOT NULL,
+  lifetime TEXT NOT NULL,
+  connection_epoch TEXT NOT NULL,
+  source_sequence INTEGER NOT NULL,
+  PRIMARY KEY(source_id,lifetime,connection_epoch)
+) STRICT;
+`;
+
+const MIGRATIONS = [INITIAL_SCHEMA, TOPOLOGY_SCHEMA, WORKFLOW_SCHEMA, PROVENANCE_SCHEMA];
+
+/** Preserve existing journals before upgrading; never overwrite an older recovery copy. */
+export function migrate(db: DatabaseSync, file: string): void {
+  const exists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
+  const latest = exists ? Number(db.prepare('SELECT coalesce(max(version),0) AS version FROM schema_migrations').get()!.version) : 0;
+  if (latest > MIGRATIONS.length) throw new Error('Database schema is newer than this runtime');
+  if (latest > 0 && latest < MIGRATIONS.length) {
+    const backup = `${file}.before-v${latest + 1}.db`;
+    db.prepare('VACUUM INTO ?').run(backup);
+    chmodSync(backup, 0o600);
+  }
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL
+    ) STRICT`);
+    for (let index = latest; index < MIGRATIONS.length; index++) {
+      db.exec(MIGRATIONS[index]!);
+      db.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)').run(index + 1,new Date().toISOString());
+    }
+    db.exec('COMMIT');
+  } catch (error) { db.exec('ROLLBACK'); throw error; }
+}

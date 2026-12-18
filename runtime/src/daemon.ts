@@ -1,9 +1,14 @@
-import { hostname } from 'node:os';
-import type { Context } from './config/load.js';
-import { ensureDataLayout } from './config/dirs.js';
-import { OwnershipError } from './errors.js';
-import { acquireLock, ownsLock, releaseLock, type LockRecord } from './lifecycle/lock.js';
-import { ownIdentity } from './lifecycle/identity.js';
+import { hostname } from "node:os";
+import type { Context } from "./config/load.js";
+import { ensureDataLayout } from "./config/dirs.js";
+import { OwnershipError } from "./errors.js";
+import {
+  acquireLock,
+  ownsLock,
+  releaseLock,
+  type LockRecord,
+} from "./lifecycle/lock.js";
+import { ownIdentity } from "./lifecycle/identity.js";
 import {
   STATE_SCHEMA_VERSION,
   removeState,
@@ -11,10 +16,10 @@ import {
   type CapabilityReport,
   type DaemonPhase,
   type DaemonState,
-} from './lifecycle/state.js';
-import { createLogger, type RuntimeLogger } from './logging/logger.js';
+} from "./lifecycle/state.js";
+import { createLogger, type RuntimeLogger } from "./logging/logger.js";
 
-export const RUNTIME_VERSION = '0.1.0';
+export const RUNTIME_VERSION = "0.1.0";
 
 /**
  * KZ-05 owns process lifecycle only. Everything later milestones must provide is
@@ -22,22 +27,31 @@ export const RUNTIME_VERSION = '0.1.0';
  * dispatch readiness.
  */
 export const CAPABILITIES: CapabilityReport = {
-  persistence: 'not_implemented',
-  singleWriterFencing: 'not_implemented',
-  localIpc: 'not_implemented',
-  providerAdapters: 'not_implemented',
-  commandLedger: 'not_implemented',
-  dispatch: 'not_implemented',
+  persistence: "not_implemented",
+  singleWriterFencing: "not_implemented",
+  localIpc: "not_implemented",
+  providerAdapters: "not_implemented",
+  commandLedger: "not_implemented",
+  dispatch: "not_implemented",
 };
+
+export interface DaemonStopResult {
+  readonly reason: string;
+  readonly failed: boolean;
+}
 
 export interface DaemonHandle {
   readonly ready: Promise<DaemonState>;
+  /** Settles after every shutdown path, including internal persistence failures. */
+  readonly stopped: Promise<DaemonStopResult>;
   shutdown(reason: string): Promise<void>;
 }
 
 export interface DaemonOptions {
   readonly context: Context;
   readonly logger?: RuntimeLogger;
+  /** Injected loggers remain caller-owned unless transferred after lock acquisition. */
+  readonly loggerOwnership?: "caller" | "daemon";
   /** Test seam: called once state is durable and phase is `ready`. */
   readonly onReady?: (state: DaemonState) => void;
 }
@@ -54,9 +68,15 @@ function bootId(): string {
 export function startDaemon(options: DaemonOptions): DaemonHandle {
   const { context } = options;
   const { config, paths } = context;
-  ensureDataLayout([paths.dataDir, paths.logsDir, paths.artifactsDir, paths.snapshotsDir, paths.runtimeDir]);
+  ensureDataLayout([
+    paths.dataDir,
+    paths.logsDir,
+    paths.artifactsDir,
+    paths.snapshotsDir,
+    paths.runtimeDir,
+  ]);
 
-  const ownsLogger = options.logger === undefined;
+  const createdLogger = options.logger === undefined;
   const logger =
     options.logger ??
     createLogger({
@@ -68,8 +88,8 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
 
   const identity = ownIdentity();
   if (identity === null) {
-    if (ownsLogger) void logger.close().catch(() => {});
-    throw new Error('cannot determine own process identity');
+    if (createdLogger) void logger.close().catch(() => {});
+    throw new Error("cannot determine own process identity");
   }
 
   const record: LockRecord = {
@@ -85,27 +105,32 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
   if (!acquired.ok) {
     const inspection = acquired.inspection;
     const detail =
-      inspection.kind === 'held'
+      inspection.kind === "held"
         ? `held by pid ${inspection.record.pid} (${inspection.verdict})`
-        : inspection.kind === 'unverified'
+        : inspection.kind === "unverified"
           ? `pid ${inspection.record.pid} is alive but unverifiable (${inspection.reason})`
-          : inspection.kind === 'stale'
+          : inspection.kind === "stale"
             ? `stale lock from pid ${inspection.record.pid}`
-            : inspection.kind === 'corrupt'
+            : inspection.kind === "corrupt"
               ? `corrupt lock file: ${inspection.reason}`
-              : 'lock present';
-    if (ownsLogger) void logger.close().catch(() => {});
-    throw new OwnershipError(`another runtime owns ${paths.lock}: ${detail}`, inspection.kind);
+              : "lock present";
+    if (createdLogger) void logger.close().catch(() => {});
+    throw new OwnershipError(
+      `another runtime owns ${paths.lock}: ${detail}`,
+      inspection.kind,
+    );
   }
 
   let heartbeatSeq = 0;
-  let phase: DaemonPhase = 'starting';
+  let phase: DaemonPhase = "starting";
   let shuttingDown = false;
   let shutdownPromise: Promise<void> | null = null;
   let heartbeatTimer: NodeJS.Timeout | null = null;
+  const stopped = Promise.withResolvers<DaemonStopResult>();
 
   const persist = (nextPhase: DaemonPhase): DaemonState => {
-    if (!ownsLock(paths.lock, record)) throw new Error('daemon lock ownership lost');
+    if (!ownsLock(paths.lock, record))
+      throw new Error("daemon lock ownership lost");
     const state: DaemonState = {
       schemaVersion: STATE_SCHEMA_VERSION,
       daemon: {
@@ -113,7 +138,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         startedAt: identity.startedAt,
         bootId: record.bootId,
         version: RUNTIME_VERSION,
-        nodeVersion: process.version.replace(/^v/, ''),
+        nodeVersion: process.version.replace(/^v/, ""),
         dataDir: config.dataDir,
         phase: nextPhase,
       },
@@ -128,55 +153,82 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
   const shutdown = (reason: string): Promise<void> => {
     if (shutdownPromise) return shutdownPromise;
     shuttingDown = true;
-    phase = 'stopping';
+    phase = "stopping";
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
     }
     shutdownPromise = (async () => {
+      let failed =
+        reason === "heartbeat_failed" ||
+        reason === "log_sink_failed" ||
+        reason === "startup_failed";
       try {
-        logger.info({ event: 'daemon.stopping', reason, pid: identity.pid }, 'daemon stopping');
-      } finally {
         try {
-          removeState(paths.state, record);
+          logger.info(
+            { event: "daemon.stopping", reason, pid: identity.pid },
+            "daemon stopping",
+          );
         } finally {
-          try { releaseLock(paths.lock, record); }
-          finally { if (ownsLogger) await logger.close(); }
+          try {
+            removeState(paths.state, record);
+          } finally {
+            try {
+              if (createdLogger || options.loggerOwnership === "daemon")
+                await logger.close();
+            } finally {
+              releaseLock(paths.lock, record);
+            }
+          }
         }
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        stopped.resolve({ reason, failed });
       }
     })();
     return shutdownPromise;
   };
 
-  void logger.failure.then(() => shutdown('log_sink_failed')).catch(() => {});
+  void logger.failure.then(() => shutdown("log_sink_failed")).catch(() => {});
 
   const ready = (async (): Promise<DaemonState> => {
     try {
       await logger.flush();
-      if (shuttingDown) throw new Error('daemon startup cancelled by shutdown');
-      logger.info({ event: 'daemon.ready', pid: identity.pid, dataDir: config.dataDir }, 'daemon ready');
+      if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
+      logger.info(
+        { event: "daemon.ready", pid: identity.pid, dataDir: config.dataDir },
+        "daemon ready",
+      );
       await logger.flush();
-      if (shuttingDown) throw new Error('daemon startup cancelled by shutdown');
-      phase = 'ready';
-      const state = persist('ready');
+      if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
+      phase = "ready";
+      const state = persist("ready");
       heartbeatTimer = setInterval(() => {
         if (shuttingDown) return;
         heartbeatSeq += 1;
         try {
           persist(phase);
         } catch (error) {
-          logger.error({ event: 'daemon.heartbeat_failed', err: error }, 'heartbeat write failed');
-          void shutdown('heartbeat_failed').catch(() => {});
+          logger.error(
+            { event: "daemon.heartbeat_failed", err: error },
+            "heartbeat write failed",
+          );
+          void shutdown("heartbeat_failed").catch(() => {});
         }
       }, config.lifecycle.heartbeatIntervalMs);
       options.onReady?.(state);
       return state;
     } catch (error) {
-      try { await shutdown('startup_failed'); } catch { /* retain startup failure */ }
+      try {
+        await shutdown("startup_failed");
+      } catch {
+        /* retain startup failure */
+      }
       throw error;
     }
   })();
 
-  return { ready, shutdown };
+  return { ready, stopped: stopped.promise, shutdown };
 }
-

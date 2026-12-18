@@ -65,7 +65,17 @@ function createMissingPath(dir: string): void {
     }
   }
   for (const component of missing.reverse()) {
-    mkdirSync(component, { mode: component === target ? 0o700 : 0o755 });
+    try {
+      mkdirSync(component, { mode: component === target ? 0o700 : 0o755 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+      // A contender may have created this component since our missing-path scan.
+      // Do not traverse a replacement symlink or accept a non-directory.
+      const stats = lstatSync(component);
+      if (stats.isSymbolicLink() || !stats.isDirectory()) {
+        throw new ConfigError(`refusing raced non-directory data path: ${component}`, ['not a directory or symlink']);
+      }
+    }
   }
 }
 

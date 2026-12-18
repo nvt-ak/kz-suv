@@ -2,7 +2,7 @@
 
 ## Purpose and responsibilities
 
-Pursue the Human outcome through bounded delegation and independent judgment. This is an operating policy, not an implemented adapter, runtime permission sandbox or proof of installed capability. `herdr-app` is the only selected orchestration interface. Layout is visible and incremental: prepare each target before using it; there is no full-layout barrier or mandatory pane arrangement.
+Pursue the Human outcome through bounded delegation and independent judgment. This is an operating policy, not an implemented adapter, runtime permission sandbox or proof of installed capability. `herdr-app` is the only selected agent-orchestration interface. For the current `tasks/` implementation grant, Human approved published Herdr Core integration on 2026-12-18, conditional on capability validation, a policy/permission gateway and proven target binding before enabling control. This is design/implementation authority, not live-target control or approval of destructive/external actions, fault injection or service installation/loading. Layout is visible and incremental: prepare each target before using it; there is no full-layout barrier or mandatory pane arrangement.
 
 | Responsibility | Accountable for | Does not imply |
 | --- | --- | --- |

@@ -1,6 +1,7 @@
 import { existsSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
+import { StringDecoder } from 'node:string_decoder';
 import type { Context } from '../config/load.js';
 import { EXIT } from '../errors.js';
 import { redactLogLine } from '../logging/redact.js';
@@ -22,7 +23,7 @@ export interface LogsResult {
 }
 
 /** Reads only the tail of the log file: no full-file scan for large logs. */
-async function tailLines(file: string, lines: number): Promise<string[]> {
+async function tailSnapshot(file: string, lines: number): Promise<{ buffer: Buffer; offset: number }> {
   const handle = await open(file, 'r');
   try {
     const { size } = await handle.stat();
@@ -39,10 +40,7 @@ async function tailLines(file: string, lines: number): Promise<string[]> {
       count = 0;
       for (const byte of buffer) if (byte === 0x0a) count += 1;
     }
-    const text = buffer.toString('utf8');
-    const all = text.split('\n');
-    if (all.length > 0 && all[all.length - 1] === '') all.pop();
-    return all.slice(-lines);
+    return { buffer, offset: size };
   } finally {
     await handle.close();
   }
@@ -52,11 +50,12 @@ async function tailLines(file: string, lines: number): Promise<string[]> {
 async function followFile(
   file: string,
   startOffset: number,
+  decoder: StringDecoder,
+  pending: string,
   emit: (line: string) => void,
   followForMs: number | undefined,
 ): Promise<void> {
   let offset = startOffset;
-  let pending = '';
   let stopped = false;
   const stop = (): void => {
     stopped = true;
@@ -77,15 +76,16 @@ async function followFile(
         // Truncated/rotated: restart from the beginning of the new file.
         offset = 0;
         pending = '';
+        decoder = new StringDecoder('utf8');
       }
       if (size === offset) continue;
       const handle = await open(file, 'r');
       try {
         const length = size - offset;
         const buffer = Buffer.alloc(length);
-        await handle.read(buffer, 0, length, offset);
-        offset = size;
-        pending += buffer.toString('utf8');
+        const { bytesRead } = await handle.read(buffer, 0, length, offset);
+        offset += bytesRead;
+        pending += decoder.write(buffer.subarray(0, bytesRead));
       } finally {
         await handle.close();
       }
@@ -114,7 +114,13 @@ export async function readLogs(options: LogsOptions): Promise<LogsResult> {
 
   const lines = Math.max(1, Math.min(options.lines ?? 200, 100_000));
   let emitted = 0;
-  for (const line of await tailLines(file, lines)) {
+  const snapshot = await tailSnapshot(file, lines);
+  const decoder = new StringDecoder('utf8');
+  const text = options.follow ? decoder.write(snapshot.buffer) : snapshot.buffer.toString('utf8');
+  const initial = text.split('\n');
+  const pending = initial.pop() ?? '';
+  if (!options.follow && pending.length > 0) initial.push(pending);
+  for (const line of initial.slice(-lines)) {
     write(redactLogLine(line, extraKeys).trimEnd());
     emitted += 1;
   }
@@ -122,7 +128,9 @@ export async function readLogs(options: LogsOptions): Promise<LogsResult> {
   if (options.follow) {
     await followFile(
       file,
-      statSync(file).size,
+      snapshot.offset,
+      decoder,
+      pending,
       (line) => {
         write(redactLogLine(line, extraKeys).trimEnd());
         emitted += 1;

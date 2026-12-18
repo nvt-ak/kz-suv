@@ -1,12 +1,21 @@
-import { ensureDataLayout, inspectDataLayout } from './config/dirs.js';
-import { readFlags, loadContext, type Context } from './config/load.js';
-import { EXIT, OwnershipError } from './errors.js';
-import { createLogger } from './logging/logger.js';
-import { redactValue } from './logging/redact.js';
-import { startDaemon, CAPABILITIES, RUNTIME_VERSION, type DaemonHandle } from './daemon.js';
-import { exitCodeForStart, startProcess } from './lifecycle/supervisor.js';
-import { exitCodeForStop, readStatus, stopProcess } from './lifecycle/control.js';
-import { exitCodeForLogs, readLogs } from './commands/logs.js';
+import { ensureDataLayout, inspectDataLayout } from "./config/dirs.js";
+import { readFlags, loadContext, type Context } from "./config/load.js";
+import { EXIT, OwnershipError } from "./errors.js";
+import { createLogger } from "./logging/logger.js";
+import { redactValue } from "./logging/redact.js";
+import {
+  startDaemon,
+  CAPABILITIES,
+  RUNTIME_VERSION,
+  type DaemonHandle,
+} from "./daemon.js";
+import { exitCodeForStart, startProcess } from "./lifecycle/supervisor.js";
+import {
+  exitCodeForStop,
+  readStatus,
+  stopProcess,
+} from "./lifecycle/control.js";
+import { exitCodeForLogs, readLogs } from "./commands/logs.js";
 
 const USAGE = `kz-suv runtime (KZ-05 lifecycle bootstrap)
 
@@ -41,28 +50,28 @@ Exit codes:
 
 /** Flags that consume the following token as their value. */
 const VALUE_FLAGS: Record<string, true> = {
-  '--data-dir': true,
-  '--config': true,
-  '--log-level': true,
-  '--log-file': true,
-  '--heartbeat-ms': true,
-  '--start-timeout-ms': true,
-  '--stop-timeout-ms': true,
-  '--lines': true,
+  "--data-dir": true,
+  "--config": true,
+  "--log-level": true,
+  "--log-file": true,
+  "--heartbeat-ms": true,
+  "--start-timeout-ms": true,
+  "--stop-timeout-ms": true,
+  "--lines": true,
 };
 
 /** Flags that stand alone. Anything else is rejected, so removed options fail loudly. */
 const BOOLEAN_FLAGS: Record<string, true> = {
-  '--follow': true,
-  '--json': true,
-  '--help': true,
-  '-h': true,
-  '--enforce-node-version': true,
-  '--no-enforce-node-version': true,
+  "--follow": true,
+  "--json": true,
+  "--help": true,
+  "-h": true,
+  "--enforce-node-version": true,
+  "--no-enforce-node-version": true,
 };
 
 function flagName(token: string): string {
-  const eq = token.indexOf('=');
+  const eq = token.indexOf("=");
   return eq === -1 ? token : token.slice(0, eq);
 }
 
@@ -70,7 +79,7 @@ function flagName(token: string): string {
 function unknownFlag(argv: readonly string[]): string | null {
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
-    if (token === undefined || !token.startsWith('-')) continue;
+    if (token === undefined || !token.startsWith("-")) continue;
     const name = flagName(token);
     if (VALUE_FLAGS[name] === true) {
       const hasInlineValue = name !== token;
@@ -88,8 +97,9 @@ function firstPositional(argv: readonly string[]): string | null {
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (token === undefined) continue;
-    if (token.startsWith('-')) {
-      if (VALUE_FLAGS[flagName(token)] === true && flagName(token) === token) index += 1;
+    if (token.startsWith("-")) {
+      if (VALUE_FLAGS[flagName(token)] === true && flagName(token) === token)
+        index += 1;
       continue;
     }
     return token;
@@ -103,14 +113,22 @@ function printJson(value: unknown): void {
 
 function nodeVersionMismatch(context: Context): string | null {
   if (!context.config.runtime.enforceExactNodeVersion) return null;
-  const actual = process.version.replace(/^v/, '');
+  const actual = process.version.replace(/^v/, "");
   if (actual === context.config.runtime.expectedNodeVersion) return null;
-  return `expected Node ${context.config.runtime.expectedNodeVersion}, running ${actual}; ` +
-    'use --no-enforce-node-version to override';
+  return (
+    `expected Node ${context.config.runtime.expectedNodeVersion}, running ${actual}; ` +
+    "use --no-enforce-node-version to override"
+  );
 }
 
 async function runDaemonChild(context: Context): Promise<number> {
-  ensureDataLayout([context.paths.dataDir, context.paths.logsDir, context.paths.artifactsDir, context.paths.snapshotsDir, context.paths.runtimeDir]);
+  ensureDataLayout([
+    context.paths.dataDir,
+    context.paths.logsDir,
+    context.paths.artifactsDir,
+    context.paths.snapshotsDir,
+    context.paths.runtimeDir,
+  ]);
   const logger = createLogger({
     level: context.config.logging.level,
     file: context.config.logging.file,
@@ -120,58 +138,72 @@ async function runDaemonChild(context: Context): Promise<number> {
 
   let handle: DaemonHandle;
   try {
-    handle = startDaemon({ context, logger });
+    handle = startDaemon({ context, logger, loggerOwnership: "daemon" });
   } catch (error) {
     if (error instanceof OwnershipError) {
-      logger.error({ event: 'daemon.start_refused', reason: error.message }, 'refusing to start');
+      logger.error(
+        { event: "daemon.start_refused", reason: error.message },
+        "refusing to start",
+      );
       await logger.close();
-      return EXIT.alreadyRunning;
+      switch (error.inspectionKind) {
+        case "held":
+          return EXIT.alreadyRunning;
+        case "stale":
+        case "corrupt":
+          return EXIT.stale;
+        case "unverified":
+          return EXIT.refused;
+        case "absent":
+          return EXIT.error;
+      }
     }
-    logger.error({ event: 'daemon.start_failed', err: error }, 'daemon failed to start');
+    logger.error(
+      { event: "daemon.start_failed", err: error },
+      "daemon failed to start",
+    );
     await logger.close();
     return EXIT.error;
   }
 
-  let stopping = false;
-  let exitCode: number = EXIT.ok;
-  const finished = Promise.withResolvers<void>();
-  const stop = async (signal: string): Promise<void> => {
-    if (stopping) return;
-    stopping = true;
-    try {
-      await handle.shutdown(signal);
-    } catch {
-      exitCode = EXIT.error;
-    } finally {
-      finished.resolve();
-    }
+  const stop = (signal: string): void => {
+    void handle.shutdown(signal).catch(() => {});
   };
-  void logger.failure.then(() => {
-    exitCode = EXIT.error;
-    return stop('log_sink_failed');
-  });
-  process.on('SIGTERM', () => void stop('SIGTERM'));
-  process.on('SIGINT', () => void stop('SIGINT'));
-  process.on('uncaughtException', (error) => {
-    logger.error({ event: 'daemon.uncaught_exception', err: error }, 'uncaught exception');
-  });
-  process.on('unhandledRejection', (reason) => {
-    logger.error({ event: 'daemon.unhandled_rejection', err: reason }, 'unhandled rejection');
-  });
+  const onTerm = (): void => stop("SIGTERM");
+  const onInt = (): void => stop("SIGINT");
+  const onException = (error: Error): void => {
+    logger.error(
+      { event: "daemon.uncaught_exception", err: error },
+      "uncaught exception",
+    );
+  };
+  const onRejection = (reason: unknown): void => {
+    logger.error(
+      { event: "daemon.unhandled_rejection", err: reason },
+      "unhandled rejection",
+    );
+  };
+  process.on("SIGTERM", onTerm);
+  process.on("SIGINT", onInt);
+  process.on("uncaughtException", onException);
+  process.on("unhandledRejection", onRejection);
 
   try {
     await handle.ready;
-    await finished.promise;
-    return exitCode;
+    const result = await handle.stopped;
+    return result.failed ? EXIT.error : EXIT.ok;
   } finally {
-    try { await handle.shutdown('child_exit'); }
-    finally { await logger.close(); }
+    process.off("SIGTERM", onTerm);
+    process.off("SIGINT", onInt);
+    process.off("uncaughtException", onException);
+    process.off("unhandledRejection", onRejection);
+    await handle.shutdown("child_exit");
   }
 }
 
 async function main(argv: readonly string[]): Promise<number> {
   const flags = readFlags(argv);
-  if (flags.has('--help') || argv.includes('-h')) {
+  if (flags.has("--help") || argv.includes("-h")) {
     process.stdout.write(USAGE);
     return EXIT.ok;
   }
@@ -183,13 +215,20 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 
   // Positional command; flags before it are allowed (see firstPositional).
-  const command = firstPositional(argv) ?? 'help';
-  if (command === 'help') {
+  const command = firstPositional(argv) ?? "help";
+  if (command === "help") {
     process.stdout.write(USAGE);
     return EXIT.ok;
   }
 
-  const known = new Set(['start', 'status', 'stop', 'config', 'logs', '__daemon']);
+  const known = new Set([
+    "start",
+    "status",
+    "stop",
+    "config",
+    "logs",
+    "__daemon",
+  ]);
   if (!known.has(command)) {
     process.stderr.write(`unknown command: ${command}\n\n${USAGE}`);
     return EXIT.config;
@@ -201,12 +240,13 @@ async function main(argv: readonly string[]): Promise<number> {
   } catch (error) {
     process.stderr.write(`${(error as Error).message}\n`);
     const issues = (error as { issues?: readonly string[] }).issues;
-    if (issues) for (const issue of issues) process.stderr.write(`  - ${issue}\n`);
+    if (issues)
+      for (const issue of issues) process.stderr.write(`  - ${issue}\n`);
     return EXIT.config;
   }
 
   const mismatch = nodeVersionMismatch(context);
-  if (mismatch !== null && command !== '__daemon') {
+  if (mismatch !== null && command !== "__daemon") {
     process.stderr.write(`${mismatch}\n`);
     return EXIT.nodeMismatch;
   }
@@ -224,22 +264,27 @@ async function main(argv: readonly string[]): Promise<number> {
   } catch (error) {
     process.stderr.write(`${(error as Error).message}\n`);
     const issues = (error as { issues?: readonly string[] }).issues;
-    if (issues) for (const issue of issues) process.stderr.write(`  - ${issue}\n`);
+    if (issues)
+      for (const issue of issues) process.stderr.write(`  - ${issue}\n`);
     return EXIT.refused;
   }
 
-  const json = flags.has('--json');
+  const json = flags.has("--json");
 
   switch (command) {
-    case '__daemon':
+    case "__daemon":
       return runDaemonChild(context);
 
-    case 'start': {
+    case "start": {
       const result = await startProcess({ context });
-      if (result.kind === 'started') {
-        if (json) printJson({ status: 'ready', pid: result.pid, state: result.state });
-        else process.stdout.write(`daemon ready (pid ${result.pid}, data ${context.config.dataDir})\n`);
-      } else if (result.kind === 'already_running') {
+      if (result.kind === "started") {
+        if (json)
+          printJson({ status: "ready", pid: result.pid, state: result.state });
+        else
+          process.stdout.write(
+            `daemon ready (pid ${result.pid}, data ${context.config.dataDir})\n`,
+          );
+      } else if (result.kind === "already_running") {
         process.stderr.write(`already running (pid ${result.pid})\n`);
       } else {
         process.stderr.write(`${result.message}\n`);
@@ -247,40 +292,49 @@ async function main(argv: readonly string[]): Promise<number> {
       return exitCodeForStart(result);
     }
 
-    case 'status': {
+    case "status": {
       const report = readStatus(context);
       if (json) {
         printJson(redactValue(report));
       } else {
         process.stdout.write(`data dir:  ${report.dataDir}\n`);
         process.stdout.write(`process:   ${report.process}\n`);
-        process.stdout.write(`pid:       ${report.pid ?? '-'}\n`);
-        if (report.heartbeatAgeMs !== null) process.stdout.write(`heartbeat: ${report.heartbeatAgeMs}ms ago\n`);
-        process.stdout.write(`dispatch:  not_ready (KZ-06/KZ-07/KZ-08 dependencies are not implemented)\n`);
+        process.stdout.write(`pid:       ${report.pid ?? "-"}\n`);
+        if (report.heartbeatAgeMs !== null)
+          process.stdout.write(`heartbeat: ${report.heartbeatAgeMs}ms ago\n`);
+        process.stdout.write(
+          `dispatch:  not_ready (KZ-06/KZ-07/KZ-08 dependencies are not implemented)\n`,
+        );
         if (report.capabilities) {
           for (const [name, status] of Object.entries(report.capabilities)) {
             process.stdout.write(`  ${name}: ${status}\n`);
           }
         }
-        for (const note of report.notes) process.stdout.write(`note: ${note}\n`);
+        for (const note of report.notes)
+          process.stdout.write(`note: ${note}\n`);
       }
-      return report.process === 'not_started' ? EXIT.notRunning : EXIT.ok;
+      return report.process === "not_started" ? EXIT.notRunning : EXIT.ok;
     }
 
-    case 'stop': {
+    case "stop": {
       const result = await stopProcess({ context });
-      if (result.kind === 'stopped') process.stdout.write(`stopped (pid ${result.pid})\n`);
-      else if (result.kind === 'not_running') process.stdout.write('not running\n');
+      if (result.kind === "stopped")
+        process.stdout.write(`stopped (pid ${result.pid})\n`);
+      else if (result.kind === "not_running")
+        process.stdout.write("not running\n");
       else process.stderr.write(`${result.message}\n`);
       return exitCodeForStop(result);
     }
 
-    case 'config': {
+    case "config": {
       const effective = {
         dataDir: context.config.dataDir,
         configFile: context.config.configFile,
         configFileExists: context.config.configFileExists,
-        logging: { level: context.config.logging.level, file: context.config.logging.file },
+        logging: {
+          level: context.config.logging.level,
+          file: context.config.logging.file,
+        },
         lifecycle: context.config.lifecycle,
         runtime: context.config.runtime,
         capabilities: CAPABILITIES,
@@ -290,7 +344,9 @@ async function main(argv: readonly string[]): Promise<number> {
       if (json) printJson(redactValue(effective));
       else {
         process.stdout.write(`data dir:   ${context.config.dataDir}\n`);
-        process.stdout.write(`config:     ${context.config.configFile}${context.config.configFileExists ? '' : ' (absent, defaults)'}\n`);
+        process.stdout.write(
+          `config:     ${context.config.configFile}${context.config.configFileExists ? "" : " (absent, defaults)"}\n`,
+        );
         process.stdout.write(`log level:  ${context.config.logging.level}\n`);
         process.stdout.write(`log file:   ${context.config.logging.file}\n`);
         for (const [key, value] of Object.entries(context.config.lifecycle)) {
@@ -303,15 +359,20 @@ async function main(argv: readonly string[]): Promise<number> {
       return EXIT.ok;
     }
 
-    case 'logs': {
-      const linesRaw = flags.get('--lines');
+    case "logs": {
+      const linesRaw = flags.get("--lines");
       const lines = linesRaw === undefined ? 200 : Number(linesRaw);
       if (!Number.isInteger(lines) || lines < 1) {
         process.stderr.write(`invalid --lines value: ${linesRaw}\n`);
         return EXIT.config;
       }
-      const result = await readLogs({ context, lines, follow: flags.has('--follow') });
-      if (result.kind === 'missing_file') process.stderr.write(`no log file at ${context.config.logging.file}\n`);
+      const result = await readLogs({
+        context,
+        lines,
+        follow: flags.has("--follow"),
+      });
+      if (result.kind === "missing_file")
+        process.stderr.write(`no log file at ${context.config.logging.file}\n`);
       return exitCodeForLogs(result);
     }
   }

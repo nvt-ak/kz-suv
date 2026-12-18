@@ -1,6 +1,6 @@
 # KZ-01 — Authority và implementation-ready contracts
 
-- Trạng thái: blocked; worker đã ACK m0-r1; phiên hiển thị `Session-only model: kz/room-peer-lite` nhưng request tiếp tục lỗi `All credentials for model gemini-3.8-flash-high are cooling down`; chưa xác định backend mapping/fallback, chưa technical-accepted. Evidence: [M0 receipt](../docs/discovery/m0-launch-receipt.md).
+- Trạng thái: documentation contract technically accepted, direct-tasks-r1. Author/accepting Lead Main `t1t4`; independent Peer `t1tk` (`kz/room-peer`, thinking high selected) trả PASS bounded sau khi đọc lại fixes qua `herdr-app`; không review runtime. H1 resolved conditionally; runtime capability/gateway/target-binding gates chưa mở. Main kiểm tra 6 authority/task documents: 0 broken local links. Không tuyên bố runtime acceptance hoặc Human acceptance toàn backlog. Evidence: [authority contract](../docs/discovery/authority-contracts.md).
 - Milestone: M0.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §1; §2; §4; §14.
 - Dependencies: Không có prerequisite task; phải giữ authority boundaries của nguồn.

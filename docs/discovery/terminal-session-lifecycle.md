@@ -8,6 +8,8 @@ Inputs đã đọc trong pass này (không coi là đã nghiệm thu): [authorit
 
 ## 1. Ranh giới bằng chứng
 
+Current documentation revision `recovery-r1` retains baseline m0-r2 contracts and historical observations. KZ-01/02 documentation acceptance does not establish runtime proof; conditional Core integration remains gated by capability validation, permission gateway and target binding. No provider probes, fault injection or service loading were performed for this revision. Historical unknowns remain unknown unless the owning implementation task supplies executed evidence.
+
 | Mức | Trong tài liệu này | Kiểm chứng |
 | --- | --- | --- |
 | Source-supported | Contract trích từ plan/pinned revisions qua ba artifacts KZ-02/KZ-03; mọi trích dẫn giữ nguyên nhãn của nguồn | Đọc trực tiếp repo trong pass này |
@@ -159,7 +161,7 @@ Mọi bound cấu hình được, có default ghi trong config schema, và phả
 | U08 | Provider native session/resume cho cả ba provider | G06 chưa đóng; recovery level Provider bị chặn | KZ-03 → KZ-16–19 | Provider proof có grant |
 | U09 | All-machines inventory coverage | Không được claim full coverage | KZ-02 → KZ-10 | Live `terminal.list {on}` nếu có |
 | U10 | Durability failure class nào đã kiểm chứng | Không được tuyên bố accepted class | KZ-06, KZ-22 | Process-crash + OS/power evidence riêng |
-| U11 | Authority reconciliation policy `herdr-app` vs Core control | Core control edge đang đóng | Human (plan §14.1) | Human decision |
+| U11 | Conditional Core integration approved; control edge still disabled | Capability validation, policy/permission gateway và target binding chưa proven | KZ-10/KZ-13; Lead Main | Ba conditions proven theo D-L7; không live-probe grant |
 | U12 | Ba lần `hc schema` của KZ-02 có chạm shared Core không | Có thể ảnh hưởng tính hợp lệ của evidence đã thu | Main/Lead đánh giá | Xác nhận từ Main; không tự tái xác nhận |
 
 ## 11. Acceptance mapping (contract defined ≠ proven)

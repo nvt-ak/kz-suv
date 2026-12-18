@@ -1,0 +1,216 @@
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { migrate } from "./migrations.js";
+
+export interface Observation {
+  readonly id: string;
+  readonly aggregateId: string;
+  readonly aggregateSequence: number;
+  readonly sourceId: string;
+  readonly sourceSequence?: number;
+  readonly connectionEpoch: string;
+  readonly lifetime: string;
+  readonly observedAt: string;
+  readonly occurredAt?: string;
+  readonly correlationId?: string;
+  readonly payloadVersion: number;
+  readonly payload: unknown;
+}
+export interface Snapshot {
+  readonly version: number;
+  readonly state: unknown;
+}
+export interface JournalOptions {
+  readonly file: string;
+  readonly busyTimeoutMs: number;
+}
+export interface StoredEvent extends Observation {
+  readonly journalSequence: number;
+}
+
+/** Owns its SQLite connection; all durable ingestion writes use one transaction. */
+export class Journal {
+  private readonly db: DatabaseSync;
+
+  constructor(options: JournalOptions) {
+    if (
+      !Number.isSafeInteger(options.busyTimeoutMs) ||
+      options.busyTimeoutMs < 0
+    ) {
+      throw new RangeError("busyTimeoutMs must be a nonnegative safe integer");
+    }
+    this.db = new DatabaseSync(options.file);
+    try {
+      this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
+        PRAGMA foreign_keys=ON; PRAGMA busy_timeout=${options.busyTimeoutMs};`);
+      this.assertDurability();
+      migrate(this.db, options.file);
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
+  }
+
+  settings() {
+    const value = (name: string) =>
+      Object.values(this.db.prepare(`PRAGMA ${name}`).get()!)[0];
+    return {
+      journalMode: value("journal_mode"),
+      synchronous: value("synchronous"),
+      foreignKeys: value("foreign_keys"),
+      busyTimeoutMs: value("busy_timeout"),
+    };
+  }
+
+  private assertDurability(): void {
+    const settings = this.settings();
+    if (
+      settings.journalMode !== "wal" ||
+      settings.synchronous !== 2 ||
+      settings.foreignKeys !== 1
+    ) {
+      throw new Error(
+        "Required SQLite durability settings could not be verified",
+      );
+    }
+  }
+
+  ingest(
+    event: Observation,
+    snapshot: Snapshot,
+    acknowledge?: () => void,
+  ): { inserted: boolean } {
+    this.assertDurability();
+    this.db.exec("BEGIN IMMEDIATE");
+    let inserted = false;
+    try {
+      const existing = this.db
+        .prepare("SELECT event_id FROM events WHERE event_id = ?")
+        .get(event.id);
+      if (!existing) {
+        this.persist(event, snapshot);
+        inserted = true;
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    acknowledge?.();
+    return { inserted };
+  }
+
+  private persist(event: Observation, snapshot: Snapshot): void {
+    this.db
+      .prepare(
+        `INSERT INTO events(event_id,aggregate_id,aggregate_sequence,source_id,
+      source_sequence,connection_epoch,lifetime,observed_at,occurred_at,correlation_id,payload_version,payload)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        event.id,
+        event.aggregateId,
+        event.aggregateSequence,
+        event.sourceId,
+        event.sourceSequence ?? null,
+        event.connectionEpoch,
+        event.lifetime,
+        event.observedAt,
+        event.occurredAt ?? null,
+        event.correlationId ?? null,
+        event.payloadVersion,
+        JSON.stringify(event.payload),
+      );
+    this.db
+      .prepare(
+        `INSERT INTO state_snapshots(aggregate_id,version,state,event_id) VALUES(?,?,?,?)
+      ON CONFLICT(aggregate_id) DO UPDATE SET version=excluded.version,state=excluded.state,event_id=excluded.event_id`,
+      )
+      .run(
+        event.aggregateId,
+        snapshot.version,
+        JSON.stringify(snapshot.state),
+        event.id,
+      );
+    if (event.sourceSequence !== undefined)
+      this.db
+        .prepare(
+          `INSERT INTO ingestion_cursors
+      (source_id,lifetime,connection_epoch,source_sequence) VALUES(?,?,?,?)
+      ON CONFLICT(source_id,lifetime,connection_epoch) DO UPDATE SET
+      source_sequence=max(source_sequence,excluded.source_sequence)`,
+        )
+        .run(
+          event.sourceId,
+          event.lifetime,
+          event.connectionEpoch,
+          event.sourceSequence,
+        );
+  }
+
+  snapshot(aggregateId: string): Snapshot | undefined {
+    const row = this.db
+      .prepare("SELECT version,state FROM state_snapshots WHERE aggregate_id=?")
+      .get(aggregateId);
+    return row
+      ? { version: Number(row.version), state: JSON.parse(String(row.state)) }
+      : undefined;
+  }
+
+  cursor(
+    sourceId: string,
+    lifetime: string,
+    connectionEpoch: string,
+  ): number | undefined {
+    const row = this.db
+      .prepare(
+        `SELECT source_sequence FROM ingestion_cursors
+      WHERE source_id=? AND lifetime=? AND connection_epoch=?`,
+      )
+      .get(sourceId, lifetime, connectionEpoch);
+    return row ? Number(row.source_sequence) : undefined;
+  }
+
+  eventsAfter(sequence: number, limit: number): StoredEvent[] {
+    if (
+      !Number.isSafeInteger(limit) ||
+      limit < 1 ||
+      !Number.isSafeInteger(sequence) ||
+      sequence < 0
+    ) {
+      throw new RangeError(
+        "Journal pagination requires a nonnegative sequence and positive limit",
+      );
+    }
+    return this.db
+      .prepare(
+        `SELECT * FROM events WHERE journal_sequence>?
+      ORDER BY journal_sequence LIMIT ?`,
+      )
+      .all(sequence, limit)
+      .map((row) => this.readEvent(row));
+  }
+
+  private readEvent(r: Record<string, SQLOutputValue>): StoredEvent {
+    return {
+      journalSequence: Number(r.journal_sequence),
+      id: String(r.event_id),
+      aggregateId: String(r.aggregate_id),
+      aggregateSequence: Number(r.aggregate_sequence),
+      sourceId: String(r.source_id),
+      sourceSequence:
+        r.source_sequence === null ? undefined : Number(r.source_sequence),
+      connectionEpoch: String(r.connection_epoch),
+      lifetime: String(r.lifetime),
+      observedAt: String(r.observed_at),
+      occurredAt: r.occurred_at === null ? undefined : String(r.occurred_at),
+      correlationId:
+        r.correlation_id === null ? undefined : String(r.correlation_id),
+      payloadVersion: Number(r.payload_version),
+      payload: JSON.parse(String(r.payload)),
+    };
+  }
+
+  close(): void {
+    this.db.close();
+  }
+}

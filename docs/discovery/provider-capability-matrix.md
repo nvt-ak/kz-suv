@@ -1,7 +1,7 @@
 # Provider capability matrix — OMP, Claude Code, Codex (M0 / KZ-03)
 
-Status: **discovery draft, documentation-only, not runtime-accepted.**
-Task: [KZ-03 m0-r1](../../tasks/03-m0-provider-discovery.md). Authority contract: [KZ-01](../../tasks/01-m0-authority-contracts.md) unresolved → this pass made **no provider launches, no hook/config edits, no session adoption or live probes**. Every capability below keeps runtime status `not_discovered`; static evidence (installed help, installed config shape, persisted schemas) is recorded separately and is **not** runtime proof.
+Status: **documentation matrix technically accepted by Main t1t4, not functional/runtime-accepted.** Independent Peer t1tp scoped PASS on authority/dimensions/unknown baseline; disclosed per-row display limitation, bounded row-detail follow-up PASS with disclosed display-elision limits. This is not full row-level independent acceptance or provider runtime proof.
+Task: [KZ-03](../../tasks/03-m0-provider-discovery.md), current documentation revision `provider-r1`, retaining historical `m0-r1` evidence. [KZ-01](../../tasks/01-m0-authority-contracts.md) documentation contract is technically accepted; Human conditionally approved published Core integration, not live provider probes. The baseline pass made **no provider launches, hook/config edits, session adoption or live probes**. Current revision does not refresh installed versions or persisted schema observations. Every capability below keeps runtime status `not_discovered`; static evidence is **not** runtime proof. Main's separate independent OMP reviewer launches prove neither provider activation/ack nor recovery/usage contracts for these bridges.
 
 Source contract: [plan §4 D07–D09](../plans/brief-orchestration.md), §8 activation/execution, §10.1 accountability, §10.2 provenance; [COVERAGE.md](../../tasks/COVERAGE.md). GAPs in scope: G04, G06, G07, G13, G15, G20, G24 ([§11 GAP register](../plans/brief-orchestration.md)).
 
@@ -30,6 +30,8 @@ Runtime capability status uses the plan vocabulary ([§4.1](../plans/brief-orche
 Evidence levels kept separate per [§10.2](../plans/brief-orchestration.md): `source-doc` (installed upstream doc), `installed-help`, `installed-config-shape`, `persisted-schema`, `runtime-verified` (none this pass).
 
 ## 3. Cross-provider summary
+
+Each provider column is an independent capability record per axis: mode `read` for detection/observation/usage/pricing/instruction/trace; mode `control` for attach/registration/ack/resume. All runtime test evidence is `none`; tested runtime version is `none`. Adapter installed-version baseline is in §1; each cell names its local-help/schema evidence, with provider-specific limitations and invalidation in §4 and shared invalidation in §7. Presence of stored usage fields does not establish cumulative-versus-delta semantics or replay-safe dedup; those remain unknown until bounded provider-specific proof. A trace ID candidate is not a verified replay key.
 
 All runtime statuses `not_discovered`; static evidence summarized below.
 
@@ -89,7 +91,7 @@ All runtime statuses `not_discovered`; static evidence summarized below.
 
 | Item | State | Reason |
 | --- | --- | --- |
-| Runtime verification of any provider axis (launch, resume, usage capture, approval observation, ack) | blocked | KZ-01 authority contract pending; this task grant forbids provider launches, session adoption/probes, hook edits |
+| Runtime verification of any provider axis (launch, resume, usage capture, approval observation, ack) | blocked | KZ-01 documentation accepted, but no isolated provider-probe grant; independent reviewer launches are not bridge acceptance. Session adoption/probes and hook edits remain unauthorized |
 | Activation/registration contract (grant, revision, ack) | pending | No provider interface observed; must be designed against KZ-01 + per-provider source evidence |
 | `supported`/`partially_supported` promotions | pending | Require bounded execution evidence in an isolated owned target with Human-authorized grant |
 | Reproducing quota/usage refresh (`omp usage`, `codex` app-server, Claude usage API) | blocked | Would require authenticated live calls / external network actions not authorized |
@@ -98,7 +100,7 @@ All runtime statuses `not_discovered`; static evidence summarized below.
 
 Re-run this bounded discovery (not every task) when: any provider version changes; installed help output or hook/config files change; session storage schema (`version`, `session_meta`, transcript record types) changes; KZ-01 resolves an authority/attachment route; any claim is contradicted by later runtime observation.
 
-## 8. Checks performed for this document
+## 8. Historical checks performed for baseline m0-r1
 
 - Every relative Markdown link above resolves from `docs/discovery/` to an existing repo file.
 - No file outside `docs/discovery/provider-capability-matrix.md` was written by this pass; `docs/discovery/m0-launch-receipt.md` (Main-owned) was read only.

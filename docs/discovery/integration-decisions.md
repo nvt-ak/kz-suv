@@ -8,6 +8,12 @@ Bổ sung [terminal-session-lifecycle.md](terminal-session-lifecycle.md) để �
 
 ## 1. Ranh giới bằng chứng
 
+### Current revision recovery-r1
+
+Main tiếp nhận documentation candidate từ baseline m0-r2; các observations, proposed decisions và implementation-handoff sections bên dưới là historical baseline, không phải current inventory. KZ-01 và KZ-02 đã technical-accepted ở phạm vi documentation, không runtime. Conditional Core integration được Human duyệt không mở control: capability validation, permission gateway và target binding vẫn bắt buộc; không grant provider probe/fault injection/service loading.
+
+`runtime/package.json` hiện tồn tại với TypeScript, Zod, Pino, Vitest và lockfile; các câu “manifest chưa tồn tại” trong §5/§8 là historical observations, không quyết định hiện hành. Runtime bootstrap candidate không tự đóng supervision hay durability gates; KZ-05 receipt quyết định current implementation acceptance. Giữ Node 24.15.0, không đổi stack hay SQL layer trong documentation reconciliation.
+
 Toàn bộ là **contract/decision proposal** trích từ plan và artifacts KZ-01/02/03 đã đọc; không có probe nào được chạy trong pass này; không tuyên bố runtime proof nào. Evidence level của từng decision ghi rõ trong cột "Evidence level".
 
 ## 2. Quyết định persistence và storage (theo plan §6.3)
@@ -35,7 +41,7 @@ Toàn bộ là **contract/decision proposal** trích từ plan và artifacts KZ-
 | D-L4 | Started ≠ ready | Daemon process started không đồng nghĩa adapters healthy, state reconciled hoặc dispatch ready; trả `started` và `ready` tách biệt kèm reason | Proposed (plan:336) | KZ-05 | G14; supervision chưa chọn (U06) |
 | D-L5 | Browser lifecycle độc lập | UI đóng không dừng daemon; provider đổi không mất journal/grants/checkpoints | Proposed (plan:336, ADR-012) | KZ-05, KZ-23 | — |
 | D-L6 | Supervision macOS | Cần ADR có evidence cho startup/login/crash recovery; chưa chọn launchd hay khác | Open (plan:335, H5) | KZ-05 + Human | Bằng chứng bounded trên máy này |
-| D-L7 | Control edge chưa mở | Core control integration đóng tới khi Human reconcile policy `herdr-app` vs Core adapter | Pending Human (plan §14.1) | KZ-01 | Không chặn skeleton KZ-05 nếu không mở Core control |
+| D-L7 | Control edge chưa mở | Human đã conditionally reconcile published Core integration; control vẫn disabled đến khi capability validation, permission gateway và target binding proven | Conditional decision; not runtime proof | KZ-01/10/13 | Không chặn skeleton KZ-05; không grant live probes |
 
 ## 4. Quyết định command/trigger/endpoint (tóm tắt; chi tiết ở [terminal-session-lifecycle.md](terminal-session-lifecycle.md))
 
@@ -114,7 +120,7 @@ Không path nào thuộc KZ-06 trở đi (schema SQLite chi tiết, journal, gat
 | G-C | Supervision mechanism (launchd hay khác) chưa chọn + ADR evidence (U06) | KZ-05 + Human (H5) |
 | G-D | Fencing mechanism chưa chọn (U04) — KZ-05 không tự chọn thay KZ-07 | KZ-07 |
 | G-E | SQL layer/migration chưa chọn (U07/H10) — chờ persistence spike | KZ-06 + Human |
-| G-F | Authority reconciliation Core control vẫn pending (U11) — không chặn skeleton nếu KZ-05 không mở Core control edge | Human/KZ-01 |
+| G-F | Conditional Core integration approved (D-L7/U11); capability validation, policy/permission gateway và target binding phải proven trước control; không live-probe grant. Không chặn skeleton không mở control | KZ-10/KZ-13; Lead Main |
 | G-G | Bounds/timeout defaults chưa có (U05) — config schema phải để tham số hoá, không hardcode không có căn cứ | KZ-05 + KZ-08 |
 | G-H | `.tool-versions` đã pin Node 24.15.0 nhưng chưa có manifest; cần xác nhận không sửa `.tool-versions` | Main |
 
@@ -127,7 +133,7 @@ Không path nào thuộc KZ-06 trở đi (schema SQLite chi tiết, journal, gat
 | ID | Item | Trạng thái | Đóng bằng |
 | --- | --- | --- | --- |
 | X1 | Toàn bộ runtime proof cho D01–D12 | blocked (policy/authority) | Bounded probe trên target được cấp quyền |
-| X2 | Authority reconciliation Core control | pending Human | Phase §14.1 |
+| X2 | Conditional Core integration (D-L7/U11) | Control disabled đến khi capability validation, policy/permission gateway và target binding proven; không live-probe grant | KZ-10/KZ-13; Lead Main |
 | X3 | Supervision macOS + fencing mechanism | open | ADR có evidence |
 | X4 | SQL layer/migration + dependency pin | open | Persistence spike + authority |
 | X5 | Provider activation/resume/ack cho cả ba provider | blocked | Provider proof có grant |

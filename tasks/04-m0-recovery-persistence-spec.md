@@ -1,6 +1,6 @@
 # KZ-04 — Recovery risk register và specification package
 
-- Trạng thái: in_progress; worker được launch trong tab riêng `KZ-04 → implementation`, terminal `t1sp`, model hiển thị `room-peer-lite`; brief m0-r2 đã xuất hiện trên surface, chưa quan sát ACK hay nghiệm thu. Chỉ sở hữu hai discovery outputs; code cần worktree riêng và scope handoff.
+- Trạng thái: specification documentation technically accepted by Lead Main `t1t4`, recovery-r1; không runtime acceptance. Independent Peer `t1tp` PASS với required reconciliation U11/X2/G-F; Main sửa ba gates về conditional approval + capability validation/permission gateway/target binding. Peer disclosed display-elision limits cho F1–F9 và bounds rows; không thay runtime proof. Historical handoff bên dưới discovery artifacts không phải current manifest/authority; Main sole writer theo current-checkout exception.
 - Milestone: M0.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §4.2; §6; §7; §9; §14.
 - Dependencies: [KZ-01](01-m0-authority-contracts.md), [KZ-02](02-m0-herdr-discovery.md), [KZ-03](03-m0-provider-discovery.md)
@@ -14,6 +14,10 @@ Tổng hợp discovery thành remaining outputs của §4.2: recovery risks và 
 ## Deliverables
 
 Hoàn thiện `docs/discovery/terminal-session-lifecycle.md` và `docs/discovery/integration-decisions.md`, kết hợp ba artifacts của KZ-02/KZ-03 thành đủ 5 discovery outputs §4.2. Contracts gắn identity/event/command/ownership và unresolved authority decisions.
+
+## Verification — recovery-r1
+
+Scoped Node local-link và authority-gate validation sau lần sửa cuối cho năm discovery outputs cùng KZ-03/KZ-04/backlog: PASS. Giữ failure classes, owners/dependent gates, unknowns và proposed decisions; không GAP đóng, không runtime tests/probes/service changes. KZ-05 supervision và KZ-06 persistence decisions vẫn cần evidence riêng, không được coi documentation acceptance là permission bypass.
 
 ## Acceptance
 

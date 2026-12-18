@@ -1,6 +1,6 @@
 # KZ-01 — Authority và implementation-ready contracts (M0)
 
-Trạng thái: **proposed documentation contract**, chưa implementation, chưa technical acceptance, chưa runtime-accepted. Task operative revision: `m0-r1`. Không phải grant launch/control/fault-injection/publication.
+Trạng thái: **documentation contract technically accepted** bởi Main `t1t4`, independent Peer `t1tk` PASS bounded; chưa runtime-accepted. Task operative revision: `direct-tasks-r1`; baseline `m0-r1` được giữ làm historical evidence. Human decisions ngày 2026-12-18 ở §12 cho phép implementation và independent review có giới hạn; không cấp live Core control/fault-injection/publication.
 
 ## 1. Ranh giới bằng chứng
 
@@ -15,6 +15,8 @@ Trạng thái: **proposed documentation contract**, chưa implementation, chưa 
 
 ## 2. Đối chiếu selected herdr-app policy với proposed Core control
 
+Các mô tả app-only và unresolved reconciliation của baseline m0-r1 bên dưới là lịch sử. Policy hiện hành có ngoại lệ Human-approved ngày 2026-12-18 tại §2.2 và §12; không dùng citation baseline để phủ nhận ngoại lệ đó.
+
 ### 2.1 Quan sát nguồn
 
 - Operating policy: `herdr-app` là **orchestration interface duy nhất được chọn**; layout visible/incremental; Human giữ reserved decisions; Lead không có external-write authority ([HC_OCHESTRATOR.md:5-12](../../HC_OCHESTRATOR.md), [HC_OCHESTRATOR.md:42-52](../../HC_OCHESTRATOR.md)).
@@ -25,7 +27,7 @@ Trạng thái: **proposed documentation contract**, chưa implementation, chưa 
 
 ### 2.2 Kết luận authority
 
-1. **Core control đang đóng** cho tới khi Human giải quyết reconciliation ở §14.1 và các contract phụ thuộc (G10, auth model, daemon/fencing, capability validation).
+1. Human đã giải quyết H1 ngày 2026-12-18: cho phép kz-suv tích hợp published Core interfaces có điều kiện. **Runtime Core control vẫn đóng** đến khi capability validation, policy/permission gateway, daemon/fencing và target binding được chứng minh. Đây không phải grant thao tác live target, destructive/external actions hoặc cài/load service. Policy hiện hành được cập nhật tại `AGENTS.md` và `HC_OCHESTRATOR.md`; các mô tả app-only ở trên là baseline lịch sử, không phải quyết định hiện hành.
 2. Đọc source/help/catalog không phải authority để dùng trực tiếp Core control, dù local binary có command.
 3. Không dùng App UI làm sandbox hoặc permission boundary; policy gateway trong kz-suv là gate riêng ([plan:113-115](../plans/brief-orchestration.md)).
 4. Có thể tiếp tục công việc không phụ thuộc authority đã giải quyết (discovery đọc, contract, logical room) — missing authority chỉ chặn dependent actions ([HC_OCHESTRATOR.md:49-50](../../HC_OCHESTRATOR.md)).
@@ -55,7 +57,7 @@ ADR-012 vẫn là hướng đã chốt; các phần chưa chốt (web transport,
 
 | Contract / quyết định | Owner chính | Phụ thuộc / invalidation | Trạng thái |
 | --- | --- | --- | --- |
-| Authority reconciliation (policy vs Core control) | Human decision; KZ-01 ghi nhận | Mở khóa Core control, gateway/ipc scope | **Pending Human** |
+| Authority reconciliation (policy vs Core control) | Human decision; KZ-01 ghi nhận | Cho phép published Core integration; runtime control vẫn phụ thuộc capability/gateway/target-binding proof | **H1 resolved conditionally, 2026-12-18** |
 | G10 policy gateway/permissions | KZ-01 → KZ-08 (M1 IPC), KZ-13 (M3 policy/stop/revocation), KZ-23 (M7 gateway) | Permission model chưa chọn; same-user boundary phải nói rõ | Pending |
 | ADR-012 gateway contract | KZ-23 (+ KZ-08 cho local IPC) | Auth/authority model, loopback endpoint, snapshot/live cursor, reconnect | Pending |
 | Capability registry & topology coverage | KZ-02 (Herdr), KZ-03 (provider) | All-machines/all-workspaces coverage đo được; partial không phải closure | Pending |
@@ -82,7 +84,7 @@ Coverage owner citations: [COVERAGE.md:9-20](../../tasks/COVERAGE.md), G10 [COVE
 - Author không thể tự thỏa independent Peer review; Supervisor judgment không thay thế; khác model không đủ chứng minh independence; ghi actual identities, không tạo vai để lấp chỗ ([HC_OCHESTRATOR.md:12-14](../../HC_OCHESTRATOR.md), [verification-and-safety.md:21](../../hc-ochestrator/verification-and-safety.md)).
 - Nếu không có nghĩa vụ độc lập, ghi `standalone`, không giả Peer/Lead acceptance ([plan:74](../plans/brief-orchestration.md)).
 - Phân biệt: provider turn ended → task result received → artifact verified → technical accepted → Human accepted. Provider done/OSC done không phải task completion ([plan:437-439](../plans/brief-orchestration.md)).
-- Room creation, review obligation và action approval là ba gate độc lập; không gate nào suy ra hai gate còn lại ([plan:435](../plans/brief-orchestration.md), T32 [COVERAGE.md:365?] — xem §9).
+- Room creation, review obligation và action approval là ba gate độc lập; không gate nào suy ra hai gate còn lại ([plan:435](../plans/brief-orchestration.md), T32 [coverage register](../../tasks/COVERAGE.md) — xem §9).
 
 ## 7. Read/control boundaries và reserved approvals
 
@@ -108,7 +110,7 @@ Các ràng buộc ràng buộc chung:
 
 ## 8. Các quyết định cần Human (với lựa chọn / trade-off)
 
-Nguồn chính: plan §14 ([plan:625-635](../plans/brief-orchestration.md)). Đây là **đề xuất câu hỏi**, không phải Human decision đã có.
+Nguồn chính: plan §14 ([plan:625-635](../plans/brief-orchestration.md)). Bảng dưới ghi các câu hỏi tại baseline m0-r1, không phải danh sách current unresolved decisions. **H1 đã resolved conditionally ngày 2026-12-18 theo §2.2 và §12**; các lựa chọn H1 bên dưới chỉ giữ lịch sử trade-off. H2–H11 tiếp tục theo evidence/decision áp dụng; không câu hỏi nào tự cấp runtime authority.
 
 | # | Quyết định | Lựa chọn / trade-off | Nguồn |
 | --- | --- | --- | --- |
@@ -128,7 +130,7 @@ Nguồn chính: plan §14 ([plan:625-635](../plans/brief-orchestration.md)). Đ�
 
 Các scenario dưới đây là **planned executable checks khi implement**, chưa chạy; không phải test result.
 
-- T27 conversation-only vs registered task: logical room tối thiểu cho registered task, không tự tạo pane/agent/reviewer ([plan:599](../plans/brief-orchestration.md), [COVERAGE.md](../COVERAGE.md)).
+- T27 conversation-only vs registered task: logical room tối thiểu cho registered task, không tự tạo pane/agent/reviewer ([plan:599](../plans/brief-orchestration.md), [COVERAGE.md](../../tasks/COVERAGE.md)).
 - T28 review requirements khác nhau cho code vs documentation: code không có independent requirement dùng recorded proportionate plan; documentation có requirement phải giữ independent gate ([plan:600](../plans/brief-orchestration.md)).
 - T30/T31 coordinator session đóng/mở lại và stale coordinator reconnect: cùng room/grant/checkpoint, không dispatch lại; stale coordinator bị fence chờ handover ([plan:602-603](../plans/brief-orchestration.md)).
 - T32 review pass vs action approval: mỗi gate chặn đúng action phụ thuộc, không dùng thay nhau ([plan:604](../plans/brief-orchestration.md)).
@@ -140,7 +142,9 @@ Các scenario dưới đây là **planned executable checks khi implement**, ch�
 
 [COVERAGE.md] trích nguyên văn T-IDs và owner mappings; các owner cross-cutting do KZ-31 giữ, không thay implementation owners ([COVERAGE.md:3](../../tasks/COVERAGE.md)).
 
-## 10. Evidence từ discovery pass này
+## 10. Historical evidence từ baseline discovery m0-r1
+
+Các lệnh và observations dưới đây thuộc baseline worker pass, không phải commands đã chạy lại bởi Main ở revision direct-tasks-r1. Main chỉ dùng chúng trong scope/limits ghi sẵn; không coi installed versions hoặc capability proof đã được refresh. Các kiểm tra revision hiện hành được ghi riêng trong task receipt sau review.
 
 ### 10.1 Source/local-help đã chạy (read-only)
 
@@ -157,19 +161,27 @@ Các scenario dưới đây là **planned executable checks khi implement**, ch�
 
 - Kiểm tra relative Markdown links trong file này trước handback (script read-only).
 - Không chạy runtime probe, không chạy test suite (chưa có implementation/test scope của KZ-01).
-- Không sửa operating policy, code, config hay `docs/discovery/m0-launch-receipt.md`.
+- Baseline m0-r1 không sửa operating policy, code, config hay `docs/discovery/m0-launch-receipt.md`. Revision direct-tasks-r1 cập nhật operating policy theo Human approval ghi tại §12; không sửa runtime hay launch receipt.
 
 ## 11. Unknown / pending / blocked và jobs
 
 - **Unknown**: coverage inventory all machines/workspaces, topology thực tế, Core endpoint/hello/OpenRPC, provider activation/session/resume, permission model, SQL layer, service supervision, gateway auth/framework/port.
-- **Pending**: Human quyết định H1–H11; capability validation + policy reconciliation trước khi dùng Core control; review plan cho implementation tasks theo requirements.
-- **Blocked**: Core control edges cho tới khi authority reconciliation (§2.2); mọi hành động reserved (kill/close/overwrite/config change/publication/merge/install/external action) cho tới khi có authority riêng; G10 gateway/permission chưa có implementation.
-- **Running jobs**: phiên này không khởi chạy job/worker nào; không có background job thuộc KZ-01. [m0-launch-receipt.md](m0-launch-receipt.md) (Main sở hữu, đọc-only đối với tác vụ này) ghi nhận KZ-03 đang bị chặn ở approval UI; trạng thái đó không được phiên này xác minh trực tiếp và không thuộc writable scope của KZ-01.
-- **External actions**: không có. Không launch/stop/restart, không attach/control terminal, không quét socket/port, không cài đặt, không gửi publication.
+- **Pending**: H2–H11 còn mở khi chưa có evidence/decision áp dụng; H1 đã được Human giải quyết có điều kiện ngày 2026-12-18. Capability validation, gateway và target binding phải được chứng minh trước khi bật runtime Core control; review plan cho implementation tasks theo requirements.
+- **Blocked**: runtime Core control đến khi capability validation, G10 gateway/permission và target binding được chứng minh; H1 đã resolved conditionally. Mọi hành động reserved (kill/close/overwrite/config change/publication/merge/install/external action) vẫn cần authority riêng. Current-checkout implementation được phép theo scoped exception, không mở live-control gate.
+- **Running jobs (historical m0-r1)**: pass baseline không khởi chạy job/worker nào; không có background job thuộc KZ-01 trong pass đó. Revision direct-tasks-r1 khởi chạy independent Peer `t1tk` qua `herdr-app` theo Human grant; review pending, không giao implementation. [m0-launch-receipt.md](m0-launch-receipt.md) (Main sở hữu, đọc-only đối với tác vụ này) ghi nhận KZ-03 đang bị chặn ở approval UI; trạng thái đó không được phiên này xác minh trực tiếp và không thuộc writable scope của KZ-01.
+- **External actions (historical m0-r1)**: không có. Revision direct-tasks-r1 chỉ mở independent reviewer qua `herdr-app`; không cấp live Core control, không stop/restart shared runtime, không quét socket/port, không cài đặt hoặc publication.
 
 ## 12. Handback status
 
-- Author: KZ-01 worker (room-peer-lite route) — documentation only, một writer cho `docs/discovery/authority-contracts.md`.
+### Human decisions — 2026-12-18
+
+- H1: conditional published Core integration approved; runtime gates remain closed until proven. Same-user access is not a sandbox.
+- Implementation ownership: Main implements sequentially in the current checkout under the scoped worktree exception; no implementation delegation or recursive delegation.
+- Review: Human authorized independent review only through `herdr-app`. Main cannot act as its own independent Peer; technical acceptance and Human acceptance remain distinct.
+- Existing changes and resources remain owned by their original writers until handoff is verified. No service installation/loading, fault injection, publication or cleanup grant is implied.
+- H2–H11 remain evidence-dependent/open where not already resolved by an applicable decision. This record does not close capability or runtime gaps.
+
+- Baseline author: KZ-01 worker (room-peer-lite route), documentation only; baseline đã handback tại mục này. Current revision author/accepting Lead: Main `t1t4`, theo Human grant direct implementation; independent Peer `t1tk` không phải author. Không tái giao scope cho baseline worker.
 - Kết quả: decision register, policy conflict và gate, dependency map, open Human decisions, evidence/limits.
-- Chưa có technical acceptance hay independent Peer review trong phiên này; Lead acceptance và mọi reserved decision vẫn thuộc Main/Human theo policy.
+- direct-tasks-r1: independent Peer `t1tk` PASS bounded sau khi đọc lại authority fixes; Main `t1t4` technical acceptance cho documentation contract. Peer không chạy runtime/link/pane-state checks. Main chạy local-link check trên 6 authority/task documents: 0 broken links. Không mở runtime control, không đóng capability GAP; Human acceptance/publication riêng. Baseline worker quiescence không được Peer kiểm tra live; baseline handback đã ghi, không có observed competing writer blocker.
 - Nếu policy/plan source đổi (đặc biệt §1, §2, §7, §14, COVERAGE, G10/G18), tài liệu này cần reconcile trước khi dùng làm implementation contract.

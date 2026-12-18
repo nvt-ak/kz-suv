@@ -53,7 +53,7 @@ export async function startProcess(options: StartOptions): Promise<StartResult> 
     const state = readState(paths.state);
     return {
       kind: 'already_running',
-      state: state.kind === 'valid' ? state.state : null,
+      state: state.kind === 'valid' && stateMatchesOwner(state.state, existing.record) ? state.state : null,
       pid: existing.record.pid,
     };
   }
@@ -149,7 +149,7 @@ export async function startProcess(options: StartOptions): Promise<StartResult> 
         const lockState = readState(paths.state);
         return {
           kind: 'already_running',
-          state: lockState.kind === 'valid' ? lockState.state : null,
+          state: lockState.kind === 'valid' && stateMatchesOwner(lockState.state, lock.record) ? lockState.state : null,
           pid: lock.record.pid,
         };
       }

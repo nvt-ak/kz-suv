@@ -4,6 +4,10 @@ Trạng thái: **discovery pass — source/local-help only**, chưa technical ac
 
 ## 1. Ranh giới và mức bằng chứng
 
+### Current authority — direct-tasks-r1
+
+Human approved conditional published Core integration on 2026-12-18; this does not authorize live target probes. Baseline source/local-help observations below have not been refreshed and are not current runtime proof. Runtime control remains blocked pending capability validation, policy/permission gateway and target binding. `herdr-app ls` used by Main to bind an independent reviewer proves only that review pane mapping, not all-machine inventory or Core capability coverage. Unknown runtime cells remain unknown; no GAP is closed by this update.
+
 | Mức | Nội dung trong tài liệu này | Kiểm chứng trong pass này |
 | --- | --- | --- |
 | Source-supported | Contract từ revision nền của [plan](../plans/brief-orchestration.md) §1.1: herdr-app `11ca88ff7f968cf7bb6503b9707893ebb7b53bef`, herdr-core `0a7e36a674b8c9eca175cfac48331ae3c1078768` | Tải raw file từ GitHub trong pass này (HTTP 200, xem §2) và đọc các đoạn được cite |
@@ -13,7 +17,7 @@ Trạng thái: **discovery pass — source/local-help only**, chưa technical ac
 
 - Source revision không được giả là installed runtime: pinned revisions **đi trước** release tag đã cài (app: 21 commit sau `v0.1.21`; core: 40 commit sau `v0.1.23`; commit pinned 2026-12-16). Bằng chứng trùng nhau được ghi rõ ở §3.
 - Không đọc/dump config, env, terminal output hay socket; chỉ kiểm tra sự tồn tại của thư mục.
-- Nguồn authority: [HC_OCHESTRATOR.md](../../HC_OCHESTRATOR.md), [agent-lifecycle.md](../../hc-ochestrator/agent-lifecycle.md), [verification-and-safety.md](../../hc-ochestrator/verification-and-safety.md), [COVERAGE.md](../../tasks/COVERAGE.md), [02-m0-herdr-discovery.md](../../tasks/02-m0-herdr-discovery.md), [authority-contracts.md](authority-contracts.md) (KZ-01, chưa accepted).
+- Nguồn authority: [HC_OCHESTRATOR.md](../../HC_OCHESTRATOR.md), [agent-lifecycle.md](../../hc-ochestrator/agent-lifecycle.md), [verification-and-safety.md](../../hc-ochestrator/verification-and-safety.md), [COVERAGE.md](../../tasks/COVERAGE.md), [02-m0-herdr-discovery.md](../../tasks/02-m0-herdr-discovery.md), [authority-contracts.md](authority-contracts.md) (KZ-01 documentation technically accepted; không runtime acceptance).
 
 ## 2. Bằng chứng đã chạy trong pass này
 
@@ -67,23 +71,43 @@ Hệ quả: contract lấy từ pinned có thể rộng hơn runtime cài đặt
 Quy ước cột:
 - **Mode**: `read | write | control` (write = đổi state bền; control = điều khiển terminal/app/process).
 - **Source/help status**: `supported` khi contract được cite trực tiếp và help/catalog cài đặt khớp; `partially_supported` khi chỉ có một phần (ví dụ cần quyền hoặc phụ thuộc provider).
-- **Runtime status**: `not_discovered` cho mọi dòng (chưa có live evidence); control bị chặn bởi KZ-01 nên ghi `unsafe` (chưa được phép thử) tách khỏi mức evidence.
+- **Runtime status**: `not_discovered` cho read-only observations chưa có live proof; `unsafe` cho control probes chưa được phép. `unsafe` không phải runtime test result. H1 đã resolved conditionally, không phải live-probe grant.
+- Mỗi row dùng đúng một mode và một status; source/help qualifiers và per-record local evidence/limits/invalidation được giữ ở bảng bổ sung bên dưới. Installed help column là local-help evidence của row, không phải runtime proof.
 - Tested runtime version: **không có** (chưa test); installed tool version ghi trong tiền tố.
 
 | ID | Khảo sát | Mode | Source/help status | Runtime | Source contract (pinned) | Installed help (0.1.21 / 0.1.23) |
 | --- | --- | --- | --- | --- | --- | --- |
 | D01 | Processes/lifecycle & identity | read | supported | not_discovered | [core README:48-72](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/README.md#L48-L72), [security.md:8-16](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/docs/security.md#L8-L16), [types.rs:13-18](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/crates/herdr-core/src/api/types.rs#L13-L18), `server.status` | `herdr-app --help`, `hc --help` |
-| D02 | Workspace/Space/Tab/machine | read | supported (App document) / partially (offline per-machine) | not_discovered | [mirror.rs:10-38](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/mirror.rs#L10-L38), [herdr-app README](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/README.md), `herdr.d.ts` SpaceInfo/TabInfo/machines() | `herdr-app commands` (`space.*`, `tab.*`, `terminal.park/keep`), `hc machine --help` |
-| D03 | Pane (terminal/mod/context/agent) | read | supported (source model); non-terminal/orphan live coverage unknown | not_discovered | [layout.rs:1-45](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/layout.rs#L1-L45), [layout.rs:327-348](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/layout.rs#L327-L348), [layout.rs:517-526](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/layout.rs#L517-L526) | `pane.split`, `pane.close`, `terminal.keep/park`, `tab.new` (mod) |
-| D04 | Terminal address/incarnation/identity | read | supported (source) | not_discovered | [schema-README:155-271](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L155-L271), `terminal.get/list`, `Terminal.address/identity/parent/labels/keep` trong [schema/hc.openrpc.json](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/hc.openrpc.json) | `hc ls/get --help` |
-| D05 | Output: screen/history/attach/read effects | read (+control nếu attach có ghi) | supported (source/help), chưa đo read effect | not_discovered | [schema-README:47-123](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L47-L123), [types.rs:464-476](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/crates/herdr-core/src/api/types.rs#L464-L476), `terminal.read`, `terminal.attach` | `hc read --help`, `hc attach --help`, `hc --skill` |
-| D06 | Input: send/keys/wait/uncertainty | control | supported (source/help); uncertainty semantics chưa đo | unsafe/not_discovered | [types.rs:602-613](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/crates/herdr-core/src/api/types.rs#L602-L613), OpenRPC `terminal.send/keys/wait` | `hc send/keys/wait --help` |
-| D07 | Provider session/native identity | read | ngoài phạm vi Herdr (thuộc KZ-03/16–18); Herdr chỉ có `identity` terminal | not_discovered | `AgentInfo`/`knownAgents` trong `herdr.d.ts`; [machines.md](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/docs/machines.md) | `hc templates --help` |
-| D08 | Provider detection/registration | read | partially — chỉ catalog/templates | not_discovered | `templates.list`, `herdr.d.ts` `knownAgents`, [core README:113-137](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/README.md#L113-L137) | `herdr-app commands` (`agent.*`), `hc templates` |
-| D09 | Approval/blocked observation | read (+send bị refuse) | supported (source/help) | not_discovered | [schema-README:266-271](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L266-L271), `terminal.send` mô tả `blocked`/`force` | `hc --skill` §Status, recovery, and cleanup |
-| D10 | Events: snapshot/seq/heartbeat/missed/doc | read | supported (source/help) | not_discovered | [schema-README:155-260](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L155-L260), `events.subscribe` | `hc events --help` |
-| D11 | Recovery: keep/reattach/restart | control | supported (source/help) | unsafe/not_discovered | [core README:48-72](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/README.md#L48-L72), `terminal.keep`, `server.restart/stop` | `hc keep/wait --help`, `herdr-app --skill` §Problems and safety |
-| D12 | Config/endpoints/versions/logs | read | supported (source); chỉ kiểm tra tồn tại | not_discovered | [security.md:59-82](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/docs/security.md#L59-L82), [schema-README:21-46](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L21-L46) | `herdr-app --help` (Home), `hc --help` (Settings) |
+| D02 | Workspace/Space/Tab/machine | read | partially_supported | not_discovered | [mirror.rs:10-38](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/mirror.rs#L10-L38), [herdr-app README](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/README.md), `herdr.d.ts` SpaceInfo/TabInfo/machines() | `herdr-app commands` (`space.*`, `tab.*`, `terminal.park/keep`), `hc machine --help` |
+| D03 | Pane (terminal/mod/context/agent) | read | supported | not_discovered | [layout.rs:1-45](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/layout.rs#L1-L45), [layout.rs:327-348](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/layout.rs#L327-L348), [layout.rs:517-526](https://github.com/herdrdev/herdr-app/blob/11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/layout.rs#L517-L526) | `pane.split`, `pane.close`, `terminal.keep/park`, `tab.new` (mod) |
+| D04 | Terminal address/incarnation/identity | read | supported | not_discovered | [schema-README:155-271](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L155-L271), `terminal.get/list`, `Terminal.address/identity/parent/labels/keep` trong [schema/hc.openrpc.json](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/hc.openrpc.json) | `hc ls/get --help` |
+| D05 | Output: screen/history/attach/read effects | read | supported | not_discovered | [schema-README:47-123](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L47-L123), [types.rs:464-476](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/crates/herdr-core/src/api/types.rs#L464-L476), `terminal.read`, `terminal.attach` | `hc read --help`, `hc attach --help`, `hc --skill` |
+| D06 | Input: send/keys/wait/uncertainty | control | supported | unsafe | [types.rs:602-613](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/crates/herdr-core/src/api/types.rs#L602-L613), OpenRPC `terminal.send/keys/wait` | `hc send/keys/wait --help` |
+| D07 | Provider session/native identity | read | not_discovered | not_discovered | `AgentInfo`/`knownAgents` trong `herdr.d.ts`; [machines.md](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/docs/machines.md) | `hc templates --help` |
+| D08 | Provider detection/registration | read | partially_supported | not_discovered | `templates.list`, `herdr.d.ts` `knownAgents`, [core README:113-137](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/README.md#L113-L137) | `herdr-app commands` (`agent.*`), `hc templates` |
+| D09 | Approval/blocked observation | read | supported | not_discovered | [schema-README:266-271](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L266-L271), `terminal.send` mô tả `blocked`/`force` | `hc --skill` §Status, recovery, and cleanup |
+| D10 | Events: snapshot/seq/heartbeat/missed/doc | read | supported | not_discovered | [schema-README:155-260](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L155-L260), `events.subscribe` | `hc events --help` |
+| D11 | Recovery: keep/reattach/restart | control | supported | unsafe | [core README:48-72](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/README.md#L48-L72), `terminal.keep`, `server.restart/stop` | `hc keep/wait --help`, `herdr-app --skill` §Problems and safety |
+| D12 | Config/endpoints/versions/logs | read | supported | not_discovered | [security.md:59-82](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/docs/security.md#L59-L82), [schema-README:21-46](https://github.com/herdrdev/herdr-core/blob/0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md#L21-L46) | `herdr-app --help` (Home), `hc --help` (Settings) |
+
+### Per-record evidence pointers, limitations và invalidation
+
+Local runtime test evidence: **none cho mọi row**; installed-help evidence ở cột cuối của từng row tham chiếu commands baseline §2–§3. Adapter/version baseline: App 0.1.21, Core 0.1.23; source revisions ở §1. Shared invalidation §8 áp dụng cho mọi row, bổ sung từng row dưới đây.
+
+| ID | Adapter | Local evidence pointer | Limit / dependent gate | Additional invalidation |
+| --- | --- | --- | --- | --- |
+| D01 | App/Core | §2–§3, D01 help column | Process observation không chứng minh holder ownership | Process/ownership API đổi |
+| D02 | App/Core | §2–§3, D02 help column | Offline/all-machine coverage unknown; partial source support | Machine/document schema đổi |
+| D03 | App | §2–§3, D03 help column | Non-terminal/orphan live coverage unknown | Pane model đổi |
+| D04 | Core | §2–§3, D04 help column | Native provider identity không suy từ terminal identity | Address/incarnation contract đổi |
+| D05 | Core | §2–§3, D05 help column | Attach/write interaction effects explicit unknown; attach control chưa được phép | Read/attach/output contract đổi |
+| D06 | Core | §2–§3, D06 help column | No send/run-binding/uncertainty runtime proof; control gate closed | Send/ack semantics đổi |
+| D07 | App/Core | §2–§3, D07 help column | Native identity delegated to KZ-03/16–18; terminal labels insufficient | Provider identity contract đổi |
+| D08 | App/Core | §2–§3, D08 help column | Catalog/templates only, activation not proven | Templates/registration contract đổi |
+| D09 | Core | §2–§3, D09 help column | Approval observation không phải Human consent; send excluded from read mode | Approval/blocked semantics đổi |
+| D10 | Core | §2–§3, D10 help column | No subscription/lifetime/reconnect proof | Event/cursor contract đổi |
+| D11 | App/Core | §2–§3, D11 help column | No restart/reattach probe authority; recovery unproven | Lifecycle/recovery contract đổi |
+| D12 | App/Core | §2–§3, D12 help column | Existence/help only, no endpoint/credential dump | Endpoint/config resolution đổi |
 
 ### 4.1. Chi tiết contract theo D
 

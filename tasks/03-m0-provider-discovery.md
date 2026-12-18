@@ -1,6 +1,6 @@
 # KZ-03 — Discovery OMP, Claude, Codex: activation, usage và trace
 
-- Trạng thái: in_progress; worker đã ACK m0-r1, quan sát mới nhất đang kiểm tra provider capability matrix; chưa technical/runtime-accepted. Evidence: [M0 receipt](../docs/discovery/m0-launch-receipt.md).
+- Trạng thái: documentation matrix technically accepted by Lead Main `t1t4`, provider-r1; không functional/runtime acceptance. Independent Peer `t1tp` scoped PASS về authority, dimensions và explicit unknowns; Peer disclosure: middle per-provider rows bị display truncation, chưa độc lập kiểm tra từng row, row follow-up đã PASS, vẫn disclosed vài provider bullets bị display elision. Main đọc evidence rows và giữ mọi runtime cell `not_discovered`, cumulative/delta và replay semantics unknown. Không GAP đóng, không probe/hook edit. Baseline [M0 receipt](../docs/discovery/m0-launch-receipt.md) không phải current runtime proof.
 - Milestone: M0.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §4 D07–D09; §8; §10.1; §10.2.
 - Dependencies: [KZ-01](01-m0-authority-contracts.md)
@@ -14,6 +14,10 @@ Lập ba provider matrices riêng: detection, explicit attach/automatic registra
 ## Deliverables
 
 docs/discovery/provider-capability-matrix.md; mỗi provider có activation/identity/recovery/usage/provenance evidence và scope limitations.
+
+## Verification — provider-r1
+
+Scoped Node check sau lần sửa cuối: local Markdown links cho provider artifact, task và backlog; required provider/axis/unknown-runtime markers. Không runtime source change hoặc executable provider test; không giả TDD result cho documentation discovery. Independent row-detail follow-up là review limitation, không runtime gate bypass.
 
 ## Acceptance
 

@@ -6,11 +6,11 @@ Breakdown của [architecture plan](../docs/plans/brief-orchestration.md), khôn
 
 | Tasks | Trạng thái | Evidence / giới hạn |
 | --- | --- | --- |
-| KZ-01 | blocked | Phiên xác nhận session-only `kz/room-peer-lite` nhưng request lỗi credentials `gemini-3.8-flash-high`; routing chưa xác định, chưa nghiệm thu. |
-| KZ-02 | in_progress | Worker đã ACK; chỉ source/local-help discovery, authority-dependent probes chưa được mở. |
-| KZ-03 | in_progress | Quan sát mới nhất: worker đang kiểm tra provider capability matrix; chưa nghiệm thu. |
-| KZ-04 | in_progress | Worker trong tab riêng, terminal t1sp; đang tổng hợp contracts và implementation handoff, chưa nghiệm thu. |
-| KZ-05 | in_progress | fix-r3 remediation chuyển sang sole writer `t1t0`, selector `kz/room-lead`; author cũ quiescent, partial Peer NOT PASS. Snapshot cũ 52 tests đã được Main verify nhưng không phải candidate cuối; chưa acceptance/tích hợp. |
+| KZ-01 | documentation contract accepted | direct-tasks-r1: independent Peer t1tk PASS bounded, Lead Main t1t4 technical acceptance; local link check PASS. Human duyệt conditional Core integration/current-checkout exception; runtime control vẫn gated, không runtime acceptance. |
+| KZ-02 | documentation discovery accepted | Peer t1tp PASS with minor findings; Main t1t4 sửa evidence/mode/status, scoped document validation PASS. Source/local-help baseline và explicit unknowns only; chưa runtime acceptance, không đóng GAP. |
+| KZ-03 | documentation matrix accepted | Main t1t4 acceptance; Peer t1tp row follow-up PASS, disclosed display-elision limits. Three provider columns/axes with explicit unknowns; chưa functional/runtime accepted. |
+| KZ-04 | specification documentation accepted | Peer t1tp PASS with U11/X2/G-F reconciliation, Main sửa required gates; scoped document checks PASS. Five discovery outputs complete; decisions/runtime proof remain explicitly gated. |
+| KZ-05 | in_progress; supervision blocked | c7 frozen TDD remediation trong task worktree; Main typecheck/build và 70 affected/caller tests PASS. Independent Peer PASS scoped fixes/cleanup interval, có manifest limitation trong report; Main chấp nhận scoped evidence, chưa tích hợp. Diagnosis xác định trial user/501 khác ADR gui/$UID, không chứng minh nguyên nhân exit 5. Supervision chưa runtime PASS; ADR Proposed; chưa full-task acceptance. |
 | KZ-06–31 | planned | Chưa bắt đầu triển khai; prerequisites và acceptance vẫn áp dụng. |
 
 Evidence launch/ACK: [M0 receipt](../docs/discovery/m0-launch-receipt.md). Đây là quan sát đã ghi nhận, không phải live status tự động.
