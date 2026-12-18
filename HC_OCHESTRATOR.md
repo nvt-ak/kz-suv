@@ -51,6 +51,10 @@ Launch authority never implies approval of publication, push/merge/deploy, insta
 - Do not silently change interface, scope, required routing or review obligations. Main implementation requires the Human grant's explicit fallback/local-implementation permission and safe ownership transfer.
 - Preserve evidence and task resources; completion/idle is not cleanup authorization.
 
+## Implementation checkpoints
+
+Before editing, use the behavior/caller acceptance map in [delegation.md](hc-ochestrator/delegation.md). Handback freezes an identified candidate; checks and independent review use the snapshot protocol in [verification-and-safety.md](hc-ochestrator/verification-and-safety.md). A review checkpoint produces a verdict or explicit incomplete report, not an indefinite exploration loop. Apply [context cost controls](hc-ochestrator/model-routing-and-context.md) without weakening authority, review or evidence requirements.
+
 ## Validation status
 
 The Human approved this simplified policy and removal of the full-layout barrier. This documentation change does not launch workers, grant task-specific fallback implementation, or establish live runtime support. Current evidence gaps are recorded in runtime-compatibility.md.

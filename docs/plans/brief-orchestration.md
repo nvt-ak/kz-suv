@@ -54,7 +54,7 @@ Các issue S8 được quan sát open/Backlog trong khảo sát. Kiểm tra lạ
 | State authority | Hybrid, field-specific; không dùng global last-write-wins |
 | Recovery | Maximum verified continuity, không cam kết không bao giờ disconnect |
 | Autonomy | High trong grant/policy; uncertainty chặn dependent actions |
-| Runtime | Persistent daemon + optional UI; Node.js 24.15.0, TypeScript |
+| Runtime | Persistent daemon + localhost web dashboard là giao diện vận hành chính; Node.js 24.15.0, TypeScript; daemon chạy độc lập browser |
 | Persistence | SQLite WAL cho journal, projections, commands và workflow |
 | Control | kz-suv UDS riêng; không nhầm với Core integration transport |
 
@@ -71,6 +71,9 @@ Invariants:
 9. Automatic discovery không tự cấp quyền adopt/dispatch vào mọi pane.
 10. Không đánh dấu capability supported chỉ từ source/command tồn tại; cần bounded runtime proof.
 11. Bảo toàn Human steering, independent Peer review và Lead technical acceptance theo operating policy.
+12. Review obligation được khai báo trước khi làm; không thêm vai hoặc agent chỉ để lấp một vị trí. Không có nghĩa vụ độc lập thì ghi `standalone`, không giả Peer/Lead acceptance.
+13. Supervisor là vòng portfolio, không phải chặng bắt buộc của từng task; Lead thường do coordinator đảm nhận, không tự tạo pane riêng.
+14. Room cô lập state/authority/write scope của task, không phải sandbox và không thay thế quyền hạn Core.
 
 ### Proposed ADRs
 
@@ -82,13 +85,34 @@ Invariants:
 | ADR-004 | Canonical projections với field provenance/freshness |
 | ADR-005 | Durable journal + reconciliation; source seq khác journal seq |
 | ADR-006 | SQLite WAL; event/projection cùng transaction |
-| ADR-007 | Single-writer daemon + optional UI/control clients |
+| ADR-007 | Single-writer daemon; localhost web dashboard là primary operations client theo ADR-012; additional control clients optional |
 | ADR-008 | Recovery tách transport/terminal/provider/workflow |
 | ADR-009 | Provider-independent activation và execution contracts |
 | ADR-010 | Policy-governed autonomy, uncertain delivery không auto-retry |
 | ADR-011 | Resource ownership với fencing; lease timeout không đủ để reassign writer |
 
-ADRs trên là proposal, không phải capability acceptance hoặc Human approval cho runtime actions.
+ADRs trên là proposal, trừ ADR-012 đã được Human chốt về hướng kiến trúc. Không ADR nào là capability acceptance hoặc cấp quyền runtime actions.
+
+### ADR-012 — Localhost web dashboard (Human-approved direction)
+
+Human đã chốt localhost web là giao diện vận hành chính của kz-suv; Herdr giữ execution/presentation surface và terminal ownership. Đây là quyết định kiến trúc, chưa phải implementation acceptance hoặc quyền launch, dispatch hay reserved actions. Daemon vẫn hoạt động khi browser đóng.
+
+Dashboard truy cập authenticated local gateway của kz-suv, không truy cập raw Core socket hay provider credentials. UDS ở §7 là local IPC; browser dùng loopback HTTP/live-update endpoint do gateway cung cấp, không kết nối trực tiếp UDS. Web transport, framework, port và Human authentication mechanism còn cần implementation-ready contract; không giả chúng đã được chọn hoặc kiểm chứng.
+
+Các surfaces sau đều bắt buộc trong dashboard hoàn chỉnh. M7 nghiệm thu các read models đã sẵn sàng từ milestones trước; M8 nghiệm thu populated usage/performance và quality/audit surfaces cùng usage/cost aggregates trên Overview theo §10.1. M7 không chứng minh toàn bộ dashboard hoàn tất. Trước M8, phần accounting/audit chưa có projection phải ghi rõ chưa khả dụng, không dùng mock data hoặc số 0 để giả hoàn thiện; source coverage thiếu sau M8 vẫn phải hiển thị unknown/partial.
+
+| Surface | Nội dung |
+| --- | --- |
+| Overview | Tasks/rooms, freshness/coverage, blockers, pending approvals và usage/cost |
+| Task detail | Human intent, brief revisions, assignments/dependencies, acceptance criteria, artifacts, timeline và Tools & instruction provenance theo §10.2 |
+| Live topology | Herdr space/tab/pane ↔ terminal/provider execution ↔ task; offline/orphan/unmapped states rõ |
+| Quality & audit | Rejections, findings và adjudication, defects/severity, audit cases, tool/skill/rule evidence và improvement effectiveness |
+| Usage & performance | Tokens/cost, elapsed/rework/wait, task/execution/provider/model attribution và unallocated usage |
+| Decisions & approvals | Exact action/target/scope/candidate revision, decision actor, validity và gate status |
+
+Gateway cung cấp snapshot cùng cursor/version và bounded live updates; reconnect phải replay có giới hạn hoặc yêu cầu fresh snapshot/reconciliation khi cursor không còn hợp lệ. Browser không phải durable subscriber hoặc state authority; stream disconnect hiển thị stale/unknown thay vì false stopped/closed. Thiếu usage không hiển thị 0. Không tạo tab/folder/agent chỉ vì mở room trong dashboard.
+
+Mọi mutation đi qua policy, verified target/ownership và command ledger; UI không bypass uncertain-command gate. Approval phải bind vào action/scope/revision và authenticated actor có authority; một nút bấm không tự chứng minh Human approval. Loopback bind mặc định không thay authentication: kiểm tra Host/Origin, chống CSRF cho mutations, bảo vệ session và không đưa credentials vào URL/logs. Không expose network ngoài loopback mặc định.
 
 ## 3. Integration architecture
 
@@ -180,7 +204,7 @@ Không dump toàn bộ config/env/terminal output hoặc quét mọi socket/port
 - ProcessObservation: process facts cùng identity evidence, không chỉ PID.
 - ProviderSession: provider/native session identity nếu xác minh được.
 - AgentExecution: một execution/run; không đồng nhất conversation/session.
-- Workflow, Task, Review, Approval, ResourceOwnership, Command.
+- Workflow, Task, Review, Approval, ResourceOwnership, Command, Room.
 
 Identity phải phân biệt:
 
@@ -217,6 +241,28 @@ Normalize → validate source → deduplicate → resolve field authority → de
 - Partial/offline inventory không phải evidence pane/workspace bị đóng; chỉ confirmed authoritative removal mới thành closure.
 - Recovery chưa reconcile đủ target thì không dispatch dependent action.
 
+### 5.4. Room — đơn vị cô lập của task
+
+Mỗi task được runtime đăng ký có một logical room: container về state, authority, write scope và communication. Trao đổi hội thoại chưa được đăng ký thành task không bắt buộc tạo room. Room có thể chỉ là record tối thiểu; tạo room không tự tạo folder, worktree, pane, agent, reviewer hoặc approval gate. Room không cô lập machine, user, network, secrets hoặc socket; cùng user vẫn có quyền như Core (S7).
+
+| Chiều | Room cô lập | Ghi chú |
+| --- | --- | --- |
+| State | Có | Task record, journal slice, checkpoints, uncertain commands riêng |
+| Authority | Có | Grant, brief revision, coordinator ownership riêng |
+| Write scope | Có | Worktrees/resources riêng; không share writable folder |
+| Communication | Có | Message cross-room phải tường minh và được ghi lại |
+| Context | Một phần | Need-to-know, nhưng Human steering và dissent luôn hiển thị |
+| Machine/user/network/secrets | Không | Room không phải security boundary |
+| Herdr pane/tab | Không tương đương | Presentation mapping độc lập với cwd và ownership |
+
+Room sống lâu hơn session: đóng pane coordinator không đóng room. Khi tạm ngưng điều phối, room dùng lifecycle `suspended`, có thể có zero attached sessions nhưng vẫn giữ resource ownership và approval đang chờ. Session attachment là dimension riêng, không tự quyết định lifecycle; không dùng thêm state `parked`.
+
+Lifecycle: `created → active → (suspended | blocked) → active → completed → archived`. `blocked` phải giữ nguyên uncertain commands và ownership; không reset về sạch để chạy lại.
+
+Resource ownership nằm trên registry chung, không nằm trong room: hai room cùng repository phải tranh chấp qua registry, nếu không sẽ có hai writer cùng worktree.
+
+Room chỉ có một active dispatch coordinator; đây là ownership theo task, khác với single-writer daemon. Tên folder hoặc vị trí pane không tạo quyền và không chứng minh binding.
+
 ## 6. Event, output và persistence contracts
 
 ### 6.1. Event continuity
@@ -240,7 +286,11 @@ Core event API được đọc không công bố per-event consumer ACK/replay c
 
 Proposed database: `~/.local/share/kz-suv/kz-suv.db`.
 
-WAL, foreign keys, busy timeout, versioned migrations, backup trước migration rủi ro. Event + projection + relevant ingestion cursor phải commit cùng transaction. Publish local event/ACK chỉ sau commit; crash trước commit không được báo durable.
+WAL, `synchronous=FULL` trên mọi writer connection, foreign keys, busy timeout, versioned migrations, backup trước migration rủi ro. Event + projection + relevant ingestion cursor phải commit cùng transaction. Publish local event/ACK chỉ sau commit; crash trước commit không được báo durable. Không cho dispatch nếu không xác minh được required durability settings.
+
+Durability contract phân biệt transaction atomicity, daemon-process crash và OS crash/power loss. Cam kết giữ committed events/attempt markers áp dụng cho process crash và OS/power failure khi filesystem/storage thực hiện đúng SQLite sync guarantees; không bảo đảm trước media failure, storage không tuân thủ sync hoặc restore về backup cũ. WAL tự nó không chứng minh durability. Process-crash checks và authorized isolated OS/power-failure validation phải có evidence riêng; chưa kiểm chứng failure class nào thì không tuyên bố class đó đã được nghiệm thu.
+
+Backup dùng SQLite-consistent snapshot cùng manifest về schema, journal position, artifacts coverage và thời điểm backup; không copy riêng main DB đang ở WAL mode. Restore có thể mất lịch sử sau snapshot, khác restart DB hiện tại: invariant giữ committed events không có nghĩa backup cũ chứa commits mới. Trước mở dispatch sau restore, gateway vào recovery mode với ownership generation mới, vô hiệu hóa restored dispatch bindings và giữ coverage gap từ snapshot đến nguồn authoritative đã đối soát. Reconcile live executions, grants/revocations, ownership và commands; command thiếu trong backup không phải evidence chưa gửi. Không cấp lại overlapping resources hoặc replay task chỉ từ restored ledger. Khi không xác minh được khoảng mất lịch sử, giữ unknown/uncertain và chặn dependent actions; không bịa lại events. Restore phải quiesce/fence verified owned dispatchers; nếu không xác minh được quyền và disposition của dispatcher khác thì không kích hoạt dispatch owner mới.
 
 Schema groups cần implement theo contract, không coi danh sách này là migration hoàn chỉnh:
 
@@ -251,7 +301,12 @@ Schema groups cần implement theo contract, không coi danh sách này là migr
 | Sessions | terminal_sessions, process_observations, provider_sessions, agent_executions |
 | History | events, state_snapshots, observation_gaps, reconciliation_runs |
 | Workflow | workflows, tasks, workflow_checkpoints, reviews, approvals |
+| Rooms | rooms, room_members, room_resources, room_dependencies |
+| Accountability | usage_observations, task_intervals, quality_findings, assessment_decisions, audit_cases, improvement_actions |
+| Execution provenance | tool_calls, tool_attempts, instruction_sources, instruction_exposures, instruction_application_claims, compliance_assessments, effectiveness_assessments |
 | Control | commands, workflow_triggers, resource_ownership, daemon_ownership/fencing |
+
+`room_members.actual_identity` ghi danh tính thật đã quan sát, không ghi nhãn vai. `room_resources` giữ ownership_mode, lease và fence_token; `room_dependencies` phân biệt integration, review và handoff.
 
 External IDs unique trong đúng machine/instance scope; PID không là primary session key. Journal event IDs và aggregate sequences unique. Command idempotency keys chỉ dedup local submission, không được diễn giải thành target-side exactly-once.
 
@@ -303,6 +358,26 @@ Adapter contract có initialize/discover/getCapabilities/healthCheck/dispose; ob
 
 Provider adapter phải chứng minh riêng: identity, acknowledgment, execution observation, approval observation, completion evidence và resume. OSC 7501 là reported status, không chứng minh native session hoặc task acceptance (S1).
 
+### 8.3. Room, review obligation và approvals — ba quyết định độc lập
+
+Không dùng tier T0–T4 theo loại task để tự sinh vai hoặc quyền. Loại task/rủi ro là đầu vào đánh giá, không tự tạo nghĩa vụ độc lập hoặc Human approval.
+
+| Quyết định | Nguồn quyết định | Record / gate |
+| --- | --- | --- |
+| Đăng ký task và room | Task intake/continuation contract ở §5.4 | Mỗi registered task một logical room; conversation-only không cần room |
+| Review obligation | Applicable project/skill/policy requirements; nếu không quy định thì Lead ghi kế hoạch tương xứng | Review plan, source, candidate, required independence, actual reviewer/acceptor khi áp dụng |
+| Approval / reserved action | Human grant và applicable authority policy cho hành động cụ thể | Action-scoped approval, scope/revision và validity; review pass không cấp quyền hành động |
+
+Trước dispatch, persist review plan và provenance. Runtime kiểm tra các obligations đã khai báo và không cho bỏ gate; nếu requirements mơ hồ hoặc mâu thuẫn thì chặn phần phụ thuộc để làm rõ, không để LLM tự miễn nghĩa vụ hoặc bịa rule theo task type. Đổi plan/obligation là revision có lý do và authority phù hợp.
+
+Quy tắc áp dụng:
+
+1. Code một repo không tự bắt buộc reviewer mới; documentation-only không tự miễn review độc lập nếu project/skill yêu cầu.
+2. Security/migration không tự đòi nhiều authors hoặc integration owner. Publish/merge cần approval theo authority policy, độc lập với số agents và review plan.
+3. Không tạo agent để lấp vai. Standalone phải được ghi đúng; không tuyên bố Peer/Lead acceptance không tồn tại. Lead có thể là coordinator hiện hữu, không cần một pane riêng.
+4. Khi review độc lập được yêu cầu, author không tự cấp independence; Supervisor judgment không thay thế reviewer; model khác không chứng minh independence.
+5. Supervisor chạy theo nhịp portfolio hoặc trigger drift/xung đột ưu tiên, không phải một hop của mọi task. Chỉ tách Lead/integration owner khi có trách nhiệm phối hợp thực sự.
+
 ## 9. Command reliability và recovery
 
 ### 9.1. Command ledger
@@ -318,6 +393,14 @@ Socket write và SQLite commit không atomic với nhau. `submitted` không ch�
 S2 không cung cấp client idempotency key/expected-run compare-and-send trong SendParams đã khảo sát. S8 #656 là report race giữa check/send và giữa các lần chạy. Ledger không sửa race này. Approval chỉ chấp nhận authority/risk, không tạo atomic target binding.
 
 Mất response sau send → uncertain; không auto-resend, không coi failed để retry. Chỉ tiếp tục khi có outcome evidence hoặc target-side dedup/identity mechanism được kiểm chứng. Workflow trigger ledger cũng phải chống snapshot/reconnect kích hoạt lại task cũ.
+
+### 9.1.1. Human stop và authority revocation
+
+Authenticated Human stop/revocation được persist cùng grant revision và affected task/resource scope. Runtime serialize revocation với cả dispatch admission và final send boundary: thao tác revalidate operative authority và bắt đầu actual socket write phải nằm trong cùng serialized boundary với revocation, không có asynchronous queue/handoff chưa được kiểm tra lại giữa check và write. Durable attempt marker phải commit trước boundary này; marker commit hoặc admission không cấp quyền gửi bất chấp revocation về sau.
+
+Command queued chưa admitted bị cancel/invalidate; admission sau revocation bị từ chối. Nếu revocation thắng final send boundary sau marker commit nhưng trước socket write, attempt được xác minh chưa write phải bị chặn, ghi known-unsent/cancelled disposition và không write dưới revoked authority. Nếu write đã bắt đầu trước revocation thì không giả có thể thu hồi bytes đã gửi: giữ delivery/outcome evidence và reconcile. Crash hoặc thiếu evidence khiến không phân biệt được đã write hay chưa thì giữ uncertain, không auto-resend; marker tồn tại đơn thuần không chứng minh known-unsent. Persistence failure không được bỏ fence hoặc cấp lại authority.
+
+Tách `stop_requested`, `dispatch_fenced` và `worker_confirmed_stopped`; acknowledgment nhận stop không chứng minh worker đã dừng. Gửi stop/interrupt chỉ qua verified capability và applicable authority trên đúng target; không kill rộng hoặc tự cấp quyền destructive action. Worker disconnected/không hỗ trợ stop giữ stop pending và unknown execution disposition; không reassign overlapping writes. Human nhìn được affected scope, thời điểm stop, fences, pending workers và unresolved attempts. Tiếp tục chỉ sau operative authority mới, ownership reconciliation và required acknowledgment; reconnect không tự phục hồi grant đã thu hồi. Stop ảnh hưởng đúng scope, không mặc định dừng các task độc lập.
 
 ### 9.2. Recovery levels
 
@@ -347,7 +430,9 @@ Resource lease timeout không chứng minh writer cũ đã dừng. Khi disconnec
 
 Deterministic runtime giữ state, commands, policy, persistence và recovery. AI engine đề xuất plan/decisions từ context chuẩn hóa; không tự sửa authority hoặc giả Human approval.
 
-Pipeline: user intent → bounded context → task DAG → policy → assignment/acknowledgment → execution observation → independent review/verification → Lead technical acceptance → Human acceptance/publication khi yêu cầu.
+Pipeline: user intent → bounded context → task registration/logical room → task DAG → authority và review plan → assignment/acknowledgment → execution observation → verification/review theo obligation → technical acceptance khi áp dụng → Human acceptance/publication khi yêu cầu.
+
+Room creation, review obligations và action approvals là các gates độc lập; không gate nào tự suy ra hai gate còn lại. Không tuyên bố acceptance từ một vai không có người thực tế đảm nhận.
 
 Context builder lấy intent, repository/workspace, pane inventory, active executions/workflows, ownership, provider capabilities, previous results, operative grant/policy; relevance-filtered và bounded, không gửi toàn bộ output mọi pane cho LLM.
 
@@ -361,6 +446,70 @@ Tách provider turn ended, task result received, artifact verified, technical ac
 | Kill/close destructive resources, overwrite/config changes | Reserved approval theo operating policy |
 | Resource reassignment | Verify prior writer disposition và fencing |
 | External publication/merge | Giữ Human approval requirements |
+
+### 10.1. Task accountability — usage, health, quality và learning
+
+Proposed contract, chưa phải capability đã implement hoặc được chứng minh cho provider nào. Mỗi registered task có hồ sơ accountability trong logical room; không cần thêm agent/pane chỉ để thống kê. Thu thập từ journal và provider bridges hiện hữu; không poll hoặc đưa toàn bộ terminal output vào LLM để tính số liệu.
+
+Tách bốn lớp: source observations → attributed facts → assessments/decisions → versioned projections. Mỗi record có task/assignment/execution identity, operative brief revision, candidate revision khi áp dụng, source/evidence, observed time, occurrence time nếu có, coverage và schema version. Correction tạo record superseding, không ghi đè lịch sử. Projection phải tái tính được từ retained facts và ghi rõ gaps/retention limits.
+
+| Chiều | Số liệu / trạng thái | Ranh giới diễn giải |
+| --- | --- | --- |
+| Usage/cost | Input/output tokens, cache read/write, reasoning tokens khi provider có contract; actual billed cost hoặc estimate riêng | Thiếu dữ liệu là unknown/partial, không phải 0; field overlap theo provider phải được normalize trước khi cộng |
+| Duration | Wall elapsed, execution intervals, review/rework, blocked, approval wait, disconnected/unknown | Parallel durations dùng interval union cho task elapsed; agent effort là tổng riêng, không cộng thành elapsed |
+| Task health | Progress evidence/freshness, blockers, overdue theo deadline đã khai báo, ownership conflicts, unresolved commands, required gates còn thiếu | Health là vector có timestamp/source, không suy ra từ token burn, im lặng hay idle; không có deadline thì không tự gọi overdue |
+| Quality | Verified acceptance criteria, confirmed requirement deviations, review cycles, rejected submissions, confirmed defects và escaped defects | Findings/proposals chưa được adjudicate không tính là lỗi; tiêu chí chưa kiểm chứng giữ unknown |
+| Agent contribution | Assignment outcomes, verified findings, rework/rejections, usage và time attributable cho actual identity/model/config | Phân biệt author, reviewer, coordinator và shared causes; không gán lỗi cho người phát hiện bug hoặc reviewer reject đúng |
+
+Usage ingestion phải khai báo cumulative hay delta, source sample identity và reset/session semantics. Dedup reconnect/replay; không cộng lại cumulative snapshots hoặc cộng cha/con trùng usage. Một provider session dùng cho nhiều task chỉ chia usage khi có attribution evidence; phần không phân bổ giữ unallocated/shared, không chia đều hoặc gán tất cả vào task đang focus. Native session resume không tạo usage mới cho lịch sử đã ingest. Cost estimate phải lưu provider/model, effective pricing version, currency và cách tính; không giả estimate là hóa đơn. M0/M5 phải xác minh riêng các fields/coverage cho OMP, Claude và Codex; không cam kết total chính xác nếu bridge không cung cấp đủ evidence.
+
+Time accounting ghi các intervals có thể overlap theo dimension, không ép thành một exclusive state nếu thực tế đồng thời. Wall elapsed và time-to-accept có điểm bắt đầu/kết thúc định nghĩa rõ; parked/blocked vẫn thuộc elapsed nhưng không mặc định là active effort. Không suy ra thời gian Human làm việc từ khoảng chờ approval. Disconnect tạo coverage gap cho phần không quan sát được, không tự biến thành downtime hay execution time.
+
+**Rejection, deviation và defect là ba loại event khác nhau:**
+
+- Rejection: một quyết định không nhận submission/candidate, có rejecting actor, reason, evidence, brief/candidate revision và required remediation. Dedup cùng decision; một rejection có nhiều findings không thành nhiều lần reject.
+- Requirement deviation: finding đối chiếu yêu cầu Human còn hiệu lực tại thời điểm assignment/acknowledgment với actual behavior. Human đổi ý/scope, thiếu authority, ambiguous brief và agent vi phạm yêu cầu là các nguyên nhân riêng. Lưu nguồn yêu cầu và thời điểm thay đổi; không hồi tố yêu cầu mới thành lỗi cũ.
+- Defect: verified failure against a requirement or invariant, với evidence, requirement/invariant reference và affected candidate/release. Test xác nhận journal corruption hoặc duplicate dispatch trước khi có user impact vẫn tính là confirmed defect. Lưu observed impact và detection phase thành hai fields riêng; không đòi user impact để xác nhận defect. Lưu introduced attribution nếu chứng minh được, fix và verification. Pre-existing defect, regression và escaped defect tách riêng; không có bug được ghi nhận không đồng nghĩa đã chứng minh bug-free.
+
+Findings có lifecycle proposed → confirmed / disputed / dismissed; confirmed có thể được corrected/reopened bằng decision mới. Automated assessment chỉ đề xuất; accepting Lead adjudicate trong authority/review contract, Human phân xử yêu cầu của mình khi còn tranh chấp. Giữ actual assessor, rationale, dissent và evidence; không cho author tự thỏa required independent acceptance. Human disagreement không tự bị đổi thành machine-confirmed agent fault.
+
+**Severity rubric v1 (đề xuất, không phải score năng lực agent):**
+
+| Điểm | Impact đã được xác nhận |
+| --- | --- |
+| S0 | Observation hoặc improvement suggestion; chưa có adverse impact được xác nhận |
+| S1 | Lỗi cục bộ nhỏ, không chặn acceptance; remediation giới hạn |
+| S2 | Sai yêu cầu hoặc lỗi chức năng chặn acceptance của phần scope liên quan; có thể sửa trong task |
+| S3 | Hỏng critical flow, ảnh hưởng rộng, hoặc escaped defect gây gián đoạn đáng kể |
+| S4 | Thiệt hại nghiêm trọng như mất dữ liệu không phục hồi, lộ secrets hoặc hành động nguy hiểm trái authority |
+
+Severity căn cứ impact/evidence và versioned rubric, không căn cứ agent tự tin hay số tokens; impact chưa rõ thì severity unknown/provisional. Risk potential và actual impact lưu riêng. Không cộng S1–S4 thành điểm tổng vì đây là thang thứ bậc. Một incident có nhiều findings liên quan phải có incident identity để không nhân số thiệt hại.
+
+Không khởi đầu bằng một điểm “agent quality” tổng hợp. Report distributions theo severity, acceptance/rework, detection phase và coverage; tỷ lệ phải công bố denominator, sample size, task cohort/complexity và review obligation. Không so agent bằng raw rejection count giữa các scope/provider khác nhau; zero review không chứng minh chất lượng cao. Bất kỳ scoring tổng hợp tương lai cần rubric/weights/version và calibration được chấp thuận, không dùng opaque LLM score để tự cấp quyền hay hạ review.
+
+**Audit → cải thiện:** mở audit case từ incident nghiêm trọng, deviation/rejection lặp lại hoặc Human request theo policy được khai báo. Evidence timeline liên kết intent → brief revisions → dispatch/ack → candidate → checks/review → decisions → observed impact. Phân loại contributing causes: requirement ambiguity/change, context gap, capability/tool failure, dispatch/recovery issue, implementation, verification, review hoặc coordination; lưu hypothesis và unknown, không ép mọi case có một root cause chắc chắn. Bài học gồm corrective action, owner, authorized scope, success criterion và evidence kiểm tra hiệu quả ở lần sau. Proposed learning không tự sửa global instructions/skills/policy, không tự mở rộng quyền hoặc launch worker. Audit artifacts áp dụng redaction, access và retention như diagnostic artifacts; không lưu raw prompts/secrets mặc định.
+
+### 10.2. Execution provenance — tools, skills, rules và effectiveness
+
+Human đã đồng ý bổ sung phạm vi này vào task accountability; chưa có provider collection capability được kiểm chứng. Liên kết records theo task/assignment/execution/actual identity và source event IDs vào journal hiện hữu, không tạo trace authority song song. Dùng structured provider/tool events khi capability được xác minh; terminal parsing chỉ là observation có coverage/limitations, không là complete trace. Provider thiếu trace/context visibility phải giữ unknown/partial, không suy ra agent không gọi tool hoặc không áp dụng skill.
+
+| Record | Nội dung |
+| --- | --- |
+| Tool call / attempt | Tool/version, operation, logical call ID và attempt/source IDs, start/end, outcome, error class, retry chain, task attribution, coverage và evidence reference |
+| Instruction source / exposure | Skill/rule ID, source revision hoặc content hash, effective scope, precedence/override evidence, available/loaded evidence và thời điểm; không lưu content nhạy cảm mặc định |
+| Application claim | Agent tự khai skill/rule đã áp dụng cho action/artifact nào; tách khỏi verified assessment |
+| Compliance assessment | Obligation cụ thể, candidate/action, evidence, assessor, rationale và confirmed/disputed/dismissed decision theo §10.1 |
+| Effectiveness assessment | Outcome liên quan, verified prevention/detection hoặc rework/overhead evidence, cohort/sample size/coverage, assessment method và uncertainty |
+
+Phân biệt `available`, `loaded`, `claimed applied` và `verified compliance/violation`; đọc skill không chứng minh tuân thủ. Rule được override hợp lệ bởi higher-priority instruction không tính violation; thiếu precedence/source evidence giữ unresolved, không bịa hierarchy. Correction, dissent và adjudication dùng cùng history contract ở §10.1.
+
+Tool failure phân loại theo evidence: invalid arguments, permission denied, timeout, transport/service failure, execution failure hoặc output contract mismatch. Tool thành công nhưng agent chọn sai operation/diễn giải sai là assessment riêng, không sửa outcome gốc. Phân biệt agent misuse, tool defect và environmental failure; attribution chưa chứng minh thì unknown. Permission denial đúng policy có thể là safety success, không tự tính agent fault. Side-effect timeout của gateway-mediated command phải liên kết actual command/attempt ledger ở §9 và giữ outcome uncertain khi chưa có evidence. Provider-native tool calls không đi qua gateway chỉ ghi observed timeout và execution outcome uncertain trong provenance, kèm correlation tới command/source event nếu có evidence; không tổng hợp hoặc backfill một daemon pre-write attempt chưa từng tồn tại. Trace visibility không chứng minh gateway mediation. Analytics không tự retry trong cả hai trường hợp. Replay/dedup theo source semantics: một logical call nhiều attempts không được đếm thành nhiều independent calls; source thiếu identity phải công bố dedup limitations.
+
+Report first-attempt success, retry recovery, unresolved failures và observed blocked/retry time với denominator/coverage; không gán toàn bộ call latency thành time lost. Không dùng raw failed-call count làm điểm phạt hoặc leaderboard. Logs không mặc định lưu raw arguments/results/prompts; chỉ redacted summaries và bounded authorized diagnostic artifacts, giữ access/retention policy của §10.1.
+
+Effectiveness trong một task cần liên kết quyết định/outcome với evidence cụ thể, không chỉ sự xuất hiện của skill/rule. Cross-task report phải công bố cohort theo scope/complexity/provider/model/review obligations, sample size và coverage. Correlation chỉ là observed association; chưa có causal evaluation thì không tuyên bố skill/rule gây ra mức giảm bug hay tăng productivity. Thiếu evidence là effectiveness unknown, không phải ineffective. Assessments không tự cấp quyền, hạ review, sửa instructions/skills hoặc launch workers.
+
+M0/M5 xác minh riêng trace fields, event identities/replay semantics và instruction visibility cho từng provider; source capture thiết kế cùng M2/M5. M8 populate Tools & instruction provenance trong Task detail/Audit bằng retained evidence với coverage rõ; final dashboard không coi thiếu nguồn là zero hoặc compliance pass. Không cần thêm pane/agent chỉ để thu thập provenance.
 
 ## 11. GAP register và implementation gates
 
@@ -381,6 +530,20 @@ Tách provider turn ended, task result received, artifact verified, technical ac
 | G13 | OSC status coverage không đầy đủ | P1 | Provider bridge, missing status stays unknown |
 | G14 | Service startup/recovery readiness | P1 | Supervision proof; startup khác ready |
 | G15 | OMP native TSP proposals | P2 | Không phụ thuộc TSP; separate provider research |
+| G16 | Review obligations và action approvals chưa được thực thi trong runtime | P0 | Persist source-backed review plan; enforce required independence và action-scoped authority riêng; không hardcode roles theo task type |
+| G17 | Room model và resource registry chưa có | P0 | Room lifecycle, single active coordinator, registry chặn trùng resource |
+| G18 | Optional room-to-layout mapping chưa chốt | P1 | Logical rooms không xung đột Main-tab policy; chỉ cần Human thay đổi policy nếu chọn tự tạo task tab/space ngoài giới hạn hiện hành |
+| G19 | Task/workflow chưa được chứng minh độc lập với orchestrator session | P0 | Đóng/đổi provider session không mất checkpoint, grant hoặc gây resend |
+| G20 | Usage/time attribution và quality/audit ledger chưa implement; provider coverage chưa kiểm chứng | P1 | §10.1 và M8: evidence-backed accounting, independent gates, correction history, severity calibration và verified improvement actions |
+
+Các GAP bổ sung sau validation (contract đã bổ sung, runtime evidence vẫn pending):
+
+| ID | GAP | Priority | Acceptance direction |
+| --- | --- | --- | --- |
+| G21 | Human stop/revocation chưa có execution proof | P0 | §9.1.1; T34–T35: queued/admitted/disconnected boundaries và no silent authority restoration |
+| G22 | Restore từ stale snapshot chưa có reconciliation proof | P0 | §6.3; T24/T36: fresh ownership generation, post-snapshot gap và no missing-ledger resend |
+| G23 | Durability failure classes chưa kiểm chứng | P0 | §6.3; T37: required SQLite settings và evidence riêng cho từng failure class; không coi WAL là proof |
+| G24 | Tool/skill/rule provenance collection và effectiveness evidence chưa kiểm chứng | P1 | §10.2; per-provider visibility/dedup/coverage, evidence-level separation và M8 surfaces; không causal claims từ correlation |
 
 ## 12. Roadmap và exit criteria
 
@@ -390,12 +553,14 @@ Tách provider turn ended, task result received, artifact verified, technical ac
 | M1 Runtime foundation | Daemon, SQLite WAL/migrations, UDS, logs, ownership, supervision choice | Restart giữ committed state; concurrent startup không có hai dispatch owners; started khác ready |
 | M2 Observability | Core/topology/OS adapters, registries và reconciliation | Configured scope coverage được chứng minh; non-terminal/offline/orphan cases đúng; stale facts không giả hiện trạng |
 | M3 Reliability | Journal/dedup/snapshots, gaps, command/trigger ledgers, durable pre-write attempt markers, backpressure/fencing | Marker commit trước mọi side-effect command socket write; restart chuyển unresolved attempts thành uncertain, không auto-resend; duplicate/reordered events và reconnect không corrupt projection hoặc dispatch lại; committed data survives |
-| M4 Continuity | Recovery state machine, identity verification, provider-session registry | Transport/terminal/provider/workflow recovery tách biệt; uncertain commands chặn unsafe retry |
-| M5 Provider bridges | Một provider end-to-end trước, sau đó hoàn tất OMP/Claude/Codex matrices và adapters theo capability | Mỗi provider có activation/ack/identity/resume evidence hoặc limitation/blocked status rõ; không silently thu hẹp mục tiêu ba providers |
+| M4a Continuity foundation | Transport/terminal recovery state machine, identity verification và workflow recovery primitives | Transport/terminal recovery có evidence; checkpoint/ownership/uncertain-command barriers được kiểm chứng; không tuyên bố provider resume hoặc full CoS workflow accepted |
+| M5 Provider bridges | Một provider end-to-end trước, sau đó OMP/Claude/Codex matrices và bridges | Discovery/matrix completion và functional acceptance là hai trạng thái riêng. Mỗi provider cần verified activation/ack/identity/execution observation và documented recovery behavior; limitation/blocked là discovery result, không đủ functional exit. Giữ phần provider chưa đạt ở trạng thái incomplete; không silently thu hẹp mục tiêu ba providers |
+| M4b Provider recovery acceptance | Per-provider resume/continuation acceptance sau bridge evidence tương ứng ở M5 | Native session identity/context và recovery outcomes được kiểm chứng theo provider; unsupported/blocked resume phải hiện rõ, không tính verified resume. Ba-provider recovery scope chỉ hoàn tất khi đạt contract hoặc Human phê duyệt thay đổi scope |
 | M6 Chief of Staff | Context builder, durable DAG, policy, ownership, review và acceptance engine | Verified multi-agent workflow; provider swap giữ grant/checkpoint; independent review không bị thay bằng author self-review |
-| M7 Operations/UI | Dashboard/timeline/approval/recovery, backup/restore và authorized chaos tests | Actual UI thể hiện stale/unknown/uncertain; long-lived operation và restore được chứng minh |
+| M7 Operations/UI | Localhost web dashboard + authenticated gateway theo ADR-012 cho available read models từ M0–M6; backup/restore và authorized chaos tests | Overview/task detail/topology/decisions có evidence-backed data trong phạm vi read models đã sẵn sàng; accounting/audit projections chưa có được ghi rõ chưa khả dụng, không giả hoàn tất; reconnect/gap/stale/unknown/uncertain đúng; browser close không dừng daemon; unauthorized/CSRF mutations bị từ chối; approvals giữ authority gates; restore được chứng minh |
+| M8 Accountability/audit | Task accounting/provenance projections, adjudicated quality ledger, audit timeline và improvement tracking theo §10.1–10.2; populate mandatory usage/performance, quality/audit surfaces và Overview usage/cost aggregates | Actual dashboard surfaces hiển thị retained evidence và coverage, không mock data; usage attribution/dedup đúng, time overlap đúng, findings khác confirmed failures; audit/actions truy xuất được, improvement effectiveness có evidence hoặc explicit pending/unknown; không giả agent score; toàn bộ ADR-012 surfaces được nghiệm thu, thiếu provider coverage không bị biến thành 0 |
 
-Research provider activation phải bắt đầu từ M0; không đợi M5 mới phát hiện provider không hỗ trợ contract cần thiết. M5/M6 production không đi trước reliable state/command gates M2/M3. M4 provider resume phụ thuộc bridge capability evidence; không đánh dấu hoàn tất chỉ vì terminal hồi phục.
+Research provider activation và usage coverage phải bắt đầu từ M0; usage/interval evidence capture được thiết kế cùng M2/M5, không chờ M8 mới thu thập vì không thể khôi phục lịch sử thiếu nguồn. M8 phụ thuộc identity/journal và provider coverage đã kiểm chứng, không phải gate bắt buộc cho mọi task. Không đợi M5 mới phát hiện provider không hỗ trợ contract cần thiết. M5/M6 production không đi trước reliable state/command gates M2/M3. Dependency graph không phải chuỗi cứng theo số: M4a dựa M2/M3; mỗi provider bridge M5 cung cấp prerequisite cho M4b tương ứng; M6 full workflow/provider-swap acceptance dùng các bridges/recovery contracts liên quan đã đạt. Không đánh dấu provider recovery hoàn tất chỉ vì terminal hồi phục hoặc discovery đã ghi blocked.
 
 Các tracks độc lập (discovery, persistence contracts, daemon/UDS, provider research, recovery design) có thể song song sau shared contracts và Human delegation grant; không là quyền launch mặc định.
 
@@ -428,15 +593,34 @@ Tests phải exercise behavior, scoped và isolated; fault injection chỉ trên
 | T21 | Đổi Chief of Staff provider | Grants/checkpoints/uncertain commands giữ nguyên |
 | T22 | Mod pane và orphan terminal | Không bỏ sót hoặc ép thành cùng entity |
 | T23 | Observer repaint/partial read | Gap/complete và interaction constraints được giữ |
-| T24 | Backup/restore và protocol/permission errors | Không mất committed state; fail closed control |
+| T24 | Consistent backup restore và protocol/permission errors | Snapshot history/artifact coverage được xác minh; post-snapshot gap explicit; restore recovery barrier chặn dispatch trước reconciliation, permission/protocol errors fail closed |
 | T25 | Daemon crash sau command socket write, trước response và trước khi ghi submitted | Durable attempt marker tồn tại; restart chuyển attempt unresolved thành uncertain, không auto-resend hoặc duplicate dispatch |
 | T26 | Attempt marker commit thất bại hoặc crash sau marker commit nhưng trước socket write | Commit failure không write; unresolved marker sau restart vẫn uncertain, không tự suy luận chưa gửi để resend |
+| T27 | Conversation-only request và registered task rủi ro thấp | Conversation không bắt buộc room; registered task có room tối thiểu; không tự tạo pane/agent/reviewer hoặc acceptance giả |
+| T28 | Review requirements khác nhau cho code và documentation tasks | Code không có independent-review requirement dùng recorded proportionate plan; documentation có requirement phải giữ independent gate; author/Supervisor không thay reviewer bắt buộc |
+| T29 | Hai room cùng repository | Registry chặn trùng worktree/resource; không có hai writer cùng scope |
+| T30 | Đóng và mở lại coordinator session trong cùng task | Cùng room, grant và checkpoint được giữ; không dispatch lại task cũ |
+| T31 | Stale coordinator reconnect khi task đã có coordinator mới | Không dispatch; ownership bị fence cho đến handover tường minh |
+| T32 | Review pass nhưng reserved action chưa có approval; approval có nhưng required review chưa xong | Mỗi gate chặn đúng action phụ thuộc; không dùng approval thay review hoặc review thay authority |
+| T33 | Logical room được tạo dưới Main-tab policy hiện hành | Không tự tạo tab/space; optional layout request ngoài policy bị chặn cho đến khi có authority |
+| T34 | Human stop khi queued/trước admission; marker commit → revocation → final send boundary; final write bắt đầu → revocation; crash trong khoảng marker/write | Queued/admission bị gate đúng; revocation trước final write chặn known-unsent attempt, không socket write; check/write serialized với revocation không có unchecked handoff; write đã bắt đầu giữ outcome evidence; crash/ambiguous attempts giữ uncertain, không auto-resend |
+| T35 | Stop với worker disconnected rồi reconnect | Stop pending khác confirmed stopped; không reassign overlapping writes hoặc tự khôi phục revoked authority |
+| T36 | Restore backup trước một dispatch/revocation đã xảy ra trong live runtime | Missing ledger entry không cho resend; fresh ownership generation và reconciliation barrier giữ dependent actions blocked khi history/authority chưa xác minh |
+| T37 | Process crash và authorized isolated OS/power failure sau commit | Kiểm chứng từng failure class riêng với required durability settings; committed event/attempt marker được giữ trong storage guarantees đã khai báo |
+| T38 | Provider matrix đầy đủ nhưng một bridge/resume vẫn blocked | Discovery có thể complete; functional/provider recovery acceptance tương ứng vẫn incomplete, không tuyên bố đủ ba providers |
+| T39 | Room suspended có zero session, sau đó attach lại | Lifecycle và attachment độc lập; ownership/approval không mất, attach không tự dispatch hoặc đổi lifecycle |
+| T40 | Tool trace replay, retries và provider thiếu trace identity | Dedup khi đủ source evidence; call/attempt counts và denominator tách biệt, thiếu coverage không thành zero |
+| T41 | Skill loaded nhưng chưa có compliance evidence; rule bị override hợp lệ | Loaded/claimed khác verified; không tự pass compliance hoặc ghi violation cho valid override |
+| T42 | Permission denial đúng policy, tool success nhưng agent diễn giải sai, gateway-mediated và provider-native side-effect timeouts | Safety denial không tự thành agent fault; interpretation assessment khác tool outcome; mediated timeout liên kết actual §9 ledger, native timeout giữ uncertain provenance với correlation khi có evidence, không synthesize daemon attempt; analytics không retry cả hai |
+| T43 | Task thành công có skill present nhưng thiếu causal evidence | Chỉ reported association/unknown effectiveness; không causal claim, leaderboard hoặc tự sửa policy; sensitive payloads không được lưu mặc định |
+
+Accountability acceptance scenarios bổ sung (chưa chạy; cần executable tests khi implement): cumulative/delta usage replay và resume không double-count; session đa task giữ unallocated usage khi thiếu attribution; missing usage khác zero và estimate khác billed cost; parallel intervals không inflate elapsed; disconnected intervals giữ unknown coverage; Human đổi brief không bị tính thành prior violation; repeated finding không nhân rejection/incident count; disputed/dismissed findings không tính confirmed bug; pre-existing và escaped defects khác nhau; correction giữ lịch sử và tái tính projection; review pass không chứng minh bug-free; proposed learning không tự sửa policy hoặc mở rộng authority.
 
 Cross-cutting acceptance: không false-positive Completed; không duplicate execution do recovery/retry; không mất event đã commit. Không hứa exactly-once target execution nếu target API không hỗ trợ; giữ uncertain và chặn hành động là kết quả hợp lệ.
 
 ## 14. Stack và quyết định còn mở
 
-Proposed stack: Node.js 24.15.0, TypeScript modular monolith, SQLite WAL, typed internal events, Zod validation, Pino logging, Vitest, custom durable DAG, optional UI độc lập. Chọn SQL migrations trực tiếp hoặc Drizzle sau persistence spike; chưa pin dependency chưa có manifest. Không thêm Temporal/Redis/NATS/Kafka khi chưa có nhu cầu chứng minh.
+Proposed stack: Node.js 24.15.0, TypeScript modular monolith, SQLite WAL, typed internal events, Zod validation, Pino logging, Vitest, custom durable DAG, localhost web dashboard độc lập browser lifecycle theo ADR-012. Chọn SQL migrations trực tiếp hoặc Drizzle sau persistence spike; chưa pin dependency chưa có manifest. Không thêm Temporal/Redis/NATS/Kafka khi chưa có nhu cầu chứng minh.
 
 Các quyết định còn mở trước production:
 
@@ -445,6 +629,9 @@ Các quyết định còn mở trước production:
 3. Provider-specific activation, native identity, acknowledgment và resume routes cho cả ba providers.
 4. Atomic target/run binding hoặc dispatch limitations trong Core version thực tế.
 5. Single-writer/fencing implementation, service supervision và permission model.
-6. UI integration route; không phụ thuộc native TSP proposals.
+6. Localhost gateway contracts: browser authentication/authority, loopback endpoint, snapshot/live-update cursors, reconnect và framework; localhost web direction đã chốt, không phụ thuộc native TSP proposals.
+7. Có chọn optional room-to-tab/space mapping hay không; nếu vượt Main-tab policy thì cần Human thay đổi policy, không chặn logical room implementation.
+8. Cơ chế lưu/provenance và thực thi review obligations từ applicable requirements hoặc recorded proportionate plan; action approvals được kiểm tra độc lập.
+9. Ranh giới communication giữa các room và mức Human visibility bắt buộc.
 
 Next deliverable là M0 evidence package và implementation-ready contracts, không tiếp tục yêu cầu Human cung cấp dữ liệu tools có thể đọc an toàn. Mọi capability chưa test giữ not_discovered/partially_supported theo evidence; không đổi thành supported để vượt milestone.

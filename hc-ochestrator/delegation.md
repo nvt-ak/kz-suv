@@ -46,6 +46,17 @@ Time/resource bound, allowed checks and stop conditions:
 Challenge/report route and acknowledgment expected:
 ```
 
+### Implementation readiness — before code changes
+
+Lead and author resolve the smallest implementation contract before editing. Keep it in the task brief, not a second planning document:
+
+- Map each requested behavior to an observable acceptance case, affected entry points/callers and the cheapest relevant check. Distinguish required outcomes from proposed design. Read the project's check scripts first.
+- For consequential state/resource behavior, state the invariant and relevant failure cases. Example: readiness requires current lock, process identity and state generation to agree in **every** publishing path (`start` and `status`), not just one function. Unknown identity is not proof of death; cleanup cannot remove a successor's resources.
+- Resolve unstable contracts before dependent implementation. Divide a broad task into coherent behavioral checkpoints under the same accountable writer; do not create a worker or document for each function.
+- Record candidate handback/report paths, review scope, a concrete time/resource checkpoint and stop conditions. A requested duration is not an enforced timeout; identify who observes expiry. Use an owned finite job deadline where supported, otherwise label the checkpoint manual. Do not claim token budgeting if usage is unavailable.
+
+Use proportional depth: a mechanical edit needs its contract and static check, not a lifecycle risk workshop. Extra discovery needs a named unknown and a decision it can change. Do not ask Human to decide facts available from source.
+
 ### Execution receipt — append observed evidence
 
 ```text
@@ -68,6 +79,10 @@ Independent findings, coverage gaps and unresolved disagreements:
 External actions and exact authority; jobs still running:
 Integration/review/next owner and report delivery status:
 ```
+
+Author handback transfers the candidate from `writing` to `frozen`: finish edits and checks, identify all changed/new/deleted inputs and explicitly stop writing until the next revision is assigned. Base SHA or a reused label such as `fix-r1` is insufficient for dirty work. See the snapshot protocol in [verification-and-safety.md](verification-and-safety.md). Unexpected changes invalidate affected evidence; preserve them and resolve ownership rather than overwriting them.
+
+The task record keeps one current state at its top: `writing`, `in_review` (frozen candidate), `blocked` with exact dependency/owner, or `done` with acceptance evidence; repository status vocabulary may use `in_progress` for writing. Historical receipts remain history, not the current status. A documentation/discovery task may be accepted with explicit unknowns and downstream gates when its acceptance allows that; runtime support must not be fabricated. Update the progress index at handback, blocker, revision and acceptance, not only at launch.
 
 Final reporting distinguishes completed, verified, pending and blocked work; include actual acceptance state, residual risks and remaining jobs. Do not claim delivered, pushed, merged, accepted or deployed without evidence for that state. Domain review skills may require fuller reports; this envelope does not replace them.
 
