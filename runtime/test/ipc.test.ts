@@ -1,0 +1,123 @@
+import { mkdtempSync, rmSync, chmodSync, writeFileSync, lstatSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { createConnection, type Socket } from 'node:net';
+import { DatabaseSync } from 'node:sqlite';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { Journal } from '../src/persistence/journal.js';
+import { Gateway, readLocalToken } from '../src/ipc/gateway.js';
+import { LocalClient } from '../src/ipc/client.js';
+import { Frames, envelope, limitsSchema, type Envelope } from '../src/ipc/protocol.js';
+
+let dir: string, socketPath: string, journal: Journal, gateway: Gateway;
+const sockets: Socket[] = [];
+const clients: LocalClient[] = [];
+const limits = limitsSchema.parse({ heartbeatMs: 20, timeoutMs: 200, pageSize: 1 });
+beforeEach(async () => {
+  dir = mkdtempSync(path.join(tmpdir(), 'kz-ipc-'));
+  socketPath = path.join(dir, 'daemon.sock');
+  journal = new Journal({ file: path.join(dir, 'db'), busyTimeoutMs: 10 });
+  gateway = new Gateway(socketPath, journal, limits);
+  await gateway.start();
+});
+afterEach(async () => { clients.forEach(c => c.close()); clients.length = 0; sockets.forEach(s => s.destroy()); sockets.length = 0; await gateway.close(); journal.close(); rmSync(dir, { recursive: true, force: true }); });
+async function raw(token = readLocalToken(gateway.tokenFile), versions = [1]) {
+  const socket = createConnection(socketPath); sockets.push(socket);
+  const messages: Envelope[] = [];
+  const frames = new Frames(65536);
+  socket.on('data', chunk => frames.push(chunk, value => messages.push(value as Envelope)));
+  socket.on('error', () => {});
+  await new Promise<void>(resolve => socket.once('connect', resolve));
+  const send = (family: Envelope['family'], payload: unknown) => socket.write(JSON.stringify(envelope(family, payload, { clientId: 'consumer', component: 'test' })) + '\n');
+  send('hello', { versions, token });
+  return { socket, messages, send };
+}
+async function until(predicate: () => boolean) { await expect.poll(predicate, { timeout: 1500, interval: 5 }).toBe(true); }
+function ingest(n: number) {
+  journal.ingest({ id: `e${n}`, aggregateId: 'a', aggregateSequence: n, sourceId: 's', connectionEpoch: 'c', lifetime: 'l', observedAt: new Date().toISOString(), payloadVersion: 1, payload: { n, coreToken: 'private' } }, { version: n, state: { n, coreToken: 'private' } });
+}
+it('authenticates and fails closed for wrong token, version and source rebinding', async () => {
+  expect(lstatSync(socketPath).mode & 0o777).toBe(0o600);
+  for (const [token, versions, code] of [['x'.repeat(64), [1], 'AUTH_FAILED'], [readLocalToken(gateway.tokenFile), [9], 'NEGOTIATION_FAILED']] as const) {
+    const c = await raw(token, [...versions]);
+    await until(() => c.messages.some(m => m.family === 'error'));
+    expect(c.messages[0]!.payload).toEqual({ code });
+  }
+  const c = await raw(); await until(() => c.messages.some(m => m.family === 'hello'));
+  c.socket.write(JSON.stringify(envelope('heartbeat', {}, { clientId: 'other', component: 'test' })) + '\n');
+  await until(() => c.messages.some(m => m.family === 'error'));
+  expect(c.messages.at(-1)!.payload).toEqual({ code: 'AUTH_FAILED' });
+});
+it('commits before ACK, deduplicates across reconnect, rejects conflicts and unauthorized dispatch', async () => {
+  const c = await raw(); await until(() => c.messages.length > 0);
+  const payload = { idempotencyKey: 'k', action: 'record.intent', intent: 'inspect' };
+  c.send('command.submit', payload);
+  await until(() => c.messages.some(m => m.family === 'command.ack'));
+  const receipt = c.messages.find(m => m.family === 'command.ack')!.payload;
+  const db = new DatabaseSync(path.join(dir, 'db'));
+  expect(db.prepare('SELECT count(*) AS n FROM ipc_receipts').get()!.n).toBe(1); db.close();
+  const d = await raw(); await until(() => d.messages.length > 0); d.send('command.submit', payload);
+  await until(() => d.messages.some(m => m.family === 'command.ack'));
+  expect(d.messages.find(m => m.family === 'command.ack')!.payload).toEqual(receipt);
+  d.send('command.submit', { ...payload, intent: 'different' });
+  await until(() => d.messages.some(m => m.family === 'error'));
+  expect(d.messages.at(-1)!.payload).toEqual({ code: 'DEDUP_CONFLICT' });
+  c.send('command.submit', { ...payload, action: 'core.send' });
+  await until(() => c.messages.some(m => m.family === 'error'));
+  expect(c.messages.filter(m => m.family === 'command.ack')).toHaveLength(1);
+});
+it('does not ACK when durable acceptance cannot commit', async () => {
+  const c = await raw(); await until(() => c.messages.length > 0);
+  const db = new DatabaseSync(path.join(dir, 'db')); db.exec('BEGIN IMMEDIATE');
+  c.send('reconcile.request', { idempotencyKey: 'r', reason: 'refresh' });
+  await until(() => c.messages.some(m => m.family === 'error'));
+  db.exec('ROLLBACK'); db.close();
+  expect(c.messages.some(m => m.family === 'command.ack')).toBe(false);
+});
+it('snapshots and replays in journal order, reconnects from applied cursor without leaking credentials', async () => {
+  ingest(1); ingest(2);
+  const messages: Envelope[] = [];
+  const client = new LocalClient(socketPath, 'reader', m => messages.push(m), limits); clients.push(client);
+  await client.open(); client.send('snapshot.request', { aggregateId: 'a' });
+  await until(() => messages.some(m => m.family === 'snapshot.response'));
+  expect(messages.find(m => m.family === 'snapshot.response')!.payload).toEqual({ aggregateId: 'a', watermark: 2, snapshot: { version: 2, state: { n: 2, coreToken: '[REDACTED]' } } });
+  client.subscribe(0); await until(() => messages.filter(m => m.family === 'event.publish').length === 2);
+  expect(messages.filter(m => m.family === 'event.publish').map(m => (m.payload as { cursor: number }).cursor)).toEqual([1, 2]);
+  expect(JSON.stringify(messages)).not.toContain('private');
+  client.applied(2); client.close();
+  ingest(3); await client.open();
+  await until(() => messages.filter(m => m.family === 'event.publish').length === 3);
+  expect((messages.filter(m => m.family === 'event.publish').at(-1)!.payload as { cursor: number }).cursor).toBe(3);
+});
+it('rejects cursor beyond history, malformed frames, and oversized fragmented frames', async () => {
+  const c = await raw(); await until(() => c.messages.length > 0); c.send('subscribe', { after: 5 });
+  await until(() => c.messages.some(m => m.family === 'error'));
+  expect(c.messages.at(-1)!.payload).toEqual({ code: 'CURSOR_INVALID' });
+  for (const frame of ['{bad}\n', 'x'.repeat(65537)]) {
+    const d = await raw(); await until(() => d.messages.length > 0); d.socket.write(frame);
+    await until(() => d.messages.some(m => m.family === 'error'));
+  }
+  const frames = new Frames(5); frames.push(Buffer.from('123'), () => {});
+  expect(() => frames.push(Buffer.from('456'), () => {})).toThrow('FRAME_TOO_LARGE');
+});
+it('refuses insecure token/directory paths and existing socket path without deleting it', async () => {
+  chmodSync(gateway.tokenFile, 0o644); expect(() => readLocalToken(gateway.tokenFile)).toThrow('PERMISSION_DENIED');
+  await gateway.close(); writeFileSync(socketPath, 'owned by someone else');
+  await expect(new Gateway(socketPath, journal, limits).start()).rejects.toThrow('SOCKET_EXISTS');
+  chmodSync(dir, 0o755);
+  await expect(new Gateway(path.join(dir, 'other'), journal, limits).start()).rejects.toThrow();
+  chmodSync(dir, 0o700);
+});
+it('expires unauthenticated and silent connections, enforces queue and client bounds', async () => {
+  const c = await raw(); await until(() => c.messages.length > 0);
+  await until(() => c.socket.destroyed);
+  await gateway.close(); gateway = new Gateway(socketPath, journal, { ...limits, maxQueueBytes: 1024, maxClients: 1 }); await gateway.start();
+  const first = await raw(); await until(() => first.messages.length > 0);
+  const second = createConnection(socketPath); sockets.push(second); second.on('error', () => {});
+  await until(() => second.destroyed);
+  ingest(1);
+  // Oversized response cannot fit the bounded output queue, so disconnect rather than silently dropping it.
+  journal.ingest({ id: 'large', aggregateId: 'large', aggregateSequence: 1, sourceId: 's', connectionEpoch: 'c', lifetime: 'l', observedAt: new Date().toISOString(), payloadVersion: 1, payload: { text: 'x'.repeat(2000) } }, { version: 1, state: {} });
+  first.send('subscribe', { after: 1 }); await until(() => first.socket.destroyed);
+  expect(first.messages.some(m => m.family === 'event.publish')).toBe(false);
+});

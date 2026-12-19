@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { limitsSchema } from '../ipc/protocol.js';
 
 export const LOG_LEVELS = ['trace', 'debug', 'info', 'warn', 'error', 'fatal'] as const;
 export type LogLevel = (typeof LOG_LEVELS)[number];
@@ -12,6 +13,7 @@ export const EXPECTED_NODE_VERSION = '24.15.0';
  */
 export const inputConfigSchema = z.strictObject({
   dataDir: z.string().min(1).optional(),
+  ipc: limitsSchema.partial().optional(),
   logging: z
     .strictObject({
       level: z.enum(LOG_LEVELS).optional(),

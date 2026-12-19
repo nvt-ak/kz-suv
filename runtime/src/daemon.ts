@@ -19,6 +19,7 @@ import {
 } from "./lifecycle/state.js";
 import { createLogger, type RuntimeLogger } from "./logging/logger.js";
 import { Journal } from "./persistence/journal.js";
+import { Gateway } from "./ipc/gateway.js";
 import type { DaemonFence } from "./persistence/ownership.js";
 
 export const RUNTIME_VERSION = "0.1.0";
@@ -124,6 +125,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
   }
 
   let journal: Journal | undefined;
+  let gateway: Gateway | undefined;
   let daemonFence: DaemonFence | undefined;
   let heartbeatSeq = 0;
   let phase: DaemonPhase = "starting";
@@ -148,7 +150,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         phase: nextPhase,
       },
       heartbeat: { at: new Date().toISOString(), seq: heartbeatSeq },
-      capabilities: CAPABILITIES,
+      capabilities: { ...CAPABILITIES, localIpc: gateway ? "ready" : "not_implemented" },
       updatedAt: new Date().toISOString(),
     };
     writeState(paths.state, state);
@@ -183,6 +185,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
                 await logger.close();
             } finally {
               try {
+                await gateway?.close();
                 if (journal && daemonFence) journal.ownership.releaseDaemon(daemonFence);
               } finally {
                 journal?.close();
@@ -216,6 +219,9 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       journal = new Journal({ file: paths.db, busyTimeoutMs: 1000 });
       daemonFence = journal.ownership.acquireDaemon(record.bootId);
+      gateway = new Gateway(paths.socket, journal, config.ipc);
+      await gateway.start();
+      if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       phase = "ready";
       const state = persist("ready");
       heartbeatTimer = setInterval(() => {

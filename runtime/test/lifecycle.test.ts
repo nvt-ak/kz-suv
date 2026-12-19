@@ -754,6 +754,7 @@ describe("CLI lifecycle", () => {
     };
     expect(report.process).toBe("ready");
     expect(report.capabilities.dispatch).toBe("not_implemented");
+    expect(report.capabilities.localIpc).toBe("ready");
 
     const second = await runCli(["start"], dataDir);
     expect(second.code).toBe(3);

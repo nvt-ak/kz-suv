@@ -241,6 +241,33 @@ export class Journal {
     return row ? Number(row.source_sequence) : undefined;
   }
 
+  /** Local acceptance only: this receipt never authorizes or dispatches Core input. */
+  acceptIpc(clientId: string, key: string, request: string, receiptId: string): string {
+    this.assertDurability();
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const old = this.db.prepare('SELECT request,receipt_id FROM ipc_receipts WHERE client_id=? AND dedup_key=?').get(clientId, key);
+      if (old && old.request !== request) throw new Error('DEDUP_CONFLICT');
+      if (!old) this.db.prepare('INSERT INTO ipc_receipts VALUES(?,?,?,?,?)').run(clientId, key, request, receiptId, new Date().toISOString());
+      this.db.exec('COMMIT');
+      return old ? String(old.receipt_id) : receiptId;
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  ipcSnapshot(aggregateId: string): { watermark: number; snapshot: Snapshot | null } {
+    this.db.exec('BEGIN');
+    try {
+      const watermark = this.highWatermark();
+      const snapshot = this.snapshot(aggregateId) ?? null;
+      this.db.exec('COMMIT');
+      return { watermark, snapshot };
+    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+  }
+
+  highWatermark(): number {
+    return Number(this.db.prepare('SELECT COALESCE(MAX(journal_sequence),0) AS n FROM events').get()!.n);
+  }
+
   eventsAfter(sequence: number, limit: number): StoredEvent[] {
     if (
       !Number.isSafeInteger(limit) ||

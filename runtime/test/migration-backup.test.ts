@@ -60,6 +60,7 @@ it("keeps a readable pre-migration backup when upgrading an existing journal", (
   new Journal({ file, busyTimeoutMs: 100 }).close();
   const old = new DatabaseSync(file);
   old.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    DROP TABLE ipc_receipts;
     DROP TABLE command_attempts;
     DROP INDEX terminal_incarnation_identity;
     ALTER TABLE events DROP COLUMN lifetime_evidence;

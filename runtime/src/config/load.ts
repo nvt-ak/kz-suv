@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { ConfigError } from '../errors.js';
+import { limitsSchema, type Limits } from '../ipc/protocol.js';
 import { defaultDataDir, expandHome, resolvePaths, type RuntimePaths } from './paths.js';
 import {
   DEFAULT_INPUT,
@@ -12,6 +13,7 @@ import {
 
 export interface ResolvedConfig {
   readonly dataDir: string;
+  readonly ipc: Limits;
   readonly configFile: string;
   readonly configFileExists: boolean;
   readonly logging: { readonly level: LogLevel; readonly file: string; readonly redactExtraKeys: readonly string[] };
@@ -195,6 +197,7 @@ export function loadConfig(options: LoadOptions = {}): { config: ResolvedConfig;
 
   const config: ResolvedConfig = {
     dataDir,
+    ipc: limitsSchema.parse(value.ipc ?? {}),
     configFile,
     configFileExists: file.exists,
     logging: {

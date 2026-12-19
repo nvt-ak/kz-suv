@@ -45,6 +45,11 @@ const MIGRATIONS = [
   PROVENANCE_SCHEMA,
   DURABILITY_SCHEMA,
   OWNERSHIP_SCHEMA,
+  `CREATE TABLE ipc_receipts (
+    client_id TEXT NOT NULL, dedup_key TEXT NOT NULL, request TEXT NOT NULL,
+    receipt_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+    PRIMARY KEY(client_id,dedup_key)
+  ) STRICT;`,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */
