@@ -1,0 +1,5 @@
+d94b3bba1e1f7c90afa61fd1f7db1919a587a00fc2071cc2aa966c932a2e9b79  runtime/src/observation/output.ts
+1a9c984b1c68b87b6f247d359459d14d0aa772c63cd3a079ab73ce90f15cd9b0  runtime/src/observation/output-wire.ts
+d14e39b19a67f62b83b604f2dfda1c22bde397725433f4545302759d17be3d98  runtime/src/observation/output-artifacts.ts
+ff0fd82d154fe43fb50f843e3e1ed3c099b3bc62f1e5bf748d6f2b388063f3d4  runtime/test/output.test.ts
+d9a4b66a4400375b2696033b3166351fcfecada320dbcb27a75d78cf32e9f0ee  runtime/docs/output-capture.md
