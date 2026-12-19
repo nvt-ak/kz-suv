@@ -219,6 +219,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       journal = new Journal({ file: paths.db, busyTimeoutMs: 1000 });
       daemonFence = journal.ownership.acquireDaemon(record.bootId);
+      journal.recoverAttempts();
       gateway = new Gateway(paths.socket, journal, config.ipc);
       await gateway.start();
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");

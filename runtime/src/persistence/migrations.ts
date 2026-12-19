@@ -5,6 +5,7 @@ import { WORKFLOW_SCHEMA } from "./workflow-schema.js";
 import { PROVENANCE_SCHEMA } from "./provenance-schema.js";
 import { DURABILITY_SCHEMA } from "./durability-schema.js";
 import { OWNERSHIP_SCHEMA } from "./ownership.js";
+import { COMMAND_SCHEMA } from "./command-schema.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -50,6 +51,7 @@ const MIGRATIONS = [
     receipt_id TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
     PRIMARY KEY(client_id,dedup_key)
   ) STRICT;`,
+  COMMAND_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */

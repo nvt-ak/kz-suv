@@ -2,6 +2,7 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { migrate } from "./migrations.js";
 import { Ownership, type DispatchFence } from "./ownership.js";
 import { CanonicalRegistry } from "./canonical.js";
+import { CommandLedger } from "./commands.js";
 
 export interface Observation {
   readonly id: string;
@@ -43,6 +44,7 @@ export interface CommandAttempt {
 export class Journal {
   private readonly db: DatabaseSync;
   readonly ownership: Ownership;
+  readonly commands: CommandLedger;
   readonly canonical = new CanonicalRegistry(this);
 
   constructor(options: JournalOptions) {
@@ -59,6 +61,7 @@ export class Journal {
       this.assertDurability();
       migrate(this.db, options.file);
       this.ownership = new Ownership(this.db);
+      this.commands = new CommandLedger(this.db);
     } catch (error) {
       this.db.close();
       throw error;
@@ -133,6 +136,7 @@ export class Journal {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       this.ownership.assertDispatch(fence, attempt.commandId);
+      this.commands.assertAttempt(attempt, fence, true);
       this.persist(event, snapshot);
       this.db
         .prepare(
@@ -155,19 +159,37 @@ export class Journal {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    this.ownership.dispatch(fence, attempt.commandId, write);
+    this.ownership.dispatch(fence, attempt.commandId, () => {
+      this.commands.assertAttempt(attempt, fence, false);
+      write();
+    });
+    this.commands.markSubmitted(attempt.commandId);
   }
 
   /** Recovery never interprets an unresolved marker as evidence that no write occurred. */
   recoverAttempts(): number {
     this.assertDurability();
-    return Number(
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
       this.db
         .prepare(
-          "UPDATE command_attempts SET state='uncertain' WHERE state='unresolved'",
+          `UPDATE command_records SET delivery='uncertain',updated_at=?
+        WHERE command_id IN (SELECT command_id FROM command_attempts WHERE state='unresolved')`,
         )
-        .run().changes,
-    );
+        .run(new Date().toISOString());
+      const count = Number(
+        this.db
+          .prepare(
+            "UPDATE command_attempts SET state='uncertain' WHERE state='unresolved'",
+          )
+          .run().changes,
+      );
+      this.db.exec("COMMIT");
+      return count;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   private persist(event: Observation, snapshot: Snapshot): void {
@@ -244,30 +266,55 @@ export class Journal {
   }
 
   /** Local acceptance only: this receipt never authorizes or dispatches Core input. */
-  acceptIpc(clientId: string, key: string, request: string, receiptId: string): string {
+  acceptIpc(
+    clientId: string,
+    key: string,
+    request: string,
+    receiptId: string,
+  ): string {
     this.assertDurability();
-    this.db.exec('BEGIN IMMEDIATE');
+    this.db.exec("BEGIN IMMEDIATE");
     try {
-      const old = this.db.prepare('SELECT request,receipt_id FROM ipc_receipts WHERE client_id=? AND dedup_key=?').get(clientId, key);
-      if (old && old.request !== request) throw new Error('DEDUP_CONFLICT');
-      if (!old) this.db.prepare('INSERT INTO ipc_receipts VALUES(?,?,?,?,?)').run(clientId, key, request, receiptId, new Date().toISOString());
-      this.db.exec('COMMIT');
+      const old = this.db
+        .prepare(
+          "SELECT request,receipt_id FROM ipc_receipts WHERE client_id=? AND dedup_key=?",
+        )
+        .get(clientId, key);
+      if (old && old.request !== request) throw new Error("DEDUP_CONFLICT");
+      if (!old)
+        this.db
+          .prepare("INSERT INTO ipc_receipts VALUES(?,?,?,?,?)")
+          .run(clientId, key, request, receiptId, new Date().toISOString());
+      this.db.exec("COMMIT");
       return old ? String(old.receipt_id) : receiptId;
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
-  ipcSnapshot(aggregateId: string): { watermark: number; snapshot: Snapshot | null } {
-    this.db.exec('BEGIN');
+  ipcSnapshot(aggregateId: string): {
+    watermark: number;
+    snapshot: Snapshot | null;
+  } {
+    this.db.exec("BEGIN");
     try {
       const watermark = this.highWatermark();
       const snapshot = this.snapshot(aggregateId) ?? null;
-      this.db.exec('COMMIT');
+      this.db.exec("COMMIT");
       return { watermark, snapshot };
-    } catch (error) { this.db.exec('ROLLBACK'); throw error; }
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   highWatermark(): number {
-    return Number(this.db.prepare('SELECT COALESCE(MAX(journal_sequence),0) AS n FROM events').get()!.n);
+    return Number(
+      this.db
+        .prepare("SELECT COALESCE(MAX(journal_sequence),0) AS n FROM events")
+        .get()!.n,
+    );
   }
 
   eventsAfter(sequence: number, limit: number): StoredEvent[] {

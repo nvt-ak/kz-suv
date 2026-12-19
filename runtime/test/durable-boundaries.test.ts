@@ -266,7 +266,7 @@ it("rejects stale terminal incarnation evidence before writing", () => {
       fence,
       () => writes++,
     ),
-  ).toThrow(/FOREIGN KEY/);
+  ).toThrow(/Stale terminal incarnation/);
   expect(writes).toBe(0);
   expect(journal.eventsAfter(0, 10)).toEqual([]);
 });
