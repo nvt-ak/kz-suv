@@ -1,6 +1,6 @@
 # KZ-05 — Daemon lifecycle, configuration và supervision
 
-- Trạng thái: in_progress; fix-r3 author `t1t0` (`kz/room-lead`) đã FROZEN/QUIESCENT. Main `t1pk` xác minh đúng frozen manifest và chạy typecheck/build/64 tests PASS; independent Peer `t1t2` (`kz/room-peer`) trả PASS bằng static review. Lifecycle remediation đã có bằng chứng mới; chưa full-task technical acceptance/tích hợp. Supervision ADR vẫn Proposed/design-only, chưa runtime validation; Core/SQLite/IPC và service installation ngoài scope.
+- Trạng thái: **implemented — pending supervision validation / full-task acceptance** (chưa `done`). Lifecycle remediation đã tích hợp theo receipt direct-tasks-r1. Trial r2 được Human cấp quyền đã bootstrap gui-domain, initial readiness và graceful stop thành công; `kickstart` timeout, chưa chứng minh supervised restart/login. Direct crash/stale refusal/manual recovery PASS riêng, không thay thế launchd restart. ADR-013 Proposed/partially validated; G14 open. Core/SQLite/IPC và persistent service installation ngoài scope.
 - Milestone: M1.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §7; §14.
 - Dependencies: [KZ-04](04-m0-recovery-persistence-spec.md)
@@ -12,6 +12,21 @@
 Thiết lập Node.js 24.15.0/TypeScript modular monolith theo selected persistence/setup decisions. Implement start/status/stop/config/logs và readiness; chọn supervision bằng ADR có evidence. Browser/provider window không sở hữu daemon lifecycle.
 
 ## Review progress
+
+### Current implementation status
+
+Runtime lifecycle/configuration/logging đã implement và tích hợp; scoped lifecycle remediation được Main technical acceptance. Checks gần nhất: typecheck/build PASS, 70/70 lifecycle-related tests PASS; independent Peer PASS chỉ đúng scope đã ghi bên dưới. Không còn implementation worker đang được giao scope này.
+
+Phần còn mở là validation/acceptance supervision, không phải chưa implement lifecycle: supervised relaunch và actual login chưa có proof; ADR-013 vẫn Proposed/partially validated, G14 open. Read-only artifact review không cần grant mới; live trial mới vẫn ngoài grant đã dùng hết. Không đổi trạng thái thành `done` khi các gates này chưa đạt.
+
+
+### Continuation 2026-12-19 — bounded gui trial r2
+
+Human selected `bounded_gui_trial`: one bootstrap, at most three daemon executions, exact-owner crash/cleanup, no persistent service or login/reboot. Main `t1tb` performed the isolated trial; [full evidence, failed harness expectation and limits](../docs/discovery/kz05-supervision-r2.md). `gui/501` bootstrap exit 0, initial status ready, graceful stop exit 0. `launchctl kickstart` exceeded the 10-second command deadline; unloaded exact job exit 0, target absent exit 113. No retry or root/domain fallback.
+
+After unload, Main reports direct CLI crash with verified PID/start time, stale status exit 4 without capabilities, stale start exit 5 without reclaim, offline generation-checked cleanup, direct manual start/status/stop exit 0. Peer corroborated retained stale-status/final recovery outputs; individual identity/signal/cleanup checks and stale-start exit 5 were not independently evidenced in retained files. Three ready PIDs appear in daemon logs; Main reports three executions total. Runtime code unchanged. Select KeepAlive=false/manual fail-closed recovery; reject throttled automatic refusal loops. Actual login and supervised relaunch remain unproven; **do not mark KZ-05 done or G14 closed**. No persistent LaunchAgent remains. Existing dist was used without a frozen source/dist equivalence check; operational evidence does not certify current source identity. Current source checks after documentation changes: `npm run typecheck` PASS; `npm run build` PASS; scoped Vitest `cleanup`, `continuation`, `fixr3`, `lifecycle` PASS **70/70**, four files, 2.49s. These do not retroactively identify the dist used in the live trial.
+
+Independent Peer `t1v5` (`kz/room-peer`) reviewed assigned docs and retained artifacts, report `/tmp/kz05-r2-peer.md`: **FINDINGS, not PASS**. Main applied both requested documentation corrections: operator-reported checks distinguished from independently retained evidence; native crash-restart capability distinguished from selected KeepAlive=false/manual recovery. Independent Peer `t1v6` re-reviewed both corrections: `/tmp/kz05-r2-peer-final.md`, **PASS limited to the two documentation corrections**, not full-task acceptance. Main accepts that scoped documentation correction, not supervision completion. Full-task acceptance remains blocked; the approved one-bootstrap/three-execution trial is exhausted. Further live retry needs a new bounded grant after read-only diagnosis of kickstart timeout.
 
 ### Current-checkout integration — direct-tasks-r1
 

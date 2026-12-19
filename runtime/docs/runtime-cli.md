@@ -136,7 +136,7 @@ with writers quiescent. In-band stale reclaim remains disabled.
 - Capabilities for KZ-06/07/08 are hard-coded `not_implemented` in the state file; no runtime probe.
 - No socket, no IPC, no command dispatch, no provider activation.
 - No service installation. The macOS supervision design is documented in
-  [`docs/adr/ADR-013-macos-supervision.md`](../adr/ADR-013-macos-supervision.md) and is **not**
+  [`adr/ADR-013-macos-supervision.md`](adr/ADR-013-macos-supervision.md) and is **not**
   enabled; enabling needs separate authorization and runtime evidence.
 - The lock is advisory against other kz-suv processes; it is not a sandbox against same-user
   processes that write files directly.
