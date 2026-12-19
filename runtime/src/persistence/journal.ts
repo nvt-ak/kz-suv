@@ -9,6 +9,7 @@ export interface Observation {
   readonly sourceSequence?: number;
   readonly connectionEpoch: string;
   readonly lifetime: string;
+  readonly lifetimeEvidence?: string;
   readonly observedAt: string;
   readonly occurredAt?: string;
   readonly correlationId?: string;
@@ -25,6 +26,15 @@ export interface JournalOptions {
 }
 export interface StoredEvent extends Observation {
   readonly journalSequence: number;
+}
+
+export interface CommandAttempt {
+  readonly id: string;
+  readonly commandId: string;
+  readonly targetSessionId: string;
+  readonly targetIncarnation: string;
+  readonly runEvidence: string;
+  readonly payloadHash: string;
 }
 
 /** Owns its SQLite connection; all durable ingestion writes use one transaction. */
@@ -78,6 +88,7 @@ export class Journal {
     event: Observation,
     snapshot: Snapshot,
     acknowledge?: () => void,
+    publish?: (event: StoredEvent) => void,
   ): { inserted: boolean } {
     this.assertDurability();
     this.db.exec("BEGIN IMMEDIATE");
@@ -95,16 +106,69 @@ export class Journal {
       this.db.exec("ROLLBACK");
       throw error;
     }
+    if (inserted && publish) {
+      const row = this.db
+        .prepare("SELECT * FROM events WHERE event_id=?")
+        .get(event.id)!;
+      publish(this.readEvent(row));
+    }
     acknowledge?.();
     return { inserted };
+  }
+
+  /** The callback is the only permitted write boundary; no retry or resend is implied. */
+  commitAttempt(
+    event: Observation,
+    snapshot: Snapshot,
+    attempt: CommandAttempt,
+    write: () => void,
+  ): void {
+    this.assertDurability();
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.persist(event, snapshot);
+      this.db
+        .prepare(
+          `INSERT INTO command_attempts(
+        id,command_id,marker_event_id,target_session_id,target_incarnation,run_evidence,payload_hash,state,created_at)
+        VALUES(?,?,?,?,?,?,?,'unresolved',?)`,
+        )
+        .run(
+          attempt.id,
+          attempt.commandId,
+          event.id,
+          attempt.targetSessionId,
+          attempt.targetIncarnation,
+          attempt.runEvidence,
+          attempt.payloadHash,
+          event.observedAt,
+        );
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    write();
+  }
+
+  /** Recovery never interprets an unresolved marker as evidence that no write occurred. */
+  recoverAttempts(): number {
+    this.assertDurability();
+    return Number(
+      this.db
+        .prepare(
+          "UPDATE command_attempts SET state='uncertain' WHERE state='unresolved'",
+        )
+        .run().changes,
+    );
   }
 
   private persist(event: Observation, snapshot: Snapshot): void {
     this.db
       .prepare(
         `INSERT INTO events(event_id,aggregate_id,aggregate_sequence,source_id,
-      source_sequence,connection_epoch,lifetime,observed_at,occurred_at,correlation_id,payload_version,payload)
-      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+      source_sequence,connection_epoch,lifetime,observed_at,occurred_at,correlation_id,payload_version,payload,lifetime_evidence)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
       )
       .run(
         event.id,
@@ -119,11 +183,13 @@ export class Journal {
         event.correlationId ?? null,
         event.payloadVersion,
         JSON.stringify(event.payload),
+        event.lifetimeEvidence ?? null,
       );
     this.db
       .prepare(
         `INSERT INTO state_snapshots(aggregate_id,version,state,event_id) VALUES(?,?,?,?)
-      ON CONFLICT(aggregate_id) DO UPDATE SET version=excluded.version,state=excluded.state,event_id=excluded.event_id`,
+      ON CONFLICT(aggregate_id) DO UPDATE SET version=excluded.version,state=excluded.state,event_id=excluded.event_id
+      WHERE excluded.version > state_snapshots.version`,
       )
       .run(
         event.aggregateId,
@@ -201,6 +267,8 @@ export class Journal {
         r.source_sequence === null ? undefined : Number(r.source_sequence),
       connectionEpoch: String(r.connection_epoch),
       lifetime: String(r.lifetime),
+      lifetimeEvidence:
+        r.lifetime_evidence === null ? undefined : String(r.lifetime_evidence),
       observedAt: String(r.observed_at),
       occurredAt: r.occurred_at === null ? undefined : String(r.occurred_at),
       correlationId:

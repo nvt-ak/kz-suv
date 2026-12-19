@@ -1,8 +1,9 @@
-import type { DatabaseSync } from "node:sqlite";
-import { chmodSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { chmodSync, writeFileSync } from "node:fs";
 import { TOPOLOGY_SCHEMA } from "./topology-schema.js";
 import { WORKFLOW_SCHEMA } from "./workflow-schema.js";
 import { PROVENANCE_SCHEMA } from "./provenance-schema.js";
+import { DURABILITY_SCHEMA } from "./durability-schema.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -36,27 +37,87 @@ CREATE TABLE ingestion_cursors (
 ) STRICT;
 `;
 
-const MIGRATIONS = [INITIAL_SCHEMA, TOPOLOGY_SCHEMA, WORKFLOW_SCHEMA, PROVENANCE_SCHEMA];
+const MIGRATIONS = [
+  INITIAL_SCHEMA,
+  TOPOLOGY_SCHEMA,
+  WORKFLOW_SCHEMA,
+  PROVENANCE_SCHEMA,
+  DURABILITY_SCHEMA,
+];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */
 export function migrate(db: DatabaseSync, file: string): void {
-  const exists = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'").get();
-  const latest = exists ? Number(db.prepare('SELECT coalesce(max(version),0) AS version FROM schema_migrations').get()!.version) : 0;
-  if (latest > MIGRATIONS.length) throw new Error('Database schema is newer than this runtime');
+  const exists = db
+    .prepare(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'",
+    )
+    .get();
+  const latest = exists
+    ? Number(
+        db
+          .prepare(
+            "SELECT coalesce(max(version),0) AS version FROM schema_migrations",
+          )
+          .get()!.version,
+      )
+    : 0;
+  if (latest > MIGRATIONS.length)
+    throw new Error("Database schema is newer than this runtime");
+  if (exists) {
+    const versions = db
+      .prepare("SELECT version FROM schema_migrations ORDER BY version")
+      .all();
+    if (versions.some((row, index) => row.version !== index + 1)) {
+      throw new Error("Database migration history is not contiguous");
+    }
+  }
   if (latest > 0 && latest < MIGRATIONS.length) {
     const backup = `${file}.before-v${latest + 1}.db`;
-    db.prepare('VACUUM INTO ?').run(backup);
+    db.prepare("VACUUM INTO ?").run(backup);
     chmodSync(backup, 0o600);
+    const snapshot = new DatabaseSync(backup, { readOnly: true });
+    try {
+      const version = snapshot
+        .prepare("SELECT max(version) AS version FROM schema_migrations")
+        .get()!.version;
+      const position = snapshot
+        .prepare(
+          "SELECT coalesce(max(journal_sequence),0) AS position FROM events",
+        )
+        .get()!.position;
+      writeFileSync(
+        `${backup}.manifest.json`,
+        JSON.stringify({
+          schemaVersion: version,
+          journalPosition: position,
+          createdAt: new Date().toISOString(),
+          artifactsCoverage: {
+            included: false,
+            reason:
+              "Database-only pre-migration snapshot; external artifacts not copied",
+          },
+          restoreRequiresRecovery: true,
+        }) + "\n",
+        { mode: 0o600, flag: "wx" },
+      );
+    } finally {
+      snapshot.close();
+    }
   }
-  db.exec('BEGIN IMMEDIATE');
+  db.exec("BEGIN IMMEDIATE");
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
       version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL
     ) STRICT`);
     for (let index = latest; index < MIGRATIONS.length; index++) {
       db.exec(MIGRATIONS[index]!);
-      db.prepare('INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)').run(index + 1,new Date().toISOString());
+      db.prepare(
+        "INSERT INTO schema_migrations(version,applied_at) VALUES(?,?)",
+      ).run(index + 1, new Date().toISOString());
     }
-    db.exec('COMMIT');
-  } catch (error) { db.exec('ROLLBACK'); throw error; }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
 }

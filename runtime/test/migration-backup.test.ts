@@ -1,21 +1,82 @@
 import { DatabaseSync } from "node:sqlite";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
 
+it.each([
+  ["future", "INSERT INTO schema_migrations VALUES(99,'future')", /newer/],
+  ["gap", "DELETE FROM schema_migrations WHERE version=2", /contiguous/],
+] as const)(
+  "refuses %s migration history without rewriting journal data",
+  (_name, mutation, message) => {
+    const dir = mkdtempSync(path.join(tmpdir(), "kz-migrate-reject-"));
+    const file = path.join(dir, "db");
+    try {
+      const journal = new Journal({ file, busyTimeoutMs: 100 });
+      journal.ingest(
+        {
+          id: "retained",
+          aggregateId: "a",
+          aggregateSequence: 1,
+          sourceId: "s",
+          lifetime: "l",
+          connectionEpoch: "e",
+          observedAt: "2026-12-19",
+          payloadVersion: 1,
+          payload: {},
+        },
+        { version: 1, state: {} },
+      );
+      journal.close();
+      const db = new DatabaseSync(file);
+      try {
+        db.exec(
+          "PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;",
+        );
+        db.exec(mutation);
+      } finally {
+        db.close();
+      }
+      expect(() => new Journal({ file, busyTimeoutMs: 100 })).toThrow(message);
+      const reader = new DatabaseSync(file, { readOnly: true });
+      try {
+        expect(
+          reader.prepare("SELECT event_id FROM events").get()?.event_id,
+        ).toBe("retained");
+      } finally {
+        reader.close();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
+
 it("keeps a readable pre-migration backup when upgrading an existing journal", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "kz-migrate-"));
   const file = path.join(dir, "db");
+  new Journal({ file, busyTimeoutMs: 100 }).close();
   const old = new DatabaseSync(file);
-  old.exec(`CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
-    INSERT INTO schema_migrations VALUES(1,'historical');
+  old.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    DROP TABLE command_attempts;
+    DROP INDEX terminal_incarnation_identity;
+    ALTER TABLE events DROP COLUMN lifetime_evidence;
+    DELETE FROM schema_migrations WHERE version=5;
     CREATE TABLE preserved(value TEXT); INSERT INTO preserved VALUES('original');`);
   old.close();
   try {
     new Journal({ file, busyTimeoutMs: 100 }).close();
-    const backup = new DatabaseSync(`${file}.before-v2.db`, { readOnly: true });
+    expect(
+      JSON.parse(readFileSync(`${file}.before-v5.db.manifest.json`, "utf8")),
+    ).toMatchObject({
+      schemaVersion: 4,
+      journalPosition: 0,
+      artifactsCoverage: { included: false },
+      restoreRequiresRecovery: true,
+    });
+    const backup = new DatabaseSync(`${file}.before-v5.db`, { readOnly: true });
     try {
       expect(backup.prepare("SELECT value FROM preserved").get()?.value).toBe(
         "original",
@@ -24,7 +85,7 @@ it("keeps a readable pre-migration backup when upgrading an existing journal", (
         backup
           .prepare("SELECT max(version) AS version FROM schema_migrations")
           .get()?.version,
-      ).toBe(1);
+      ).toBe(4);
     } finally {
       backup.close();
     }
