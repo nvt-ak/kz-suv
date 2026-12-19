@@ -4,6 +4,7 @@ import { TOPOLOGY_SCHEMA } from "./topology-schema.js";
 import { WORKFLOW_SCHEMA } from "./workflow-schema.js";
 import { PROVENANCE_SCHEMA } from "./provenance-schema.js";
 import { DURABILITY_SCHEMA } from "./durability-schema.js";
+import { OWNERSHIP_SCHEMA } from "./ownership.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -43,6 +44,7 @@ const MIGRATIONS = [
   WORKFLOW_SCHEMA,
   PROVENANCE_SCHEMA,
   DURABILITY_SCHEMA,
+  OWNERSHIP_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */

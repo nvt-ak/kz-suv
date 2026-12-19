@@ -1,0 +1,146 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+
+export interface DaemonFence {
+  readonly owner: string;
+  readonly generation: number;
+  readonly token: string;
+}
+export interface DispatchFence {
+  readonly daemon: DaemonFence;
+  readonly room: string;
+  readonly coordinator: string;
+  readonly generation: number;
+}
+export interface PriorDisposition {
+  readonly generation: number;
+  /** Verified stopped/released/quarantined disposition, never a lease timeout. */
+  readonly evidence: string;
+}
+
+/** Same-user internal fence only. Does not fence external agents or revoke OS access. */
+export class Ownership {
+  constructor(private readonly db: DatabaseSync) {}
+
+  private transaction<T>(action: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const value = action();
+      this.db.exec("COMMIT");
+      return value;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  acquireDaemon(owner: string, prior?: PriorDisposition): DaemonFence {
+    if (!owner.trim()) throw new Error("Owner identity required");
+    return this.transaction(() => {
+      const row = this.db.prepare("SELECT * FROM daemon_ownership WHERE singleton=1").get();
+      if (row && row.owner_identity !== "" &&
+          (!prior?.evidence.trim() || prior.generation !== row.generation)) {
+        throw new Error("Prior daemon disposition required; lease expiry is not disposition");
+      }
+      const generation = row ? Number(row.generation) + 1 : 1;
+      const token = randomUUID();
+      this.db.prepare(`INSERT INTO daemon_ownership(singleton,owner_identity,generation,fence_token,dispatch_enabled)
+        VALUES(1,?,?,?,0) ON CONFLICT(singleton) DO UPDATE SET
+        owner_identity=excluded.owner_identity,generation=excluded.generation,
+        fence_token=excluded.fence_token,dispatch_enabled=0,lease_until=NULL`).run(owner, generation, token);
+      this.db.prepare(`INSERT INTO ownership_history(kind,scope,generation,owner_identity,evidence)
+        VALUES('daemon','singleton',?,?,?)`).run(generation, owner, prior?.evidence ?? "initial or released ownership");
+      return { owner, generation, token };
+    });
+  }
+
+  assertDaemon(fence: DaemonFence, dispatch = false): void {
+    const row = this.db.prepare(`SELECT dispatch_enabled FROM daemon_ownership
+      WHERE singleton=1 AND owner_identity=? AND generation=? AND fence_token=?`).get(fence.owner, fence.generation, fence.token);
+    if (!row || (dispatch && row.dispatch_enabled !== 1)) throw new Error("Stale or disabled daemon fence");
+  }
+
+  /** Caller supplies reconciliation evidence; acquiring ownership never enables dispatch. */
+  enableDispatch(fence: DaemonFence, reconciliation: string): void {
+    if (!reconciliation.trim()) throw new Error("Reconciliation evidence required");
+    this.transaction(() => {
+      this.assertDaemon(fence);
+      this.db.prepare("UPDATE daemon_ownership SET dispatch_enabled=1 WHERE singleton=1").run();
+      this.db.prepare(`INSERT INTO ownership_history(kind,scope,generation,owner_identity,evidence)
+        VALUES('reconciled','singleton',?,?,?)`).run(fence.generation, fence.owner, reconciliation);
+    });
+  }
+
+  releaseDaemon(fence: DaemonFence): void {
+    this.transaction(() => {
+      this.assertDaemon(fence);
+      this.db.prepare("UPDATE daemon_ownership SET owner_identity='',dispatch_enabled=0 WHERE singleton=1").run();
+    });
+  }
+
+  acquireCoordinator(daemon: DaemonFence, room: string, coordinator: string, prior?: PriorDisposition): DispatchFence {
+    if (!coordinator.trim()) throw new Error("Coordinator identity required");
+    return this.transaction(() => {
+      this.assertDaemon(daemon);
+      const row = this.db.prepare("SELECT coordinator_id,coordinator_generation FROM rooms WHERE id=?").get(room);
+      if (!row) throw new Error("Unknown room");
+      if (row.coordinator_id !== null && (!prior?.evidence.trim() || prior.generation !== row.coordinator_generation)) {
+        throw new Error("Prior coordinator disposition required");
+      }
+      const generation = Number(row.coordinator_generation) + 1;
+      this.db.prepare("UPDATE rooms SET coordinator_id=?,coordinator_generation=? WHERE id=?").run(coordinator, generation, room);
+      this.db.prepare(`INSERT INTO ownership_history(kind,scope,generation,owner_identity,evidence)
+        VALUES('coordinator',?,?,?,?)`).run(room, generation, coordinator, prior?.evidence ?? "initial ownership");
+      return { daemon, room, coordinator, generation };
+    });
+  }
+
+  assertDispatch(fence: DispatchFence, commandId?: string): void {
+    this.assertDaemon(fence.daemon, true);
+    const row = this.db.prepare(`SELECT lifecycle FROM rooms
+      WHERE id=? AND coordinator_id=? AND coordinator_generation=?`).get(fence.room, fence.coordinator, fence.generation);
+    if (!row || row.lifecycle !== "active") throw new Error("Stale or inactive coordinator fence");
+    if (commandId && !this.db.prepare("SELECT id FROM commands WHERE id=? AND room_id=?").get(commandId, fence.room)) {
+      throw new Error("Command room does not match coordinator");
+    }
+  }
+
+  /** Holds the SQLite writer reservation across a synchronous external write initiation.
+   * No Promise callbacks: async completion is not protected by this boundary.
+   */
+  dispatch(fence: DispatchFence, commandId: string, write: () => void): void {
+    this.transaction(() => {
+      this.assertDispatch(fence, commandId);
+      const result: unknown = write();
+      if (result && typeof result === "object" && "then" in result && typeof result.then === "function") {
+        throw new Error("Dispatch callback must be synchronous");
+      }
+    });
+  }
+
+  reassignResource(fence: DispatchFence, resource: string, ownershipId: string, prior: PriorDisposition): number {
+    if (!prior.evidence.trim()) throw new Error("Prior writer disposition required");
+    return this.transaction(() => {
+      this.assertDispatch(fence);
+      const current = this.db.prepare(`SELECT * FROM resource_ownership WHERE resource_key=?
+        ORDER BY fence_token DESC LIMIT 1`).get(resource);
+      if (!current || current.fence_token !== prior.generation) throw new Error("Stale resource fence");
+      const generation = Number(current.fence_token) + 1;
+      this.db.prepare(`UPDATE resource_ownership SET state='released',disposition_evidence=?
+        WHERE resource_key=? AND mode='write' AND state IN('held','unknown_writer','quarantined')`).run(prior.evidence, resource);
+      this.db.prepare(`INSERT INTO resource_ownership(id,resource_key,room_id,mode,state,fence_token,owner_identity,disposition_evidence)
+        VALUES(?,?,?,'write','held',?,?,?)`).run(ownershipId, resource, fence.room, generation, fence.coordinator, prior.evidence);
+      this.db.prepare(`INSERT INTO ownership_history(kind,scope,generation,owner_identity,evidence)
+        VALUES('resource',?,?,?,?)`).run(resource, generation, fence.coordinator, prior.evidence);
+      return generation;
+    });
+  }
+}
+
+export const OWNERSHIP_SCHEMA = `
+CREATE TABLE ownership_history (
+ id INTEGER PRIMARY KEY, kind TEXT NOT NULL, scope TEXT NOT NULL,
+ generation INTEGER NOT NULL, owner_identity TEXT NOT NULL, evidence TEXT NOT NULL,
+ recorded_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+) STRICT;
+`;

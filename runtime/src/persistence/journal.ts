@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { migrate } from "./migrations.js";
+import { Ownership, type DispatchFence } from "./ownership.js";
 
 export interface Observation {
   readonly id: string;
@@ -40,6 +41,7 @@ export interface CommandAttempt {
 /** Owns its SQLite connection; all durable ingestion writes use one transaction. */
 export class Journal {
   private readonly db: DatabaseSync;
+  readonly ownership: Ownership;
 
   constructor(options: JournalOptions) {
     if (
@@ -54,6 +56,7 @@ export class Journal {
         PRAGMA foreign_keys=ON; PRAGMA busy_timeout=${options.busyTimeoutMs};`);
       this.assertDurability();
       migrate(this.db, options.file);
+      this.ownership = new Ownership(this.db);
     } catch (error) {
       this.db.close();
       throw error;
@@ -121,11 +124,13 @@ export class Journal {
     event: Observation,
     snapshot: Snapshot,
     attempt: CommandAttempt,
+    fence: DispatchFence,
     write: () => void,
   ): void {
     this.assertDurability();
     this.db.exec("BEGIN IMMEDIATE");
     try {
+      this.ownership.assertDispatch(fence, attempt.commandId);
       this.persist(event, snapshot);
       this.db
         .prepare(
@@ -148,7 +153,7 @@ export class Journal {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    write();
+    this.ownership.dispatch(fence, attempt.commandId, write);
   }
 
   /** Recovery never interprets an unresolved marker as evidence that no write occurred. */

@@ -4,10 +4,12 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Journal, type Observation } from "../src/persistence/journal.js";
+import type { DispatchFence } from "../src/persistence/ownership.js";
 
 let directory: string;
 let file: string;
 let journal: Journal;
+let fence: DispatchFence;
 beforeEach(() => {
   directory = mkdtempSync(path.join(tmpdir(), "kz-boundaries-"));
   file = path.join(directory, "db");
@@ -44,6 +46,11 @@ function seedCommand() {
   } finally {
     db.close();
   }
+}
+function authorize() {
+  const daemon = journal.ownership.acquireDaemon("daemon");
+  journal.ownership.enableDispatch(daemon, "test reconciliation");
+  fence = journal.ownership.acquireCoordinator(daemon, "room", "coordinator");
 }
 const attempt = {
   id: "attempt",
@@ -140,11 +147,13 @@ it("keeps source sequence reuse across connection epochs and missing source sequ
 });
 it("commits the attempt and evidence before invoking write, then recovers unresolved as uncertain without resending", () => {
   seedCommand();
+  authorize();
   let writes = 0;
   journal.commitAttempt(
     observation(),
     { version: 1, state: {} },
     attempt,
+    fence,
     () => {
       const reader = new DatabaseSync(file, { readOnly: true });
       try {
@@ -180,12 +189,18 @@ it("commits the attempt and evidence before invoking write, then recovers unreso
   expect(writes).toBe(1);
 });
 it("rejects an attempt without its command and rolls back event, projection and cursor without writing", () => {
+  seedCommand();
+  authorize();
+  const setup = new DatabaseSync(file);
+  setup.exec("DELETE FROM commands");
+  setup.close();
   let writes = 0;
   expect(() =>
     journal.commitAttempt(
       observation(),
       { version: 1, state: {} },
       attempt,
+      fence,
       () => writes++,
     ),
   ).toThrow();
@@ -196,6 +211,7 @@ it("rejects an attempt without its command and rolls back event, projection and 
 });
 it("does not publish, ACK or write when COMMIT itself fails a deferred foreign key", () => {
   seedCommand();
+  authorize();
   const setup = new DatabaseSync(file);
   try {
     setup.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
@@ -220,6 +236,7 @@ it("does not publish, ACK or write when COMMIT itself fails a deferred foreign k
       observation(),
       { version: 1, state: {} },
       attempt,
+      fence,
       () => effects.push("write"),
     ),
   ).toThrow(/FOREIGN KEY/);
@@ -239,12 +256,14 @@ it("does not publish, ACK or write when COMMIT itself fails a deferred foreign k
 });
 it("rejects stale terminal incarnation evidence before writing", () => {
   seedCommand();
+  authorize();
   let writes = 0;
   expect(() =>
     journal.commitAttempt(
       observation(),
       { version: 1, state: {} },
       { ...attempt, targetIncarnation: "stale" },
+      fence,
       () => writes++,
     ),
   ).toThrow(/FOREIGN KEY/);

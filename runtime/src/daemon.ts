@@ -18,6 +18,8 @@ import {
   type DaemonState,
 } from "./lifecycle/state.js";
 import { createLogger, type RuntimeLogger } from "./logging/logger.js";
+import { Journal } from "./persistence/journal.js";
+import type { DaemonFence } from "./persistence/ownership.js";
 
 export const RUNTIME_VERSION = "0.1.0";
 
@@ -121,6 +123,8 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
     );
   }
 
+  let journal: Journal | undefined;
+  let daemonFence: DaemonFence | undefined;
   let heartbeatSeq = 0;
   let phase: DaemonPhase = "starting";
   let shuttingDown = false;
@@ -131,6 +135,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
   const persist = (nextPhase: DaemonPhase): DaemonState => {
     if (!ownsLock(paths.lock, record))
       throw new Error("daemon lock ownership lost");
+    if (journal && daemonFence) journal.ownership.assertDaemon(daemonFence);
     const state: DaemonState = {
       schemaVersion: STATE_SCHEMA_VERSION,
       daemon: {
@@ -177,7 +182,13 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
               if (createdLogger || options.loggerOwnership === "daemon")
                 await logger.close();
             } finally {
-              releaseLock(paths.lock, record);
+              try {
+                if (journal && daemonFence) journal.ownership.releaseDaemon(daemonFence);
+              } finally {
+                journal?.close();
+                journal = undefined;
+                releaseLock(paths.lock, record);
+              }
             }
           }
         }
@@ -203,6 +214,8 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       );
       await logger.flush();
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
+      journal = new Journal({ file: paths.db, busyTimeoutMs: 1000 });
+      daemonFence = journal.ownership.acquireDaemon(record.bootId);
       phase = "ready";
       const state = persist("ready");
       heartbeatTimer = setInterval(() => {

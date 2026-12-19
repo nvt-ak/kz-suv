@@ -63,7 +63,8 @@ it("keeps a readable pre-migration backup when upgrading an existing journal", (
     DROP TABLE command_attempts;
     DROP INDEX terminal_incarnation_identity;
     ALTER TABLE events DROP COLUMN lifetime_evidence;
-    DELETE FROM schema_migrations WHERE version=5;
+    DROP TABLE ownership_history;
+    DELETE FROM schema_migrations WHERE version>=5;
     CREATE TABLE preserved(value TEXT); INSERT INTO preserved VALUES('original');`);
   old.close();
   try {
