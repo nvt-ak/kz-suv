@@ -100,7 +100,38 @@ function validate(e: Evidence): void {
 export class CanonicalRegistry {
   constructor(private readonly journal: Journal) {}
 
+  private staged: { version: number; state: State } | null = null;
+
+  /** Commit a synchronous projection as one durable event and snapshot. */
+  batch<T>(e: Evidence, apply: () => T): T {
+    if (this.staged) throw new Error("Nested canonical batch");
+    validate(e);
+    const snapshot = this.load();
+    this.staged = snapshot;
+    try {
+      const result = apply();
+      this.journal.ingest(
+        {
+          id: randomUUID(),
+          aggregateId: aggregate,
+          aggregateSequence: snapshot.version + 1,
+          sourceId: sourceKey(e),
+          connectionEpoch: "local-registry",
+          lifetime: "unknown",
+          observedAt: e.observedAt,
+          payloadVersion: 1,
+          payload: { operation: "batch", provenance: e },
+        },
+        { version: snapshot.version + 1, state: snapshot.state },
+      );
+      return result;
+    } finally {
+      this.staged = null;
+    }
+  }
+
   private load(): { version: number; state: State } {
+    if (this.staged) return this.staged;
     const snapshot = this.journal.snapshot(aggregate);
     return snapshot
       ? { version: snapshot.version, state: snapshot.state as State }
@@ -122,6 +153,7 @@ export class CanonicalRegistry {
     validate(e);
     const { version, state } = this.load();
     const result = apply(state);
+    if (this.staged) return result;
     this.journal.ingest(
       {
         id: randomUUID(),

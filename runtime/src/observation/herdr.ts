@@ -83,6 +83,11 @@ export function decodeTopology(
     if (depth > 64 || ids.size >= 10000)
       throw new Error("Topology bound exceeded");
     const node = object.parse(input);
+    if (
+      node.floating !== undefined &&
+      z.array(z.unknown()).parse(node.floating).length > 0
+    )
+      throw new Error("Floating topology requires App projection evidence");
     if (node.options !== undefined)
       throw new Error(
         "Option-dependent topology requires App projection evidence",
@@ -267,35 +272,43 @@ export class HerdrObserver {
     if (this.state.topologyHealth === "healthy")
       this.state.topologyHealth = "stale";
     if (this.state.coreId && this.connected) {
-      for (const id of this.terminalIds.values()) {
-        const entity = this.registry.entity(id);
-        for (const fact of Object.values(
-          entity?.facts["terminal-runtime"] ?? {},
-        )) {
-          this.registry.recordFact(id, "terminal-runtime", {
-            ...fact,
-            observedAt: this.now(),
-            freshness: "stale",
-            gap: "event-or-continuity-change",
-          });
-        }
-      }
-      const latestMappings = new Map(
-        this.registry
-          .mappingHistory()
-          .filter(
-            (m) => m.sourceIdentity === this.evidence("app").sourceIdentity,
-          )
-          .map((m) => [m.from, m]),
-      );
-      for (const mapping of [...latestMappings.values()].filter(
-        (m) => m.freshness === "fresh",
-      )) {
-        this.registry.map(mapping.relation, mapping.from, mapping.to, {
-          ...this.evidence("app"),
-          freshness: "stale",
-          gap: "event-or-continuity-change",
+      try {
+        this.registry.batch(this.evidence("observer"), () => {
+          for (const id of this.terminalIds.values()) {
+            const entity = this.registry.entity(id);
+            for (const fact of Object.values(
+              entity?.facts["terminal-runtime"] ?? {},
+            )) {
+              this.registry.recordFact(id, "terminal-runtime", {
+                ...fact,
+                observedAt: this.now(),
+                freshness: "stale",
+                gap: "event-or-continuity-change",
+              });
+            }
+          }
+          const latestMappings = new Map(
+            this.registry
+              .mappingHistory()
+              .filter(
+                (m) => m.sourceIdentity === this.evidence("app").sourceIdentity,
+              )
+              .map((m) => [m.from, m]),
+          );
+          for (const mapping of [...latestMappings.values()].filter(
+            (m) => m.freshness === "fresh",
+          )) {
+            this.registry.map(mapping.relation, mapping.from, mapping.to, {
+              ...this.evidence("app"),
+              freshness: "stale",
+              gap: "event-or-continuity-change",
+            });
+          }
         });
+      } catch {
+        // A failed durable invalidation cannot authorize in-memory consumers.
+        this.state.terminalHealth = "unavailable";
+        this.state.topologyHealth = "unavailable";
       }
       if (!this.refreshing)
         queueMicrotask(() => {
@@ -307,8 +320,15 @@ export class HerdrObserver {
     if (!this.connected) return;
     this.invalidate();
     this.connected = false;
-    if (this.state.epoch)
-      this.registry.disconnect(this.state.epoch, this.evidence("core"));
+    if (this.state.epoch) {
+      try {
+        this.registry.disconnect(this.state.epoch, this.evidence("core"));
+      } catch {
+        // Durable history may lag during storage outage; live controls stay closed.
+        this.state.terminalHealth = "unavailable";
+        this.state.topologyHealth = "unavailable";
+      }
+    }
   }
   refresh(): Promise<void> {
     if (this.refreshing) return this.refreshing;
@@ -328,21 +348,25 @@ export class HerdrObserver {
     const revision = this.revision;
     const generation = ++this.state.generation;
     this.state.reconciliation = "pending";
-    const latestMappings = new Map(
-      this.registry
-        .mappingHistory()
-        .filter((m) => m.sourceIdentity === this.evidence("app").sourceIdentity)
-        .map((m) => [m.from, m]),
-    );
-    for (const mapping of [...latestMappings.values()].filter(
-      (m) => m.freshness === "fresh",
-    )) {
-      this.registry.map(mapping.relation, mapping.from, mapping.to, {
-        ...this.evidence("app"),
-        freshness: "stale",
-        gap: "refresh-pending",
-      });
-    }
+    this.registry.batch(this.evidence("app"), () => {
+      const latestMappings = new Map(
+        this.registry
+          .mappingHistory()
+          .filter(
+            (m) => m.sourceIdentity === this.evidence("app").sourceIdentity,
+          )
+          .map((m) => [m.from, m]),
+      );
+      for (const mapping of [...latestMappings.values()].filter(
+        (m) => m.freshness === "fresh",
+      )) {
+        this.registry.map(mapping.relation, mapping.from, mapping.to, {
+          ...this.evidence("app"),
+          freshness: "stale",
+          gap: "refresh-pending",
+        });
+      }
+    });
     const params = {};
     let terminalsOk = false;
     let documentOk = false;
@@ -362,25 +386,28 @@ export class HerdrObserver {
       this.state.terminalGeneration = generation;
       this.state.terminalHealth = "healthy";
       this.terminalIds.clear();
-      for (const terminal of snapshot.terminals) {
-        const e = this.evidence("core");
-        const entity = this.registry.identify(
-          {
-            kind: "terminal",
-            scope: this.state.coreId,
-            externalId: terminal.address,
-            identityEvidence: this.target.evidence,
-          },
-          e,
-        );
-        this.registry.recordFact(entity.id, "terminal-runtime", {
-          ...e,
-          value: terminal,
-        });
-        this.terminalIds.set(terminal.address, entity.id);
-      }
+      this.registry.batch(this.evidence("core"), () => {
+        for (const terminal of snapshot.terminals) {
+          const e = this.evidence("core");
+          const entity = this.registry.identify(
+            {
+              kind: "terminal",
+              scope: this.state.coreId,
+              externalId: terminal.address,
+              identityEvidence: this.target.evidence,
+            },
+            e,
+          );
+          this.registry.recordFact(entity.id, "terminal-runtime", {
+            ...e,
+            value: terminal,
+          });
+          this.terminalIds.set(terminal.address, entity.id);
+        }
+      });
       terminalsOk = true;
     } catch {
+      this.terminalIds.clear();
       this.state.terminalHealth = "unavailable";
       this.state.topologyHealth =
         this.state.documentGeneration === null ? "unknown" : "stale";
@@ -397,55 +424,61 @@ export class HerdrObserver {
           }),
         );
         if (revision !== this.revision || !this.connected) return;
+        // Retain opaque source evidence even when its projection is unavailable.
         this.state.document = doc.value;
+        const panes = decodeTopology(doc.value, this.target.appSchema);
+        const e = this.evidence("app");
+        this.registry.batch(e, () => {
+          for (const pane of panes) {
+            this.registry.identify(
+              {
+                kind: "workspace",
+                scope: this.state.coreId,
+                externalId: pane.workspace,
+                identityEvidence: this.target.evidence,
+              },
+              e,
+            );
+            this.registry.identify(
+              {
+                kind: "tab",
+                scope: this.state.coreId,
+                externalId: pane.tab,
+                identityEvidence: this.target.evidence,
+              },
+              e,
+            );
+          }
+          for (const pane of panes) {
+            const e = this.evidence("app");
+            const entity = this.registry.identify(
+              {
+                kind: "pane",
+                scope: this.state.coreId,
+                externalId: pane.id,
+                identityEvidence: this.target.evidence,
+              },
+              e,
+            );
+            this.registry.map(
+              "pane-terminal",
+              entity.id,
+              pane.terminal
+                ? (this.terminalIds.get(pane.terminal) ?? null)
+                : null,
+              e,
+            );
+          }
+        });
         this.state.documentVersion = doc.version;
         this.state.documentGeneration = generation;
-        const panes = decodeTopology(doc.value, this.target.appSchema);
         this.state.panes = panes;
         this.state.topologyHealth = "healthy";
         documentOk = true;
-        const e = this.evidence("app");
-        for (const pane of panes) {
-          this.registry.identify(
-            {
-              kind: "workspace",
-              scope: this.state.coreId,
-              externalId: pane.workspace,
-              identityEvidence: this.target.evidence,
-            },
-            e,
-          );
-          this.registry.identify(
-            {
-              kind: "tab",
-              scope: this.state.coreId,
-              externalId: pane.tab,
-              identityEvidence: this.target.evidence,
-            },
-            e,
-          );
-        }
-        for (const pane of panes) {
-          const e = this.evidence("app");
-          const entity = this.registry.identify(
-            {
-              kind: "pane",
-              scope: this.state.coreId,
-              externalId: pane.id,
-              identityEvidence: this.target.evidence,
-            },
-            e,
-          );
-          this.registry.map(
-            "pane-terminal",
-            entity.id,
-            pane.terminal
-              ? (this.terminalIds.get(pane.terminal) ?? null)
-              : null,
-            e,
-          );
-        }
       } catch {
+        this.state.panes = [];
+        this.state.documentVersion = null;
+        this.state.documentGeneration = null;
         this.state.topologyHealth =
           this.target.appSchema === APP_SCHEMA ? "unavailable" : "unsupported";
       }

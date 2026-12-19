@@ -2,7 +2,7 @@ import { createServer, type Server, type Socket } from "node:net";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
 import {
   CanonicalRegistry,
@@ -200,6 +200,107 @@ it("option-dependent layouts stay opaque and gate mapping rather than claiming t
   const o = await start();
   expect(o.snapshot()).toMatchObject({ terminalHealth: "healthy", topologyHealth: "unavailable", reconciliation: "pending", document });
   expect(o.targetGate("p").allowed).toBe(false);
+});
+it("floating terminals cannot be misreported as a healthy base-tree projection", async () => {
+  const o = await start();
+  document = { spaces: [{ id: "s", tabs: [{ id: "tab", root: { id: "root", type: "row", children: [], floating: [{ content: { terminal: "t1" } }] } }] }] };
+  await o.refresh();
+  expect(o.snapshot()).toMatchObject({ terminalHealth: "healthy", topologyHealth: "unavailable", reconciliation: "pending", documentVersion: null, documentGeneration: null, panes: [] });
+  expect(o.projections().mappingFresh).toBe(false);
+  expect(o.targetGate("p").allowed).toBe(false);
+});
+it("projection persistence failure cannot report reconciliation complete", async () => {
+  const o = await start();
+  const identify = registry.identify.bind(registry);
+  registry.identify = (input, evidence) => {
+    if (input.kind === "pane") throw new Error("projection rejected");
+    return identify(input, evidence);
+  };
+  await o.refresh();
+  expect(o.snapshot()).toMatchObject({ topologyHealth: "unavailable", reconciliation: "pending", documentVersion: null, panes: [] });
+  expect(o.projections().mappingFresh).toBe(false);
+  expect(registry.reconciliationStatus(o.snapshot().coreId!)).toBe("pending");
+});
+it("failed projection commit leaves no new durable panes or fresh mappings", async () => {
+  const o = await start();
+  document = { spaces: [{ id: "s", tabs: [{ id: "tab", root: { id: "new-pane", type: "block", content: { terminal: "t1" } } }] }] };
+  const ingest = journal.ingest.bind(journal);
+  let appCommits = 0;
+  vi.spyOn(journal, "ingest").mockImplementation((event, snapshot) => {
+    if (event.sourceId.includes("app") && (event.payload as {operation:string}).operation === "batch" && ++appCommits === 2) throw new Error("SQLite busy");
+    return ingest(event, snapshot);
+  });
+  await o.refresh();
+  const reopened = new CanonicalRegistry(journal);
+  const stored = journal.snapshot("canonical-registry:v1")!.state as { entities: Record<string, { externalId: string }> };
+  expect(Object.values(stored.entities).some(p => p.externalId === "new-pane")).toBe(false);
+  const latest = new Map(reopened.mappingHistory().map(m => [m.from, m]));
+  expect([...latest.values()].some(m => m.freshness === "fresh")).toBe(false);
+  expect(reopened.reconciliationStatus(o.snapshot().coreId!)).toBe("pending");
+  expect(o.targetGate("new-pane").allowed).toBe(false);
+  vi.restoreAllMocks();
+});
+it("failed terminal batch leaves no newly committed runtime facts", async () => {
+  const ingest = journal.ingest.bind(journal);
+  vi.spyOn(journal, "ingest").mockImplementation((event, snapshot) => {
+    if (event.sourceId.includes("core") && (event.payload as {operation:string}).operation === "batch") throw new Error("SQLite busy");
+    return ingest(event, snapshot);
+  });
+  const o = await start();
+  const stored = journal.snapshot("canonical-registry:v1")!.state as { entities: Record<string, { kind: string }> };
+  expect(Object.values(stored.entities).filter(e => e.kind === "terminal")).toEqual([]);
+  expect(o.snapshot().terminalHealth).toBe("unavailable");
+  expect(o.targetGate("p").allowed).toBe(false);
+  vi.restoreAllMocks();
+});
+it("failed invalidation commit does not throw from notifications or partially rewrite history", async () => {
+  const o = await start();
+  const before = new CanonicalRegistry(journal).mappingHistory();
+  const ingest = journal.ingest.bind(journal);
+  vi.spyOn(journal, "ingest").mockImplementation((event, snapshot) => {
+    if ((event.payload as {operation:string}).operation === "batch") throw new Error("SQLite busy");
+    return ingest(event, snapshot);
+  });
+  const notice = o as unknown as { notice(n: {method:string; params:unknown}): void };
+  expect(() => notice.notice({ method: "event", params: { seq: ++seq, type: "doc", data: { name: "herdr-app" } } })).not.toThrow();
+  expect(new CanonicalRegistry(journal).mappingHistory()).toEqual(before);
+  expect(o.targetGate("p").allowed).toBe(false);
+  await expect(o.refresh()).rejects.toThrow("SQLite busy");
+  expect(new CanonicalRegistry(journal).mappingHistory()).toEqual(before);
+  vi.restoreAllMocks();
+});
+it("refresh-start commit failure preserves the entire durable mapping history", async () => {
+  const o = await start();
+  const before = new CanonicalRegistry(journal).mappingHistory();
+  const ingest = journal.ingest.bind(journal);
+  let failed = false;
+  vi.spyOn(journal, "ingest").mockImplementation((event, snapshot) => {
+    if (!failed && (event.payload as {operation:string}).operation === "batch") {
+      failed = true;
+      throw new Error("refresh commit failed");
+    }
+    return ingest(event, snapshot);
+  });
+  await expect(o.refresh()).rejects.toThrow("refresh commit failed");
+  expect(new CanonicalRegistry(journal).mappingHistory()).toEqual(before);
+  expect(o.projections().mappingFresh).toBe(false);
+  expect(o.targetGate("p").allowed).toBe(false);
+  vi.restoreAllMocks();
+});
+it("disconnect commit failure cannot throw or leave live target controls enabled", async () => {
+  const o = await start();
+  const ingest = journal.ingest.bind(journal);
+  vi.spyOn(journal, "ingest").mockImplementation((event, snapshot) => {
+    if ((event.payload as {operation:string}).operation === "disconnect") throw new Error("SQLite busy");
+    return ingest(event, snapshot);
+  });
+  const notice = o as unknown as { notice(n: {method:string; params:unknown}): void };
+  expect(() => notice.notice({ method: "disconnected", params: {} })).not.toThrow();
+  expect(o.targetGate("p").allowed).toBe(false);
+  expect(o.snapshot()).toMatchObject({ reconciliation: "pending", terminalHealth: "unavailable" });
+  expect(new CanonicalRegistry(journal).reconciliationStatus(o.snapshot().coreId!)).toBe("pending");
+  expect(() => o.close()).not.toThrow();
+  vi.restoreAllMocks();
 });
 it("failed subscription never reads the document and cannot enable controls", async () => {
   failSubscription = true;
