@@ -1,6 +1,6 @@
 # KZ-10 — Core, topology và OS observation adapters
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: implementation candidate `observation-r1`; checks scoped đã PASS, independent Peer review đang thực hiện; chưa runtime-accepted.
 - Milestone: M2.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §3; §4; §5.3; §6.1.
 - Dependencies: [KZ-02](02-m0-herdr-discovery.md), [KZ-08](08-m1-local-ipc.md), [KZ-09](09-m2-canonical-identity.md)
@@ -14,6 +14,45 @@ Implement negotiated Core events/snapshots và read-only App document theo machi
 ## Deliverables
 
 Adapters với health/capability matrix, partial inventory và orphan/non-terminal projections.
+
+## Implementation receipt — observation-r1
+
+### Ownership và authority
+
+Main là sole writer và named accepting Lead; áp dụng current-checkout exception 2026-12-18 tại `hc-ochestrator/verification-and-safety.md`, không delegate implementation. Branch `master`, base `3c73a635f145f778b4f7f536a222b21d82a040c8`. Trước sửa đã xác minh worktrees; giữ nguyên KZ-05 worktree và toàn bộ KZ-09 changes (`journal.ts`, canonical implementation/tests/docs, task 09). Scope mới chỉ `runtime/src/observation/`, `runtime/test/observation.test.ts`, `runtime/docs/herdr-observation.md`, task này. Không live Core probes, launch target, fault injection hoặc control dispatch.
+
+### Delivered contract
+
+- Explicit Unix read transport, bounded JSON-RPC, negotiated generation/version/Core identity/methods; separate plain subscription connection vì subscription chuyển sang notifications-only. Không tự tìm endpoint/start Core.
+- Per-machine observer với independent terminal/topology health, capability evidence, partial coverage, document version và refresh generation. Subscribe trước doc reads; missed/event/heartbeat advancement resubscribe terminal snapshot + refetch document; in-flight race invalidates generation.
+- Opaque document retained; pinned App schema decode, unknown schema fail-closed; nested topology, orphan/non-terminal/unmapped projections. Không `doc.set` hoặc layout mutation. Terminal facts không bị hạ vì topology failure.
+- Canonical identity/facts/mapping history, stale marking và new epoch khi reconnect. Dependent target gate chặn stale/unresolved/non-terminal/finished targets; đây không phải authorization grant.
+- Explicit local PID OS observation bằng bounded `ps`, PID + start-time identity (second resolution), lookup failure unknown; không suy provider/session/agent.
+- Consumer contract/limits: [herdr-observation.md](../runtime/docs/herdr-observation.md).
+
+### Checks và coverage
+
+Sau code/test edit cuối: `cd runtime && npm run typecheck` **PASS**; `npx vitest run test/observation.test.ts test/canonical.test.ts` **PASS — 21 tests (15 observation + 6 canonical), 444 ms**. Isolated Unix protocol-contract server là test fixture, không evidence installed runtime support. Local OS self-PID lookup chạy thật trong test. Không whole suite hoặc shared-runtime mutation.
+
+Executable coverage: subscribe-before-read; topology unavailable/unknown schema; missing doc capability; failed subscription no doc read; finished target gate; missed/remote-establishment signal; event + heartbeat resync; read race; disconnect/reconnect epoch; partial inventory not closure; machine namespace collisions; opaque null doc; invalid/deep topology bounds; PID identity; transport response bound/disconnected requests. T01/T02/T06/T14/T17 chỉ đạt adapter contract scope; provider/output observer effects, all-machine/live remote behavior thuộc dependent tasks/runtime gate.
+
+### Candidate hashes (SHA-256)
+
+| Path | Hash |
+| --- | --- |
+| `runtime/src/observation/core.ts` | `410e2097ebadfd997509635c22baabe07722b25ee7b312e21f12bfd05af354d5` |
+| `runtime/src/observation/herdr.ts` | `993dacaccac2b7d15f22667b7f5e1e8dfb14b068ee7750a4d2c90b9073d434da` |
+| `runtime/src/observation/process.ts` | `1468896b2e4f2bf27e8fabfc20d17a3e2856f0699d3440673e3e141541a04a72` |
+| `runtime/test/observation.test.ts` | `7f67e605bcc9a14aaacb6aab2d83fca8f256e3435f1b90107c7f6df22fc1157c` |
+| `runtime/docs/herdr-observation.md` | `89ebcf62e6873891576a1367e25a73c12a64cb373e75638503e68583f620470c` |
+
+### Review và limits
+
+Peer round 1: **CHANGES_REQUESTED** — unsupported `hello.name` và option-set-dependent raw topology không chứng minh visible mapping. Đã bỏ unsupported param; option-dependent nodes fail-closed, giữ opaque doc và healthy terminals, thêm regression check. Các body từng bị reader elide được yêu cầu đọc lại theo bounded ranges trong final-delta review. Candidate source formatting changed during session; hashes trên pin đúng bytes đã kiểm tra cuối.
+
+Independent interactive Peer `t1vf`, pane `pc8702d524332b638e24b158f92d417a7`, model selected `kz/room-peer`, thinking `high`; required capability independent review; no recursive delegation. Route follows `hc-ochestrator/runtime-compatibility.md`. Main không approve permission UI thay Human; blocked bash request được cancel và reviewer được hướng dẫn read-only review.
+
+Không claim daemon auto-enable/live endpoint acceptance, global inventory complete, authoritative closure, replay, remote network transport, provider identity hay dispatch readiness. Mỗi remote machine cần explicit separately bound connection; không gửi param `on` không tồn tại trong `events.subscribe`. Invalidate source/runtime claims khi endpoint/Core/machine/schema/version/binding thay đổi, reconnect/gap hoặc candidate hash đổi. Full-runtime acceptance vẫn phụ thuộc authorized capability validation của KZ-02.
 
 ## Acceptance
 

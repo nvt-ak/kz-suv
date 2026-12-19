@@ -1,0 +1,23 @@
+# Herdr observation — observation-r1
+
+Read-only library entry points: `CoreReadConnection` (explicit absolute Unix socket), `HerdrObserver` (one explicitly bound machine), `observeProcess` (explicit local PID). No implicit socket discovery, `hc` invocation, Core startup, layout writes or control dispatch. The daemon does not auto-enable an endpoint: installed runtime capabilities/authority remain unvalidated. Callers must provide machine binding evidence and selected App schema.
+
+## Protocol and schema
+
+Pinned contracts: Core `0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md` and OpenRPC; App `11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/{mirror,mirror_sync,layout}.rs`. Core hello generation 1 negotiates identity, version and methods. A separate plain-mode notification connection negotiates the same Core identity before unfiltered events subscription; document RPCs stay on the request connection. Plain subscriptions cannot be reused for RPC. Each resync replaces that subscription before `doc.get herdr-app`.
+
+Terminal and document refresh generations/version are separate, not a cross-source atomic cut. Notifications, heartbeat advancement, `missed` (including remote establishment/reconnect) invalidate mappings and trigger a new terminal snapshot plus document refetch. Events during a read invalidate that generation. Disconnect preserves historical records, marks facts stale and gates targets. Reconnect uses a new observer/connection and canonical epoch; stable Core ID is not boot evidence.
+
+Only the pinned App schema is decoded. Original document remains opaque; unknown fields are not discarded from it and unknown schema versions cannot enable mappings. Option-dependent nodes remain unavailable and gated until App option-set projection can be evidenced; the raw base tree is not claimed as the visible layout. Block terminal/mod/tab/context/agent forms and nested row/column/stack are projected separately. Missing terminal facts remain unmapped; terminals not represented by current document are orphan candidates, not confirmed absence/closure. A null document is an empty document, not a terminal shutdown. Global coverage remains partial even when the selected machine refresh succeeds. Canonical global reconciliation remains pending under partial coverage.
+
+## Health and controls
+
+Per-source terminal/topology health and per-method hello evidence are independent. Topology RPC/schema failure never downgrades successful terminal facts. `targetGate` only indicates observation readiness for a mapped terminal; it is not policy authorization, identity lifetime proof or permission to dispatch. All dependent consumers must consult the current gate, not historical mapping rows. `projections().mappingFresh` distinguishes current orphan/non-terminal candidates from stale history.
+
+OS lookup uses locale-pinned, bounded `ps` for a supplied local PID; identity includes start time at second resolution. Lookup failure is unknown, never session termination. No provider/agent status is inferred. A local machine binding must not be passed for a remote process.
+
+## Bounds and limitations
+
+Transport bounds: 4 MiB per line, 8 pending RPCs, 3 second read timeout by default. Topology: maximum 64 levels and 10,000 node IDs. No replay guarantee, all-machine completeness, live socket acceptance, network remote transport, attach/output observer effect, provider identity, authoritative closure or control is claimed. Remote machines require their own explicit connection/binding; no unsupported `events.subscribe on` parameter is sent.
+
+Verification: isolated Unix protocol-contract server (not a substitute for installed runtime acceptance), canonical persistence tests and real local self-PID lookup. Source/schema/version or endpoint/binding changes, reconnect, event gap and changed candidate invalidate dependent evidence. Runtime probes remain subject to KZ-02 authority and capability validation.

@@ -1,6 +1,7 @@
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { migrate } from "./migrations.js";
 import { Ownership, type DispatchFence } from "./ownership.js";
+import { CanonicalRegistry } from "./canonical.js";
 
 export interface Observation {
   readonly id: string;
@@ -42,6 +43,7 @@ export interface CommandAttempt {
 export class Journal {
   private readonly db: DatabaseSync;
   readonly ownership: Ownership;
+  readonly canonical = new CanonicalRegistry(this);
 
   constructor(options: JournalOptions) {
     if (
