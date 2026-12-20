@@ -14,7 +14,7 @@ Breakdown của [architecture plan](../docs/plans/brief-orchestration.md), khôn
 | KZ-06–12 | implemented, scoped | Xem evidence và giới hạn trong từng task; không suy ra live runtime acceptance. |
 | KZ-13 | done, scoped | Independent Peer `t1vm` APPROVED; Main chấp nhận local policy/UDS. Integrated typecheck/build và 42 scoped tests PASS; không live Core acceptance. |
 | KZ-14 | done, scoped | Peer `t1vr` xác nhận hai blocker đã đóng; Main chấp nhận tích hợp cục bộ. Build và 55 scoped tests PASS; không live runtime acceptance. |
-| KZ-15 | planned | KZ-14 đã tích hợp; chưa triển khai recovery. |
+| KZ-15 | done, scoped | `c2` sửa T17 qua Peer `t1w0` và Lead `t1tb`; sau tích hợp TypeScript build PASS, 29 test recovery/observation PASS. Chưa runtime acceptance. |
 | KZ-16–18 | blocked | Ba bridge có thể chạy song song, nhưng [provider capability matrix](../docs/discovery/provider-capability-matrix.md#6-blocked--pending) chưa có activation/ack contract được xác minh hoặc quyền chạy provider probes trong môi trường cô lập. |
 | KZ-19–30 | planned | Chờ các dependency tương ứng trong bảng bên dưới; chưa có acceptance. |
 | KZ-31 | done, documentation scope | Independent Peer `t1vn` APPROVED; Main chấp nhận baseline register. Không đóng GAP hoặc chấp nhận runtime. |

@@ -45,6 +45,7 @@ export interface MachineObservation {
   epoch: string | null;
   generation: number;
   terminalGeneration: number | null;
+  terminalSequence: number | null;
   documentGeneration: number | null;
   documentVersion: number | null;
   document: unknown;
@@ -145,6 +146,10 @@ export class HerdrObserver {
   private revision = 0;
   private seq = 0;
   private connected = false;
+  private closed = false;
+  private coreExternalId: string | null = null;
+  // Continuity evidence, independent of the currently usable projection.
+  private lastAcceptedDocumentVersion: number | null = null;
   private refreshing: Promise<void> | null = null;
   private terminalIds = new Map<string, string>();
   constructor(
@@ -152,6 +157,8 @@ export class HerdrObserver {
     private readonly registry: CanonicalRegistry,
     private readonly target: MachineTarget,
     private readonly now = () => new Date().toISOString(),
+    private readonly onDisconnect?: () => void,
+    private readonly expectedCoreExternalId?: string,
   ) {
     if (!target.machineId || !target.evidence.length)
       throw new Error("Machine binding evidence required");
@@ -161,6 +168,7 @@ export class HerdrObserver {
       epoch: null,
       generation: 0,
       terminalGeneration: null,
+      terminalSequence: null,
       documentGeneration: null,
       documentVersion: null,
       document: null,
@@ -175,6 +183,41 @@ export class HerdrObserver {
   }
   snapshot(): MachineObservation {
     return structuredClone(this.state);
+  }
+  status() {
+    return {
+      connected: this.connected,
+      coreId: this.state.coreId,
+      coreExternalId: this.coreExternalId,
+      epoch: this.state.epoch,
+      terminalHealth: this.state.terminalHealth,
+      topologyHealth: this.state.topologyHealth,
+      reconciliation: this.state.reconciliation,
+    };
+  }
+
+  terminalRecord(address: string): "live" | "finished" | "unknown" {
+    if (!this.connected || this.state.terminalHealth !== "healthy")
+      return "unknown";
+    return (
+      this.state.terminals.find((t) => t.address === address)?.state ??
+      "unknown"
+    );
+  }
+
+  terminalInventory() {
+    const { epoch, coreId, terminalGeneration } = this.state;
+    if (!epoch || !coreId || terminalGeneration === null) return null;
+    return { epoch, coreId, addresses: new Set(this.terminalIds.keys()) };
+  }
+
+  terminalMapped(address: string): boolean {
+    return (
+      this.terminalRecord(address) === "live" &&
+      this.state.panes.some(
+        (pane) => pane.terminal === address && this.targetGate(pane.id).allowed,
+      )
+    );
   }
   private evidence(
     source: string,
@@ -194,7 +237,8 @@ export class HerdrObserver {
     };
   }
   async start(): Promise<void> {
-    if (this.detach) throw new Error("Observer already started");
+    if (this.detach || this.closed)
+      throw new Error("Observer already started or closed");
     this.detach = this.connection.listen((n) => this.notice(n));
     try {
       const hello = helloSchema.parse(
@@ -202,6 +246,15 @@ export class HerdrObserver {
           generation: 1,
         }),
       );
+      if (this.closed) throw new Error("Observer closed");
+      if (
+        this.expectedCoreExternalId !== undefined &&
+        hello.core.id !== this.expectedCoreExternalId
+      )
+        throw new Error(
+          "Selected Core identity changed; explicit rebind required",
+        );
+      this.coreExternalId = hello.core.id;
       for (const method of ["events.subscribe", "doc.get"]) {
         this.state.capabilities[method] = {
           status: hello.methods.includes(method) ? "supported" : "unsupported",
@@ -231,6 +284,7 @@ export class HerdrObserver {
       );
       this.state.coreId = core.id;
       this.state.epoch = this.registry.connect(core.id, null, e).id;
+      this.lastAcceptedDocumentVersion = null;
       this.connected = true;
       await this.refresh();
     } catch (error) {
@@ -243,7 +297,9 @@ export class HerdrObserver {
   }
   private notice(notice: Notice): void {
     if (notice.method === "disconnected") {
+      const wasConnected = this.connected;
       this.disconnect();
+      if (wasConnected) this.onDisconnect?.();
       return;
     }
     if (!["event", "missed", "heartbeat"].includes(notice.method)) return;
@@ -251,8 +307,17 @@ export class HerdrObserver {
       const heartbeat = z
         .object({ seq: z.number().int().nonnegative() })
         .safeParse(notice.params);
-      if (!heartbeat.success || heartbeat.data.seq > this.seq)
+      if (
+        heartbeat.success &&
+        this.onDisconnect &&
+        this.state.terminalSequence !== null &&
+        heartbeat.data.seq < this.seq
+      ) {
+        this.close();
+        this.onDisconnect();
+      } else if (!heartbeat.success || heartbeat.data.seq > this.seq) {
         this.invalidate();
+      }
       return;
     }
     if (notice.method === "event") {
@@ -381,10 +446,16 @@ export class HerdrObserver {
         snapshot.terminals.length
       )
         throw new Error("Ambiguous terminal inventory");
-      this.seq = snapshot.seq;
-      this.state.terminals = snapshot.terminals;
-      this.state.terminalGeneration = generation;
-      this.state.terminalHealth = "healthy";
+      if (
+        this.onDisconnect &&
+        this.state.terminalSequence !== null &&
+        snapshot.seq < this.state.terminalSequence
+      ) {
+        // A sequence regression invalidates the stream, not necessarily the Core lifetime.
+        this.close();
+        this.onDisconnect();
+        return;
+      }
       this.terminalIds.clear();
       this.registry.batch(this.evidence("core"), () => {
         for (const terminal of snapshot.terminals) {
@@ -405,6 +476,11 @@ export class HerdrObserver {
           this.terminalIds.set(terminal.address, entity.id);
         }
       });
+      this.seq = snapshot.seq;
+      this.state.terminals = snapshot.terminals;
+      this.state.terminalGeneration = generation;
+      this.state.terminalSequence = snapshot.seq;
+      this.state.terminalHealth = "healthy";
       terminalsOk = true;
     } catch {
       this.terminalIds.clear();
@@ -415,73 +491,94 @@ export class HerdrObserver {
     }
     if (this.state.capabilities["doc.get"]?.status !== "supported") {
       this.state.topologyHealth = "unsupported";
-    } else
+    } else {
+      let reply: unknown;
+      let received = false;
       try {
-        const doc = docSchema.parse(
-          await this.connection.request("doc.get", {
-            name: "herdr-app",
-            ...params,
-          }),
-        );
-        if (revision !== this.revision || !this.connected) return;
-        // Retain opaque source evidence even when its projection is unavailable.
-        this.state.document = doc.value;
-        const panes = decodeTopology(doc.value, this.target.appSchema);
-        const e = this.evidence("app");
-        this.registry.batch(e, () => {
-          for (const pane of panes) {
-            this.registry.identify(
-              {
-                kind: "workspace",
-                scope: this.state.coreId,
-                externalId: pane.workspace,
-                identityEvidence: this.target.evidence,
-              },
-              e,
-            );
-            this.registry.identify(
-              {
-                kind: "tab",
-                scope: this.state.coreId,
-                externalId: pane.tab,
-                identityEvidence: this.target.evidence,
-              },
-              e,
-            );
-          }
-          for (const pane of panes) {
-            const e = this.evidence("app");
-            const entity = this.registry.identify(
-              {
-                kind: "pane",
-                scope: this.state.coreId,
-                externalId: pane.id,
-                identityEvidence: this.target.evidence,
-              },
-              e,
-            );
-            this.registry.map(
-              "pane-terminal",
-              entity.id,
-              pane.terminal
-                ? (this.terminalIds.get(pane.terminal) ?? null)
-                : null,
-              e,
-            );
-          }
+        reply = await this.connection.request("doc.get", {
+          name: "herdr-app",
+          ...params,
         });
-        this.state.documentVersion = doc.version;
-        this.state.documentGeneration = generation;
-        this.state.panes = panes;
-        this.state.topologyHealth = "healthy";
-        documentOk = true;
+        received = true;
       } catch {
-        this.state.panes = [];
-        this.state.documentVersion = null;
-        this.state.documentGeneration = null;
+        if (revision !== this.revision || !this.connected) return;
         this.state.topologyHealth =
-          this.target.appSchema === APP_SCHEMA ? "unavailable" : "unsupported";
+          this.state.documentGeneration === null ? "unavailable" : "stale";
       }
+      if (revision !== this.revision || !this.connected) return;
+      const doc = received ? docSchema.safeParse(reply) : null;
+      if (
+        doc?.success &&
+        this.lastAcceptedDocumentVersion !== null &&
+        doc.data.version < this.lastAcceptedDocumentVersion
+      ) {
+        this.state.topologyHealth = "stale";
+      } else if (doc)
+        try {
+          if (!doc.success) throw doc.error;
+          const { version, value } = doc.data;
+          // Retain opaque source evidence even when its projection is unavailable.
+          this.state.document = value;
+          const panes = decodeTopology(value, this.target.appSchema);
+          const e = this.evidence("app");
+          this.registry.batch(e, () => {
+            for (const pane of panes) {
+              this.registry.identify(
+                {
+                  kind: "workspace",
+                  scope: this.state.coreId,
+                  externalId: pane.workspace,
+                  identityEvidence: this.target.evidence,
+                },
+                e,
+              );
+              this.registry.identify(
+                {
+                  kind: "tab",
+                  scope: this.state.coreId,
+                  externalId: pane.tab,
+                  identityEvidence: this.target.evidence,
+                },
+                e,
+              );
+            }
+            for (const pane of panes) {
+              const e = this.evidence("app");
+              const entity = this.registry.identify(
+                {
+                  kind: "pane",
+                  scope: this.state.coreId,
+                  externalId: pane.id,
+                  identityEvidence: this.target.evidence,
+                },
+                e,
+              );
+              this.registry.map(
+                "pane-terminal",
+                entity.id,
+                pane.terminal
+                  ? (this.terminalIds.get(pane.terminal) ?? null)
+                  : null,
+                e,
+              );
+            }
+          });
+          this.lastAcceptedDocumentVersion = version;
+          this.state.documentVersion = version;
+          this.state.documentGeneration = generation;
+          this.state.panes = panes;
+          this.state.topologyHealth = "healthy";
+          documentOk = true;
+        } catch {
+          this.state.panes = [];
+          this.state.documentVersion = null;
+          this.state.documentGeneration = null;
+          this.state.topologyHealth =
+            this.target.appSchema === APP_SCHEMA
+              ? "unavailable"
+              : "unsupported";
+        }
+    }
     if (revision !== this.revision || !this.connected) return;
     this.registry.reconcile(
       {
@@ -540,6 +637,7 @@ export class HerdrObserver {
     };
   }
   close(): void {
+    this.closed = true;
     this.disconnect();
     this.detach?.();
     this.detach = undefined;

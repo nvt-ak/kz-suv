@@ -716,7 +716,9 @@ export class Policy {
         .prepare(
           `SELECT 1 FROM command_attempts a JOIN commands c ON c.id=a.command_id
         LEFT JOIN policy_commands p ON p.command_id=c.id LEFT JOIN policy_grants g ON g.sequence=p.grant_sequence
-        WHERE a.state IN('unresolved','uncertain') AND (g.resource=? OR (g.sequence IS NULL AND c.room_id=?)) LIMIT 1`,
+        LEFT JOIN command_records cr ON cr.command_id=c.id
+        WHERE (a.state IN('unresolved','uncertain') OR (cr.delivery='uncertain' AND cr.execution NOT IN('completed','failed')))
+          AND (g.resource=? OR (g.sequence IS NULL AND c.room_id=?)) LIMIT 1`,
         )
         .get(resource, priorRoom)
     )

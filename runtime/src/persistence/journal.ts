@@ -7,6 +7,9 @@ import { Ownership, type DispatchFence } from "./ownership.js";
 import { CanonicalRegistry } from "./canonical.js";
 import { CommandLedger } from "./commands.js";
 import { ResourceRegistry } from "./resources.js";
+import { WorkflowRecovery } from "./recovery.js";
+import { TransportRecovery } from "../observation/recovery.js";
+import type { MachineTarget } from "../observation/herdr.js";
 
 export interface Observation {
   readonly id: string;
@@ -52,6 +55,8 @@ export class Journal {
   readonly policy: Policy;
   readonly resources: ResourceRegistry;
   readonly canonical = new CanonicalRegistry(this);
+  readonly recovery: WorkflowRecovery;
+  private readonly transports = new Set<TransportRecovery>();
 
   constructor(options: JournalOptions) {
     if (
@@ -69,11 +74,30 @@ export class Journal {
       this.policy = new Policy(this.db, realpathSync(options.file));
       this.ownership = new Ownership(this.db, this.policy);
       this.commands = new CommandLedger(this.db, this.policy);
-      this.resources = new ResourceRegistry(this.db, this.ownership, this.policy);
+      this.resources = new ResourceRegistry(
+        this.db,
+        this.ownership,
+        this.policy,
+      );
+      this.recovery = new WorkflowRecovery(this.db, this.ownership);
     } catch (error) {
       this.db.close();
       throw error;
     }
+  }
+
+  transportRecovery(
+    endpoint: string,
+    target: MachineTarget,
+  ): TransportRecovery {
+    const transport = new TransportRecovery(
+      endpoint,
+      target,
+      this.canonical,
+      () => this.transports.delete(transport),
+    );
+    this.transports.add(transport);
+    return transport;
   }
 
   settings() {
@@ -152,14 +176,27 @@ export class Journal {
       if (!decision.allowed) denied = decision.reason;
       else {
         this.resources.assertCommand(attempt.commandId, fence);
+        denied = this.recovery.denial(attempt.commandId, fence);
+      }
+      if (!denied) {
         this.policy.admit(attempt.commandId);
         this.persist(event, snapshot);
-        this.db.prepare(`INSERT INTO command_attempts(
+        this.db
+          .prepare(
+            `INSERT INTO command_attempts(
           id,command_id,marker_event_id,target_session_id,target_incarnation,run_evidence,payload_hash,state,created_at)
-          VALUES(?,?,?,?,?,?,?,'unresolved',?)`).run(
-          attempt.id, attempt.commandId, event.id, attempt.targetSessionId,
-          attempt.targetIncarnation, attempt.runEvidence, attempt.payloadHash, event.observedAt,
-        );
+          VALUES(?,?,?,?,?,?,?,'unresolved',?)`,
+          )
+          .run(
+            attempt.id,
+            attempt.commandId,
+            event.id,
+            attempt.targetSessionId,
+            attempt.targetIncarnation,
+            attempt.runEvidence,
+            attempt.payloadHash,
+            event.observedAt,
+          );
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -176,20 +213,34 @@ export class Journal {
   }
 
   commitAttempt(
-    event: Observation, snapshot: Snapshot, attempt: CommandAttempt,
-    fence: DispatchFence, write: () => undefined,
+    event: Observation,
+    snapshot: Snapshot,
+    attempt: CommandAttempt,
+    fence: DispatchFence,
+    write: () => undefined,
   ): void {
     this.admitAttempt(event, snapshot, attempt, fence)(write);
   }
 
-  private finalizeAttempt(attempt: CommandAttempt, fence: DispatchFence, write: () => undefined): void {
+  private finalizeAttempt(
+    attempt: CommandAttempt,
+    fence: DispatchFence,
+    write: () => undefined,
+  ): void {
     this.assertDurability();
     this.db.exec("BEGIN IMMEDIATE");
     let denied: string | undefined;
     try {
-      const marker = this.db.prepare("SELECT state FROM command_attempts WHERE id=?").get(attempt.id);
-      if (marker?.state !== "unresolved") throw new Error("Attempt no longer eligible; no resend");
-      const decision = this.policy.decision(attempt.commandId, fence, "admitted");
+      const marker = this.db
+        .prepare("SELECT state FROM command_attempts WHERE id=?")
+        .get(attempt.id);
+      if (marker?.state !== "unresolved")
+        throw new Error("Attempt no longer eligible; no resend");
+      const decision = this.policy.decision(
+        attempt.commandId,
+        fence,
+        "admitted",
+      );
       if (!decision.allowed) {
         denied = decision.reason;
         this.policy.knownUnsent(attempt.id, attempt.commandId, denied);
@@ -197,10 +248,19 @@ export class Journal {
         this.ownership.assertDispatch(fence, attempt.commandId);
         this.commands.assertAttempt(attempt, fence, false);
         this.resources.assertCommand(attempt.commandId, fence);
-        if (types.isAsyncFunction(write)) throw new Error("Dispatch callback must be synchronous");
+        denied = this.recovery.denial(attempt.commandId, fence, attempt.id);
+        if (denied)
+          this.policy.knownUnsent(attempt.id, attempt.commandId, denied);
+      }
+      if (!denied) {
+        if (types.isAsyncFunction(write))
+          throw new Error("Dispatch callback must be synchronous");
         this.policy.writeStarted(attempt.commandId);
         const result: unknown = write();
-        if (result !== undefined) throw new Error("Dispatch callback must synchronously initiate the write and return undefined");
+        if (result !== undefined)
+          throw new Error(
+            "Dispatch callback must synchronously initiate the write and return undefined",
+          );
         this.commands.markSubmitted(attempt.commandId);
       }
       this.db.exec("COMMIT");
@@ -405,6 +465,7 @@ export class Journal {
   }
 
   close(): void {
+    for (const transport of this.transports) transport.close();
     this.db.close();
   }
 }
