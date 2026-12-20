@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import type { GrantScope, Policy } from "./policy.js";
 
 export interface DaemonFence {
   readonly owner: string;
@@ -20,7 +21,7 @@ export interface PriorDisposition {
 
 /** Same-user internal fence only. Does not fence external agents or revoke OS access. */
 export class Ownership {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: DatabaseSync, private readonly policy: Policy) {}
 
   private transaction<T>(action: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -74,6 +75,7 @@ export class Ownership {
   releaseDaemon(fence: DaemonFence): void {
     this.transaction(() => {
       this.assertDaemon(fence);
+      this.policy.assertSafeOwnerRelease();
       this.db.prepare("UPDATE daemon_ownership SET owner_identity='',dispatch_enabled=0 WHERE singleton=1").run();
     });
   }
@@ -105,16 +107,10 @@ export class Ownership {
     }
   }
 
-  /** Holds the SQLite writer reservation across a synchronous external write initiation.
-   * No Promise callbacks: async completion is not protected by this boundary.
-   */
-  dispatch(fence: DispatchFence, commandId: string, write: () => void): void {
+  reconcileResume(scope: GrantScope, fence: DispatchFence, reconciliation: string, acknowledgment: string): void {
     this.transaction(() => {
-      this.assertDispatch(fence, commandId);
-      const result: unknown = write();
-      if (result && typeof result === "object" && "then" in result && typeof result.then === "function") {
-        throw new Error("Dispatch callback must be synchronous");
-      }
+      this.assertDispatch(fence);
+      this.policy.reconcileResume(scope, fence, reconciliation, acknowledgment);
     });
   }
 
@@ -124,7 +120,8 @@ export class Ownership {
       this.assertDispatch(fence);
       const current = this.db.prepare(`SELECT * FROM resource_ownership WHERE resource_key=?
         ORDER BY fence_token DESC LIMIT 1`).get(resource);
-      if (!current || current.fence_token !== prior.generation) throw new Error("Stale resource fence");
+      if (!current || current.mode !== "write" || current.fence_token !== prior.generation) throw new Error("Stale resource fence");
+      this.policy.assertResourceReassignable(resource, String(current.room_id));
       const generation = Number(current.fence_token) + 1;
       this.db.prepare(`UPDATE resource_ownership SET state='released',disposition_evidence=?
         WHERE resource_key=? AND mode='write' AND state IN('held','unknown_writer','quarantined')`).run(prior.evidence, resource);

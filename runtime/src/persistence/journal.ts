@@ -1,4 +1,7 @@
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import { realpathSync } from "node:fs";
+import { types } from "node:util";
+import { Policy } from "./policy.js";
 import { migrate } from "./migrations.js";
 import { Ownership, type DispatchFence } from "./ownership.js";
 import { CanonicalRegistry } from "./canonical.js";
@@ -45,6 +48,7 @@ export class Journal {
   private readonly db: DatabaseSync;
   readonly ownership: Ownership;
   readonly commands: CommandLedger;
+  readonly policy: Policy;
   readonly canonical = new CanonicalRegistry(this);
 
   constructor(options: JournalOptions) {
@@ -60,8 +64,9 @@ export class Journal {
         PRAGMA foreign_keys=ON; PRAGMA busy_timeout=${options.busyTimeoutMs};`);
       this.assertDurability();
       migrate(this.db, options.file);
-      this.ownership = new Ownership(this.db);
-      this.commands = new CommandLedger(this.db);
+      this.policy = new Policy(this.db, realpathSync(options.file));
+      this.ownership = new Ownership(this.db, this.policy);
+      this.commands = new CommandLedger(this.db, this.policy);
     } catch (error) {
       this.db.close();
       throw error;
@@ -124,46 +129,81 @@ export class Journal {
     return { inserted };
   }
 
-  /** The callback is the only permitted write boundary; no retry or resend is implied. */
-  commitAttempt(
+  /** Commits admission and the marker. Only this process can consume the one-shot send capability. */
+  admitAttempt(
     event: Observation,
     snapshot: Snapshot,
     attempt: CommandAttempt,
     fence: DispatchFence,
-    write: () => void,
-  ): void {
+  ): (write: () => undefined) => void {
+    // Capture immutable inputs across the admitted/final boundary, including caller-owned fence objects.
+    attempt = { ...attempt };
+    fence = { ...fence, daemon: { ...fence.daemon } };
     this.assertDurability();
     this.db.exec("BEGIN IMMEDIATE");
+    let denied: string | undefined;
     try {
       this.ownership.assertDispatch(fence, attempt.commandId);
       this.commands.assertAttempt(attempt, fence, true);
-      this.persist(event, snapshot);
-      this.db
-        .prepare(
-          `INSERT INTO command_attempts(
-        id,command_id,marker_event_id,target_session_id,target_incarnation,run_evidence,payload_hash,state,created_at)
-        VALUES(?,?,?,?,?,?,?,'unresolved',?)`,
-        )
-        .run(
-          attempt.id,
-          attempt.commandId,
-          event.id,
-          attempt.targetSessionId,
-          attempt.targetIncarnation,
-          attempt.runEvidence,
-          attempt.payloadHash,
-          event.observedAt,
+      const decision = this.policy.decision(attempt.commandId, fence, "queued");
+      if (!decision.allowed) denied = decision.reason;
+      else {
+        this.policy.admit(attempt.commandId);
+        this.persist(event, snapshot);
+        this.db.prepare(`INSERT INTO command_attempts(
+          id,command_id,marker_event_id,target_session_id,target_incarnation,run_evidence,payload_hash,state,created_at)
+          VALUES(?,?,?,?,?,?,?,'unresolved',?)`).run(
+          attempt.id, attempt.commandId, event.id, attempt.targetSessionId,
+          attempt.targetIncarnation, attempt.runEvidence, attempt.payloadHash, event.observedAt,
         );
+      }
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
       throw error;
     }
-    this.ownership.dispatch(fence, attempt.commandId, () => {
-      this.commands.assertAttempt(attempt, fence, false);
-      write();
-    });
-    this.commands.markSubmitted(attempt.commandId);
+    if (denied) throw new Error(denied);
+    let consumed = false;
+    return (write) => {
+      if (consumed) throw new Error("Attempt already consumed; no resend");
+      consumed = true;
+      this.finalizeAttempt(attempt, fence, write);
+    };
+  }
+
+  commitAttempt(
+    event: Observation, snapshot: Snapshot, attempt: CommandAttempt,
+    fence: DispatchFence, write: () => undefined,
+  ): void {
+    this.admitAttempt(event, snapshot, attempt, fence)(write);
+  }
+
+  private finalizeAttempt(attempt: CommandAttempt, fence: DispatchFence, write: () => undefined): void {
+    this.assertDurability();
+    this.db.exec("BEGIN IMMEDIATE");
+    let denied: string | undefined;
+    try {
+      const marker = this.db.prepare("SELECT state FROM command_attempts WHERE id=?").get(attempt.id);
+      if (marker?.state !== "unresolved") throw new Error("Attempt no longer eligible; no resend");
+      const decision = this.policy.decision(attempt.commandId, fence, "admitted");
+      if (!decision.allowed) {
+        denied = decision.reason;
+        this.policy.knownUnsent(attempt.id, attempt.commandId, denied);
+      } else {
+        this.ownership.assertDispatch(fence, attempt.commandId);
+        this.commands.assertAttempt(attempt, fence, false);
+        if (types.isAsyncFunction(write)) throw new Error("Dispatch callback must be synchronous");
+        this.policy.writeStarted(attempt.commandId);
+        const result: unknown = write();
+        if (result !== undefined) throw new Error("Dispatch callback must synchronously initiate the write and return undefined");
+        this.commands.markSubmitted(attempt.commandId);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+    if (denied) throw new Error(denied);
   }
 
   /** Recovery never interprets an unresolved marker as evidence that no write occurred. */

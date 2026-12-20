@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
+import { ACTIONS } from "../persistence/policy.js";
 
 export const VERSION = 1;
 export const limitsSchema = z.strictObject({
@@ -29,12 +30,19 @@ export const envelopeSchema = z.strictObject({
     "command.result",
     "heartbeat",
     "reconcile.request",
+    "policy.stop",
+    "policy.stop.query",
+    "policy.stop.result",
     "error",
   ]),
   payload: z.unknown(),
 });
 export type Envelope = z.infer<typeof envelopeSchema>;
 export type Source = Envelope["source"];
+const grantScope = z.strictObject({
+  id, revision: id, taskId: id, resource: z.string().trim().min(1).max(2048),
+  action: z.enum(ACTIONS), candidate: id, planRevision: id,
+});
 export const payloadSchemas = {
   hello: z.strictObject({
     versions: z.array(z.number().int()).min(1).max(8),
@@ -47,6 +55,8 @@ export const payloadSchemas = {
     action: z.enum(["record.intent"]),
     intent: z.string().min(1).max(2048),
   }),
+  "policy.stop": z.strictObject({ scope: grantScope, reason: z.string().trim().min(1).max(2048) }),
+  "policy.stop.query": z.strictObject({ scope: grantScope }),
   heartbeat: z.strictObject({}),
   "reconcile.request": z.strictObject({
     idempotencyKey: id,

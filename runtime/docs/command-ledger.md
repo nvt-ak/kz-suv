@@ -1,5 +1,7 @@
 # Command ledger — ledger-r1
 
+[KZ-13 policy gateway](policy-gateway.md) adds action authority and an independent stop fence to this ledger. `admitAttempt` commits the marker and returns a one-shot in-process function; both `commitAttempt` and this function enforce policy at the final synchronous write boundary. A controlled final rejection can resolve a marker as known-unsent; recovery cannot infer this from the marker alone.
+
 `Journal.commands` is an internal durable library, not an enabled Core transport. `prepare` records machine/Core/terminal incarnation, provider/run evidence, workflow/task/revision, authorization revision and payload SHA-256. The trusted caller must validate identity and operative authority and hash the exact bytes (`payloadHash`) it intends to send. IPC receipts are local acceptance only and do not dispatch this ledger.
 
 `trigger` atomically creates a command and a semantic task/revision/kind/cause dedup record. Repeated snapshots and reconnects must supply the same semantic cause, not an observation ID or connection epoch. Changed semantics under an existing key fail closed.

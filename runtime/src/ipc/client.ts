@@ -32,7 +32,7 @@ export class LocalClient {
     this.source = { clientId, component: "local-client" };
     this.limits = limitsSchema.parse(limits);
   }
-  async open(): Promise<void> {
+  async open(options?: { operatorToken: string }): Promise<void> {
     if (this.socket && !this.socket.destroyed)
       throw new Error("ALREADY_CONNECTED");
     assertSecureDir(path.dirname(this.socketPath));
@@ -43,9 +43,10 @@ export class LocalClient {
       (stat.mode & 0o777) !== 0o600
     )
       throw new Error("PERMISSION_DENIED");
-    const token = readLocalToken(
+    const token = options?.operatorToken ?? readLocalToken(
       path.join(path.dirname(this.socketPath), "ipc.token"),
     );
+    if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("AUTH_FAILED");
     const socket = createConnection(this.socketPath);
     this.socket = socket;
     const frames = new Frames(this.limits.maxFrameBytes);
@@ -99,8 +100,11 @@ export class LocalClient {
               const payload = msg.payload as {
                 version: number;
                 limits: unknown;
+                permissions?: unknown;
               };
               if (payload.version !== 1) throw new Error("NEGOTIATION_FAILED");
+              if (options && (!Array.isArray(payload.permissions) || !payload.permissions.includes("policy.stop")))
+                throw new Error("AUTH_FAILED");
               const remote = limitsSchema.parse(payload.limits);
               this.limits = {
                 ...remote,

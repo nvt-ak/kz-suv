@@ -1,6 +1,6 @@
 # KZ-17 — Claude provider bridge
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: **blocked** — [Claude discovery](../docs/discovery/provider-capability-matrix.md#42-claude-code-21332) chỉ ghi nhận hook hiện có ở mức observation, không có registration/ack theo revision đã xác minh. Chưa có quyền chạy provider probe cô lập hoặc sửa hook cấu hình.
 - Milestone: M5.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §8; §10.1–10.2; M5; companion §2.
 - Dependencies: [KZ-03](03-m0-provider-discovery.md), [KZ-09](09-m2-canonical-identity.md), [KZ-12](12-m3-command-ledger.md), [KZ-13](13-m3-policy-stop-revocation.md)

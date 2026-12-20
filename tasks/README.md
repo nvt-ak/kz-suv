@@ -11,7 +11,13 @@ Breakdown của [architecture plan](../docs/plans/brief-orchestration.md), khôn
 | KZ-03 | documentation matrix accepted | Main t1t4 acceptance; Peer t1tp row follow-up PASS, disclosed display-elision limits. Three provider columns/axes with explicit unknowns; chưa functional/runtime accepted. |
 | KZ-04 | specification documentation accepted | Peer t1tp PASS with U11/X2/G-F reconciliation, Main sửa required gates; scoped document checks PASS. Five discovery outputs complete; decisions/runtime proof remain explicitly gated. |
 | KZ-05 | in_progress; supervision blocked | c7 frozen TDD remediation trong task worktree; Main typecheck/build và 70 affected/caller tests PASS. Independent Peer PASS scoped fixes/cleanup interval, có manifest limitation trong report; Main chấp nhận scoped evidence, chưa tích hợp. Diagnosis xác định trial user/501 khác ADR gui/$UID, không chứng minh nguyên nhân exit 5. Supervision chưa runtime PASS; ADR Proposed; chưa full-task acceptance. |
-| KZ-06–31 | planned | Chưa bắt đầu triển khai; prerequisites và acceptance vẫn áp dụng. |
+| KZ-06–12 | implemented, scoped | Xem evidence và giới hạn trong từng task; không suy ra live runtime acceptance. |
+| KZ-13 | done, scoped | Independent Peer `t1vm` APPROVED; Main chấp nhận local policy/UDS. Integrated typecheck/build và 42 scoped tests PASS; không live Core acceptance. |
+| KZ-14 | in_progress | Room-lead `t1vp` đang làm việc trong task worktree riêng; chưa có bản bàn giao hoặc Peer review. |
+| KZ-15 | planned; depends on KZ-14 | Chưa có resource ownership/handover candidate để tích hợp recovery. |
+| KZ-16–18 | blocked | Ba bridge có thể chạy song song, nhưng [provider capability matrix](../docs/discovery/provider-capability-matrix.md#6-blocked--pending) chưa có activation/ack contract được xác minh hoặc quyền chạy provider probes trong môi trường cô lập. |
+| KZ-19–30 | planned | Chờ các dependency tương ứng trong bảng bên dưới; chưa có acceptance. |
+| KZ-31 | done, documentation scope | Independent Peer `t1vn` APPROVED; Main chấp nhận baseline register. Không đóng GAP hoặc chấp nhận runtime. |
 
 Evidence launch/ACK: [M0 receipt](../docs/discovery/m0-launch-receipt.md). Đây là quan sát đã ghi nhận, không phải live status tự động.
 

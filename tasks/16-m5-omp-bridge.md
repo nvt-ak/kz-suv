@@ -1,6 +1,6 @@
 # KZ-16 — OMP provider bridge
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: **blocked** — [OMP discovery](../docs/discovery/provider-capability-matrix.md#41-omp-v1980) chưa xác minh registration/activation và ack theo revision. Chưa có quyền chạy provider probe cô lập; không dùng OSC/app status hay phiên room-lead làm bằng chứng thay thế.
 - Milestone: M5.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §8; §10.1–10.2; M5; companion §2.
 - Dependencies: [KZ-03](03-m0-provider-discovery.md), [KZ-09](09-m2-canonical-identity.md), [KZ-12](12-m3-command-ledger.md), [KZ-13](13-m3-policy-stop-revocation.md)

@@ -2,6 +2,8 @@
 
 Daemon owns one `runtime/daemon.sock`. This is a local API for a future web gateway (ADR-012), not a browser transport or a Core credential proxy. Core dispatch, provider control, and reconciliation execution remain unavailable; process readiness does not imply dispatch readiness.
 
+For the optional, separately authenticated Human stop and stop-status request families, see [KZ-13 policy gateway](policy-gateway.md). Neither family enables dispatch or sends a provider interrupt.
+
 ## Trust and permissions
 
 Managed data/runtime directories must be owned by the current UID with no group/other bits. Socket mode is 0600 from bind time. Existing socket paths (including stale sockets, files and symlinks) are refused, never automatically removed. After verifying the previous owner is stopped, the operator may remove a stale path. Token `runtime/ipc.token` is generated exclusively, persisted with mode 0600, validated on startup and read only by same-user consumers. Missing/invalid negotiation or token closes the connection. A negotiated client cannot change its source identity on that connection. Token possession grants journal reads and local intent/reconciliation-request recording, never live control. Token rotation requires stopping daemon and clients before replacing the token.

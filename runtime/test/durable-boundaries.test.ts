@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Journal, type Observation } from "../src/persistence/journal.js";
 import type { DispatchFence } from "../src/persistence/ownership.js";
+import { command, recordAuthority, register } from "./policy-fixture.js";
 
 let directory: string;
 let file: string;
@@ -33,19 +34,9 @@ const observation = (id = "event"): Observation => ({
   payload: { status: "observed" },
 });
 function seedCommand() {
-  const db = new DatabaseSync(file);
-  try {
-    db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
-      INSERT INTO machines VALUES('machine','machine');
-      INSERT INTO core_instances(id,machine_id,external_id) VALUES('core','machine','external');
-      INSERT INTO terminal_sessions(id,core_instance_id,external_id,incarnation) VALUES('terminal','core','external','incarnation');
-      INSERT INTO workflows(id,state) VALUES('workflow','active');
-      INSERT INTO tasks(id,workflow_id,state) VALUES('task','workflow','active');
-      INSERT INTO rooms(id,task_id,lifecycle) VALUES('room','task','active');
-      INSERT INTO commands(id,room_id,idempotency_key,state,authority_revision) VALUES('command','room','key','prepared','revision');`);
-  } finally {
-    db.close();
-  }
+  register(file);
+  recordAuthority(journal);
+  journal.commands.prepare(command);
 }
 function authorize() {
   const daemon = journal.ownership.acquireDaemon("daemon");
@@ -58,7 +49,7 @@ const attempt = {
   targetSessionId: "terminal",
   targetIncarnation: "incarnation",
   runEvidence: "verified run",
-  payloadHash: "hash",
+  payloadHash: command.payloadHash,
 };
 
 it("publishes only committed events visible to a separate reader, then ACKs; redelivery only ACKs", () => {
@@ -166,7 +157,7 @@ it("commits the attempt and evidence before invoking write, then recovers unreso
         ).toMatchObject({
           state: "unresolved",
           run_evidence: "verified run",
-          payload_hash: "hash",
+          payload_hash: command.payloadHash,
         });
       } finally {
         reader.close();
@@ -192,7 +183,7 @@ it("rejects an attempt without its command and rolls back event, projection and 
   seedCommand();
   authorize();
   const setup = new DatabaseSync(file);
-  setup.exec("DELETE FROM commands");
+  setup.exec("DELETE FROM policy_commands; DELETE FROM command_records; DELETE FROM commands");
   setup.close();
   let writes = 0;
   expect(() =>
@@ -201,7 +192,7 @@ it("rejects an attempt without its command and rolls back event, projection and 
       { version: 1, state: {} },
       attempt,
       fence,
-      () => writes++,
+      () => { writes++; },
     ),
   ).toThrow();
   expect(writes).toBe(0);
@@ -237,7 +228,7 @@ it("does not publish, ACK or write when COMMIT itself fails a deferred foreign k
       { version: 1, state: {} },
       attempt,
       fence,
-      () => effects.push("write"),
+      () => { effects.push("write"); },
     ),
   ).toThrow(/FOREIGN KEY/);
   expect(effects).toEqual([]);
@@ -264,7 +255,7 @@ it("rejects stale terminal incarnation evidence before writing", () => {
       { version: 1, state: {} },
       { ...attempt, targetIncarnation: "stale" },
       fence,
-      () => writes++,
+      () => { writes++; },
     ),
   ).toThrow(/Stale terminal incarnation/);
   expect(writes).toBe(0);

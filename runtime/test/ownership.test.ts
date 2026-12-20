@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
+import { command, recordAuthority, register, sendContract } from "./policy-fixture.js";
 
 let dir: string;
 let file: string;
@@ -22,6 +23,9 @@ beforeEach(() => {
     INSERT INTO resource_ownership(id,resource_key,room_id,mode,state,fence_token,owner_identity,lease_until)
     VALUES('old','worktree','r2','write','unknown_writer',1,'old','2000-01-01');`);
   db.close();
+  register(file);
+  recordAuthority(journal);
+  journal.commands.prepare(command);
 });
 afterEach(() => { journal.close(); rmSync(dir, { recursive: true, force: true }); });
 function active() {
@@ -79,17 +83,15 @@ it("serializes startup contenders and preserves generation across release/reopen
 it("starts dispatch disabled and fences daemon and coordinator handovers", () => {
   const daemon = journal.ownership.acquireDaemon("d");
   const first = journal.ownership.acquireCoordinator(daemon, "r", "first");
-  let writes = 0;
-  expect(() => journal.ownership.dispatch(first, "c", () => { writes++; })).toThrow(/disabled/);
+  expect(() => journal.ownership.assertDispatch(first, "c")).toThrow(/disabled/);
   journal.ownership.enableDispatch(daemon, "verified state");
-  journal.ownership.dispatch(first, "c", () => { writes++; });
+  journal.ownership.assertDispatch(first, "c");
   const next = journal.ownership.acquireCoordinator(daemon, "r", "next", { generation: first.generation, evidence: "prior coordinator detached and authority revoked" });
-  expect(() => journal.ownership.dispatch(first, "c", () => { writes++; })).toThrow(/coordinator/);
-  journal.ownership.dispatch(next, "c", () => { writes++; });
+  expect(() => journal.ownership.assertDispatch(first, "c")).toThrow(/coordinator/);
+  journal.ownership.assertDispatch(next, "c");
   const replacement = journal.ownership.acquireDaemon("new", { generation: daemon.generation, evidence: "prior process verified stopped" });
-  expect(() => journal.ownership.dispatch(next, "c", () => { writes++; })).toThrow(/Stale/);
+  expect(() => journal.ownership.assertDispatch(next, "c")).toThrow(/Stale/);
   expect(replacement.generation).toBe(2);
-  expect(writes).toBe(2);
 });
 it("does not treat expired daemon or resource leases as stopped writers", () => {
   const fence = active();
@@ -107,11 +109,15 @@ it("serializes handover against the synchronous write boundary and rejects cross
   const fence = active();
   const second = new Journal({ file, busyTimeoutMs: 1 });
   try {
-    journal.ownership.dispatch(fence, "c", () => {
+    const authorized = journal.ownership.acquireCoordinator(fence.daemon, command.roomId, "coordinator");
+    journal.ownership.reassignResource(authorized, command.resource, "reconciled", {
+      generation: 1, evidence: "previous writer stopped and worktree verified",
+    });
+    const { event, snapshot, attempt } = sendContract();
+    expect(() => journal.commitAttempt(event, snapshot, attempt, fence, () => { throw new Error("must not write"); })).toThrow(/room/);
+    journal.commitAttempt(event, snapshot, attempt, authorized, () => {
       expect(() => second.ownership.acquireDaemon("contender", { generation: 1, evidence: "handover" })).toThrow(/locked/);
     });
-    const foreign = journal.ownership.acquireCoordinator(fence.daemon, "r2", "other");
-    expect(() => journal.ownership.dispatch(foreign, "c", () => { throw new Error("must not write"); })).toThrow(/room/);
   } finally { second.close(); }
 });
 it("keeps stale reconnect fenced after reopening the journal", () => {
@@ -119,5 +125,5 @@ it("keeps stale reconnect fenced after reopening the journal", () => {
   journal.ownership.acquireCoordinator(fence.daemon, "r", "replacement", { generation: 1, evidence: "verified handover" });
   journal.close();
   journal = new Journal({ file, busyTimeoutMs: 10 });
-  expect(() => journal.ownership.dispatch(fence, "c", () => { throw new Error("must not write"); })).toThrow(/coordinator/);
+  expect(() => journal.ownership.assertDispatch(fence, "c")).toThrow(/coordinator/);
 });

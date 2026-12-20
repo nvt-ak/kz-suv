@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { DispatchFence } from "./ownership.js";
 import type { CommandAttempt } from "./journal.js";
+import type { Action, Policy } from "./policy.js";
 
 export interface CommandContract {
   id: string;
@@ -18,6 +19,10 @@ export interface CommandContract {
   revision: string;
   authorization: string;
   authorityRevision: string;
+  action: Action;
+  resource: string;
+  candidate: string;
+  planRevision: string;
   payloadHash: string;
 }
 export interface TriggerContract {
@@ -44,7 +49,7 @@ function contract(c: CommandContract): string {
   if (!/^[a-f0-9]{64}$/.test(c.payloadHash)) throw new Error("Invalid payload hash");
   return JSON.stringify([c.id,c.roomId,c.idempotencyKey,c.machineId,c.coreId,c.terminalId,
     c.incarnation,c.provider,c.runEvidence,c.workflowId,c.taskId,c.revision,
-    c.authorization,c.authorityRevision,c.payloadHash]);
+    c.authorization,c.authorityRevision,c.payloadHash,c.action,c.resource,c.candidate,c.planRevision]);
 }
 export function payloadHash(payload: Uint8Array): string {
   return createHash("sha256").update(payload).digest("hex");
@@ -54,7 +59,7 @@ export function payloadHash(payload: Uint8Array): string {
  * not accepted from unauthenticated IPC. No target dedup capability is assumed.
  */
 export class CommandLedger {
-  constructor(private readonly db: DatabaseSync) {}
+  constructor(private readonly db: DatabaseSync, private readonly policy: Policy) {}
 
   private transaction<T>(action: () => T): T {
     this.db.exec("BEGIN IMMEDIATE");
@@ -79,6 +84,7 @@ export class CommandLedger {
     this.db.prepare(`INSERT INTO commands(id,room_id,idempotency_key,state,authority_revision,target_session_id,target_incarnation,created_at)
       VALUES(?,?,?,'prepared',?,?,?,?)`).run(c.id,c.roomId,c.idempotencyKey,c.authorityRevision,c.terminalId,c.incarnation,now);
     this.db.prepare("INSERT INTO command_records(command_id,contract,updated_at) VALUES(?,?,?)").run(c.id,encoded,now);
+    this.policy.queue(c);
     return c.id;
   }
 
@@ -114,11 +120,10 @@ export class CommandLedger {
     if (initial && this.db.prepare("SELECT id FROM command_attempts WHERE command_id=?").get(a.commandId)) throw new Error("Command already attempted; no resend");
     if (!this.db.prepare("SELECT id FROM terminal_sessions WHERE id=? AND incarnation=?").get(a.targetSessionId,a.targetIncarnation))
       throw new Error("Stale terminal incarnation");
-    if (row.contract) {
-      const values = JSON.parse(String(row.contract)) as string[];
-      if (values[5] !== a.targetSessionId || values[6] !== a.targetIncarnation || values[8] !== a.runEvidence || values[14] !== a.payloadHash)
-        throw new Error("Attempt contract mismatch");
-    }
+    if (!row.contract) throw new Error("Missing prepared command contract");
+    const values = JSON.parse(String(row.contract)) as string[];
+    if (values[5] !== a.targetSessionId || values[6] !== a.targetIncarnation || values[8] !== a.runEvidence || values[14] !== a.payloadHash)
+      throw new Error("Attempt contract mismatch");
   }
 
   markSubmitted(id: string): void {
@@ -138,6 +143,7 @@ export class CommandLedger {
       const a = this.db.prepare(`SELECT a.command_id,r.delivery,r.execution FROM command_attempts a
         JOIN command_records r ON r.command_id=a.command_id WHERE a.id=?`).get(o.attemptId);
       if (!a) throw new Error("Unknown attempt");
+      if (this.db.prepare("SELECT 1 FROM policy_unsent WHERE attempt_id=?").get(o.attemptId)) throw new Error("Known-unsent attempt cannot have a target outcome");
       const prior = this.db.prepare("SELECT * FROM command_outcomes WHERE id=?").get(o.id);
       if (prior) {
         if (prior.attempt_id !== o.attemptId || prior.delivery !== (o.delivery ?? null) || prior.execution !== (o.execution ?? null) || prior.evidence !== o.evidence || prior.observed_at !== o.observedAt)

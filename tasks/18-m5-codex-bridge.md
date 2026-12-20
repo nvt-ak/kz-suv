@@ -1,6 +1,6 @@
 # KZ-18 — Codex provider bridge
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: **blocked** — [Codex discovery](../docs/discovery/provider-capability-matrix.md#43-codex-codex-cli-01660) chưa xác minh registration/ack theo revision. App server thử nghiệm và hook quan sát được không phải bằng chứng runtime; chưa có quyền chạy provider probe cô lập.
 - Milestone: M5.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §8; §10.1–10.2; M5; companion §2.
 - Dependencies: [KZ-03](03-m0-provider-discovery.md), [KZ-09](09-m2-canonical-identity.md), [KZ-12](12-m3-command-ledger.md), [KZ-13](13-m3-policy-stop-revocation.md)

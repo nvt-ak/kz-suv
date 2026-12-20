@@ -6,6 +6,7 @@ import { PROVENANCE_SCHEMA } from "./provenance-schema.js";
 import { DURABILITY_SCHEMA } from "./durability-schema.js";
 import { OWNERSHIP_SCHEMA } from "./ownership.js";
 import { COMMAND_SCHEMA } from "./command-schema.js";
+import { POLICY_SCHEMA } from "./policy-schema.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -52,6 +53,7 @@ const MIGRATIONS = [
     PRIMARY KEY(client_id,dedup_key)
   ) STRICT;`,
   COMMAND_SCHEMA,
+  POLICY_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */

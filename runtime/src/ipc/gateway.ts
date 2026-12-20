@@ -1,11 +1,16 @@
 import { createServer, type Server, type Socket } from "node:net";
 import {
   chmodSync,
+  closeSync,
+  constants,
+  fstatSync,
   lstatSync,
+  openSync,
   readFileSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { z } from "zod";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import path from "node:path";
 import { assertSecureDir } from "../config/dirs.js";
@@ -23,18 +28,37 @@ import {
   type Source,
 } from "./protocol.js";
 
+export const OPERATOR_CREDENTIAL_FILE = "policy.operator.json";
+const operatorSchema = z.strictObject({ principal: z.string().trim().min(1).max(128), token: z.string().regex(/^[a-f0-9]{64}$/) });
+
+type OperatorCredential = z.infer<typeof operatorSchema>;
+
+function readPrivateFile(file: string): string {
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o600 || stat.size > 4096)
+      throw new Error("PERMISSION_DENIED");
+    return readFileSync(fd, "utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 export function readLocalToken(file: string): string {
-  const stat = lstatSync(file);
-  if (
-    !stat.isFile() ||
-    stat.isSymbolicLink() ||
-    stat.uid !== process.getuid?.() ||
-    (stat.mode & 0o777) !== 0o600
-  )
-    throw new Error("PERMISSION_DENIED");
-  const token = readFileSync(file, "utf8");
+  const token = readPrivateFile(file);
   if (!/^[a-f0-9]{64}$/.test(token)) throw new Error("PERMISSION_DENIED");
   return token;
+}
+
+function readOperator(file: string): OperatorCredential | undefined {
+  try {
+    const result = operatorSchema.safeParse(JSON.parse(readPrivateFile(file)));
+    if (!result.success) throw new Error("Invalid policy operator credential");
+    return result.data;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Invalid policy operator credential");
+  }
 }
 export class Gateway {
   private server: Server | undefined;
@@ -69,8 +93,10 @@ export class Gateway {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
-    const token = readLocalToken(this.tokenFile);
-    this.server = createServer((socket) => this.connect(socket, token));
+    const token = Buffer.from(readLocalToken(this.tokenFile));
+    const operator = readOperator(path.join(path.dirname(this.socketPath), OPERATOR_CREDENTIAL_FILE));
+    if (operator && timingSafeEqual(Buffer.from(operator.token), token)) throw new Error("Policy operator credential must differ from IPC token");
+    this.server = createServer((socket) => this.connect(socket, token, operator));
     // Node sets the socket mode from umask at bind: no world-accessible bind window.
     const mask = process.umask(0o177);
     try {
@@ -93,13 +119,14 @@ export class Gateway {
       for (const socket of this.peers) socket.destroy();
     });
   }
-  private connect(socket: Socket, token: string): void {
+  private connect(socket: Socket, token: Buffer, operator: OperatorCredential | undefined): void {
     if (this.peers.size >= this.limits.maxClients) {
       socket.destroy();
       return;
     }
     this.peers.add(socket);
     let source: Source | undefined;
+    let operatorPrincipal: string | undefined;
     let cursor: number | undefined;
     let lastSeen = Date.now();
     let blockedAt: number | undefined;
@@ -205,12 +232,15 @@ export class Gateway {
               fail("NEGOTIATION_FAILED", msg.messageId);
               return;
             }
-            if (
-              !timingSafeEqual(
-                Buffer.from(hello.data.token),
-                Buffer.from(token),
-              )
-            ) {
+            if (!/^[a-f0-9]{64}$/.test(hello.data.token)) {
+              fail("AUTH_FAILED", msg.messageId);
+              return;
+            }
+            const presented = Buffer.from(hello.data.token);
+            const local = timingSafeEqual(presented, token);
+            if (!local && operator && timingSafeEqual(presented, Buffer.from(operator.token)))
+              operatorPrincipal = operator.principal;
+            if (!local && !operatorPrincipal) {
               fail("AUTH_FAILED", msg.messageId);
               return;
             }
@@ -225,6 +255,7 @@ export class Gateway {
                   "read.journal",
                   "record.intent",
                   "request.reconciliation",
+                  ...(operatorPrincipal ? ["policy.stop", "policy.stop.query"] : []),
                 ],
                 dispatch: false,
               },
@@ -241,6 +272,27 @@ export class Gateway {
           }
           lastSeen = Date.now();
           switch (msg.family) {
+            case "policy.stop":
+            case "policy.stop.query": {
+              if (!operatorPrincipal) {
+                fail("FORBIDDEN_FAMILY", msg.messageId);
+                return;
+              }
+              try {
+                let scope;
+                if (msg.family === "policy.stop") {
+                  const request = payloadSchemas["policy.stop"].parse(msg.payload);
+                  scope = request.scope;
+                  this.journal.policy.stop(scope, operatorPrincipal, request.reason);
+                } else {
+                  scope = payloadSchemas["policy.stop.query"].parse(msg.payload).scope;
+                }
+                send("policy.stop.result", this.journal.policy.stopStatus(scope, operatorPrincipal), msg.messageId);
+              } catch {
+                fail("POLICY_REQUEST_REFUSED", msg.messageId);
+              }
+              break;
+            }
             case "heartbeat":
               payloadSchemas.heartbeat.parse(msg.payload);
               break;

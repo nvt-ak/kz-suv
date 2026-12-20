@@ -1,6 +1,6 @@
 # KZ-14 — Resource registry và verified execution workspaces
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: **in_progress**. Room-lead `t1vp` đang làm việc trong worktree `task/kz-14-resources`; chưa handoff, review hoặc runtime acceptance.
 - Milestone: M3/M6.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §5.4; §9; companion §3–§6; verification-and-safety.md.
 - Dependencies: [KZ-07](07-m1-daemon-ownership.md), [KZ-09](09-m2-canonical-identity.md), [KZ-13](13-m3-policy-stop-revocation.md)
