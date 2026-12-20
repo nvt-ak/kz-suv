@@ -8,7 +8,7 @@ export const command: CommandContract = {
   id: "command", roomId: "room", idempotencyKey: "key", machineId: "machine", coreId: "core",
   terminalId: "terminal", incarnation: "incarnation", provider: "omp", runEvidence: "verified run",
   workflowId: "workflow", taskId: "task", revision: "r1", authorization: "grant", authorityRevision: "g1",
-  resource: "worktree", action: "task.dispatch", candidate: "candidate", planRevision: "plan1",
+  resource: "worktree", action: "pane.adopt", candidate: "candidate", planRevision: "plan1",
   payloadHash: payloadHash(Buffer.from("hello")),
 };
 

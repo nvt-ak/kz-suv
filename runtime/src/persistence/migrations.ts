@@ -7,6 +7,7 @@ import { DURABILITY_SCHEMA } from "./durability-schema.js";
 import { OWNERSHIP_SCHEMA } from "./ownership.js";
 import { COMMAND_SCHEMA } from "./command-schema.js";
 import { POLICY_SCHEMA } from "./policy-schema.js";
+import { RESOURCE_SCHEMA } from "./resource-schema.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -54,6 +55,7 @@ const MIGRATIONS = [
   ) STRICT;`,
   COMMAND_SCHEMA,
   POLICY_SCHEMA,
+  RESOURCE_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */

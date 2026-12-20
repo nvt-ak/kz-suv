@@ -8,7 +8,7 @@ import { payloadHash, type CommandContract } from "../src/persistence/commands.j
 import type { DispatchFence } from "../src/persistence/ownership.js";
 import { recordAuthority } from "./policy-fixture.js";
 let dir: string, file: string, j: Journal, f: DispatchFence;
-const c: CommandContract = { id:"cmd",roomId:"room",idempotencyKey:"key",machineId:"machine",coreId:"core",terminalId:"terminal",incarnation:"inc",provider:"omp",runEvidence:"verified run",workflowId:"wf",taskId:"task",revision:"r1",authorization:"grant-1",authorityRevision:"g1",resource:"worktree",action:"task.dispatch",candidate:"candidate",planRevision:"plan1",payloadHash:payloadHash(Buffer.from("hello")) };
+const c: CommandContract = { id:"cmd",roomId:"room",idempotencyKey:"key",machineId:"machine",coreId:"core",terminalId:"terminal",incarnation:"inc",provider:"omp",runEvidence:"verified run",workflowId:"wf",taskId:"task",revision:"r1",authorization:"grant-1",authorityRevision:"g1",resource:"worktree",action:"pane.adopt",candidate:"candidate",planRevision:"plan1",payloadHash:payloadHash(Buffer.from("hello")) };
 const a = { id:"attempt",commandId:"cmd",targetSessionId:"terminal",targetIncarnation:"inc",runEvidence:"verified run",payloadHash:c.payloadHash };
 const e = { id:"marker",aggregateId:"command:cmd",aggregateSequence:1,sourceId:"ledger",connectionEpoch:"local",lifetime:"daemon",observedAt:"2026-12-19",payloadVersion:1,payload:{} };
 beforeEach(() => {

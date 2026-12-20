@@ -6,6 +6,7 @@ import { migrate } from "./migrations.js";
 import { Ownership, type DispatchFence } from "./ownership.js";
 import { CanonicalRegistry } from "./canonical.js";
 import { CommandLedger } from "./commands.js";
+import { ResourceRegistry } from "./resources.js";
 
 export interface Observation {
   readonly id: string;
@@ -49,6 +50,7 @@ export class Journal {
   readonly ownership: Ownership;
   readonly commands: CommandLedger;
   readonly policy: Policy;
+  readonly resources: ResourceRegistry;
   readonly canonical = new CanonicalRegistry(this);
 
   constructor(options: JournalOptions) {
@@ -67,6 +69,7 @@ export class Journal {
       this.policy = new Policy(this.db, realpathSync(options.file));
       this.ownership = new Ownership(this.db, this.policy);
       this.commands = new CommandLedger(this.db, this.policy);
+      this.resources = new ResourceRegistry(this.db, this.ownership, this.policy);
     } catch (error) {
       this.db.close();
       throw error;
@@ -148,6 +151,7 @@ export class Journal {
       const decision = this.policy.decision(attempt.commandId, fence, "queued");
       if (!decision.allowed) denied = decision.reason;
       else {
+        this.resources.assertCommand(attempt.commandId, fence);
         this.policy.admit(attempt.commandId);
         this.persist(event, snapshot);
         this.db.prepare(`INSERT INTO command_attempts(
@@ -192,6 +196,7 @@ export class Journal {
       } else {
         this.ownership.assertDispatch(fence, attempt.commandId);
         this.commands.assertAttempt(attempt, fence, false);
+        this.resources.assertCommand(attempt.commandId, fence);
         if (types.isAsyncFunction(write)) throw new Error("Dispatch callback must be synchronous");
         this.policy.writeStarted(attempt.commandId);
         const result: unknown = write();

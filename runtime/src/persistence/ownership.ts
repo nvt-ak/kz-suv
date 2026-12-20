@@ -118,6 +118,8 @@ export class Ownership {
     if (!prior.evidence.trim()) throw new Error("Prior writer disposition required");
     return this.transaction(() => {
       this.assertDispatch(fence);
+      if (this.db.prepare("SELECT 1 FROM resource_definitions WHERE resource_key=?").get(resource))
+        throw new Error("Registered resources require verified ResourceRegistry handover");
       const current = this.db.prepare(`SELECT * FROM resource_ownership WHERE resource_key=?
         ORDER BY fence_token DESC LIMIT 1`).get(resource);
       if (!current || current.mode !== "write" || current.fence_token !== prior.generation) throw new Error("Stale resource fence");

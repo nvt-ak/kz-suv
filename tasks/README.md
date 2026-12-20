@@ -13,8 +13,8 @@ Breakdown của [architecture plan](../docs/plans/brief-orchestration.md), khôn
 | KZ-05 | in_progress; supervision blocked | c7 frozen TDD remediation trong task worktree; Main typecheck/build và 70 affected/caller tests PASS. Independent Peer PASS scoped fixes/cleanup interval, có manifest limitation trong report; Main chấp nhận scoped evidence, chưa tích hợp. Diagnosis xác định trial user/501 khác ADR gui/$UID, không chứng minh nguyên nhân exit 5. Supervision chưa runtime PASS; ADR Proposed; chưa full-task acceptance. |
 | KZ-06–12 | implemented, scoped | Xem evidence và giới hạn trong từng task; không suy ra live runtime acceptance. |
 | KZ-13 | done, scoped | Independent Peer `t1vm` APPROVED; Main chấp nhận local policy/UDS. Integrated typecheck/build và 42 scoped tests PASS; không live Core acceptance. |
-| KZ-14 | in_progress | Room-lead `t1vp` đang làm việc trong task worktree riêng; chưa có bản bàn giao hoặc Peer review. |
-| KZ-15 | planned; depends on KZ-14 | Chưa có resource ownership/handover candidate để tích hợp recovery. |
+| KZ-14 | done, scoped | Peer `t1vr` xác nhận hai blocker đã đóng; Main chấp nhận tích hợp cục bộ. Build và 55 scoped tests PASS; không live runtime acceptance. |
+| KZ-15 | planned | KZ-14 đã tích hợp; chưa triển khai recovery. |
 | KZ-16–18 | blocked | Ba bridge có thể chạy song song, nhưng [provider capability matrix](../docs/discovery/provider-capability-matrix.md#6-blocked--pending) chưa có activation/ack contract được xác minh hoặc quyền chạy provider probes trong môi trường cô lập. |
 | KZ-19–30 | planned | Chờ các dependency tương ứng trong bảng bên dưới; chưa có acceptance. |
 | KZ-31 | done, documentation scope | Independent Peer `t1vn` APPROVED; Main chấp nhận baseline register. Không đóng GAP hoặc chấp nhận runtime. |

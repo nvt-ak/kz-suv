@@ -12,6 +12,8 @@ import type { DispatchFence } from "./ownership.js";
 
 export const ACTIONS = [
   "task.dispatch",
+  "task.dispatch.read",
+  "task.dispatch.docs",
   "pane.adopt",
   "resource.destroy",
   "resource.overwrite",
@@ -23,6 +25,8 @@ export const ACTIONS = [
 export type Action = (typeof ACTIONS)[number];
 const reserved: Record<Action, boolean> = {
   "task.dispatch": false,
+  "task.dispatch.read": false,
+  "task.dispatch.docs": false,
   "pane.adopt": false,
   "resource.destroy": true,
   "resource.overwrite": true,
@@ -428,9 +432,11 @@ export class Policy {
       this.db
         .prepare(
           `SELECT 1 FROM resource_ownership WHERE resource_key=? AND mode='write'
-        AND (state IN('unknown_writer','quarantined') OR (state='held' AND (room_id<>? OR owner_identity IS NOT ?)))`,
+        AND (state IN('unknown_writer','quarantined') OR (state='held' AND (room_id<>? OR
+          (owner_identity IS NOT ? AND NOT EXISTS (SELECT 1 FROM resource_bindings b WHERE b.ownership_id=resource_ownership.id
+            AND b.coordinator_generation=?)))))`,
         )
-        .get(row.resource!, fence.room, fence.coordinator)
+        .get(row.resource!, fence.room, fence.coordinator, fence.generation)
     )
       return "Resource has an unreconciled writer";
     const plan = this.plan(String(row.task_id));
@@ -747,9 +753,11 @@ export class Policy {
       this.db
         .prepare(
           `SELECT 1 FROM resource_ownership WHERE resource_key=? AND mode='write'
-        AND (state IN('unknown_writer','quarantined') OR (state='held' AND (room_id<>? OR owner_identity IS NOT ?)))`,
+        AND (state IN('unknown_writer','quarantined') OR (state='held' AND (room_id<>? OR
+          (owner_identity IS NOT ? AND NOT EXISTS (SELECT 1 FROM resource_bindings b WHERE b.ownership_id=resource_ownership.id
+            AND b.coordinator_generation=?)))))`,
         )
-        .get(scope.resource, fence.room, fence.coordinator)
+        .get(scope.resource, fence.room, fence.coordinator, fence.generation)
     )
       throw new Error("Resource has an unreconciled writer");
     this.db
