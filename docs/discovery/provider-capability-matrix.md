@@ -89,6 +89,8 @@ All runtime statuses `not_discovered`; static evidence summarized below.
 
 ## 6. Blocked / pending
 
+The rows below describe the `provider-r1` baseline. Subsequent Human-authorized [isolated OMP 19.8.2 probes](kz16-omp-probe.md) verify native session identity, RPC/extension lifecycle, model/tool events and cancellation at a tool approval prompt. They do not establish daemon registration, revision ack, or functional acceptance and do not update Claude/Codex authority or evidence.
+
 | Item | State | Reason |
 | --- | --- | --- |
 | Runtime verification of any provider axis (launch, resume, usage capture, approval observation, ack) | blocked | KZ-01 documentation accepted, but no isolated provider-probe grant; independent reviewer launches are not bridge acceptance. Session adoption/probes and hook edits remain unauthorized |

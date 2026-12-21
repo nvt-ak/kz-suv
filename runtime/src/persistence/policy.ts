@@ -222,6 +222,22 @@ export class Policy {
       );
   }
 
+  /** Read-only activation boundary; never admits a command or resumes a stopped scope. */
+  assertOmpActivation(scope: GrantScope, revision: string, terminal: string, incarnation: string, runEvidence: string): void {
+    this.assertHealthy();
+    const grant = this.matchingGrant(scope);
+    const plan = this.plan(scope.taskId);
+    if (scope.action !== "pane.adopt" || !grant || grant.revoked_at !== null ||
+        grant.task_revision !== revision || grant.terminal !== terminal || grant.incarnation !== incarnation ||
+        grant.run_evidence !== runEvidence || String(grant.expires_at) <= now() ||
+        plan?.revision !== scope.planRevision || plan.candidate !== scope.candidate ||
+        this.latestStop(scope.taskId, scope.resource) || this.hasPendingStop(scope.resource) ||
+        this.db.prepare("SELECT max(sequence) AS sequence FROM policy_grants WHERE id=?").get(scope.id)?.sequence !== grant.sequence ||
+        !this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND brief_revision=?").get(scope.taskId, revision)) {
+      throw new Error("OMP activation grant is not current for this target");
+    }
+  }
+
   recordGrant(grant: Grant): void {
     text(
       grant.id,
