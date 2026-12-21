@@ -21,7 +21,12 @@ import { createLogger, type RuntimeLogger } from "./logging/logger.js";
 import { Journal } from "./persistence/journal.js";
 import { Gateway } from "./ipc/gateway.js";
 import type { DaemonFence } from "./persistence/ownership.js";
-import { OmpBridge, type OmpTarget } from "./provider/omp.js";
+import {
+  OmpBridge,
+  type OmpNativeChannel,
+  type OmpTarget,
+} from "./provider/omp.js";
+import type { Socket } from "node:net";
 import type { Readable, Writable } from "node:stream";
 
 export const RUNTIME_VERSION = "0.1.0";
@@ -52,6 +57,12 @@ export interface DaemonHandle {
   shutdown(reason: string): Promise<void>;
   /** Internal owned-process boundary, deliberately not exposed on the local IPC gateway. */
   attachOmp(target: OmpTarget, output: Readable, input: Writable): OmpBridge;
+  /** Internal only; never opened by daemon startup or the public IPC gateway. */
+  attachNativeOmp(
+    target: OmpTarget,
+    socket: Socket,
+    channel: OmpNativeChannel,
+  ): OmpBridge;
 }
 
 export interface DaemonOptions {
@@ -156,7 +167,10 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         phase: nextPhase,
       },
       heartbeat: { at: new Date().toISOString(), seq: heartbeatSeq },
-      capabilities: { ...CAPABILITIES, localIpc: gateway ? "ready" : "not_implemented" },
+      capabilities: {
+        ...CAPABILITIES,
+        localIpc: gateway ? "ready" : "not_implemented",
+      },
       updatedAt: new Date().toISOString(),
     };
     writeState(paths.state, state);
@@ -195,7 +209,8 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
                   await gateway?.close();
                   for (const bridge of ompBridges.values()) bridge.close();
                 } finally {
-                  if (journal && daemonFence) journal.ownership.releaseDaemon(daemonFence);
+                  if (journal && daemonFence)
+                    journal.ownership.releaseDaemon(daemonFence);
                 }
               } finally {
                 journal?.close();
@@ -260,21 +275,66 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
     }
   })();
 
-  return { ready, stopped: stopped.promise, shutdown, attachOmp(target, output, input) {
-    if (phase !== "ready" || !journal || !daemonFence) throw new Error("Daemon is not ready for OMP attachment");
-    const store = journal, fence = daemonFence, terminal = target.terminalId;
-    if (ompBridges.has(terminal) || ompStreams.has(output) || ompStreams.has(input))
+  function attachOmp(
+    target: OmpTarget,
+    output: Readable,
+    input: Writable,
+    native?: OmpNativeChannel,
+  ): OmpBridge {
+    if (phase !== "ready" || !journal || !daemonFence)
+      throw new Error("Daemon is not ready for OMP attachment");
+    const store = journal,
+      fence = daemonFence,
+      terminal = target.terminalId;
+    if (
+      ompBridges.has(terminal) ||
+      ompStreams.has(output) ||
+      ompStreams.has(input)
+    )
       throw new Error("OMP target or stream is already attached");
-    const bridge = new OmpBridge(store, target, output, input, () => {
-      if (!ownsLock(paths.lock, record)) throw new Error("Daemon lock ownership lost");
-      store.ownership.assertDaemon(fence);
-    }, (error) => {
-      ompBridges.delete(terminal);
-      if (error) logger.error({ event: "omp.invalidation_failed", err: error }, "Unable to record OMP invalidation");
-    });
+    const bridge = new OmpBridge(
+      store,
+      target,
+      output,
+      input,
+      () => {
+        if (!ownsLock(paths.lock, record))
+          throw new Error("Daemon lock ownership lost");
+        store.ownership.assertDaemon(fence);
+      },
+      (error) => {
+        ompBridges.delete(terminal);
+        if (native) input.destroy();
+        if (error)
+          logger.error(
+            { event: "omp.invalidation_failed", err: error },
+            "Unable to record OMP invalidation",
+          );
+      },
+      undefined,
+      native,
+    );
     ompBridges.set(terminal, bridge);
     ompStreams.add(output);
     ompStreams.add(input);
     return bridge;
-  } };
+  }
+
+  return {
+    ready,
+    stopped: stopped.promise,
+    shutdown,
+    attachOmp,
+    attachNativeOmp(target, socket, channel) {
+      if (
+        socket.connecting ||
+        socket.destroyed ||
+        !socket.readable ||
+        !socket.writable ||
+        socket.remoteFamily !== undefined
+      )
+        throw new Error("Expected a connected local OMP socket");
+      return attachOmp(target, socket, socket, channel);
+    },
+  };
 }

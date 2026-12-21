@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
 import { Frames } from "../ipc/protocol.js";
-import type { Journal } from "../persistence/journal.js";
+import type { Journal, Observation } from "../persistence/journal.js";
+import { payloadHash, type CommandContract } from "../persistence/commands.js";
+import type { DispatchFence } from "../persistence/ownership.js";
 import type { GrantScope } from "../persistence/policy.js";
+import { type NativeIdentity, nativeIdentity, nativeProof, ompContract as receipt, OMP_FRAME_BYTES, verifyNativeProof } from "./omp-native.js";
 
 export interface OmpTarget {
   paneId: string;
@@ -17,10 +20,19 @@ export interface OmpTarget {
 
 const marker = "kz-suv.omp/v1:";
 const frame = z.looseObject({ type: z.string(), id: z.string().optional() });
-const receipt = z.strictObject({ nonce: z.uuid(), sessionId: z.uuid(), taskId: z.string(), revision: z.string(), scope: z.string() });
+export interface OmpNativeChannel {
+  key: string;
+  identity: NativeIdentity;
+  /** Synchronously reverify the owned pane, terminal incarnation and foreground process. */
+  assertLive(): void;
+}
 const usageFields = z.looseObject({ input: z.number().nonnegative().optional(), output: z.number().nonnegative().optional(), cacheRead: z.number().nonnegative().optional(), cacheWrite: z.number().nonnegative().optional(), totalTokens: z.number().nonnegative().optional() });
 
-/** Exclusive stdio from a newly owned OMP process. No prompt dispatch, approval responses or manual pane adoption. */
+const dispatchActions: Partial<Record<CommandContract["action"], true>> = {
+  "task.dispatch": true, "task.dispatch.read": true, "task.dispatch.docs": true,
+};
+
+/** Exclusive stdio or authenticated channel to owned OMP. Never answers approvals. */
 export class OmpBridge {
   readonly epoch = randomUUID();
   private sequence = 0;
@@ -32,11 +44,19 @@ export class OmpBridge {
   private readonly result = Promise.withResolvers<{ sessionId: string; aggregateId: string }>();
   readonly bound = this.result.promise;
   private readonly target: OmpTarget;
-  private readonly frames = new Frames(1048576);
+  private readonly frames = new Frames(OMP_FRAME_BYTES);
+  private readonly native?: OmpNativeChannel;
+  private challenge?: string;
   private run?: number;
+  private dispatchAvailable = false;
+  private sentAttempt?: string;
 
-  constructor(private readonly journal: Journal, target: OmpTarget, private readonly output: Readable, private readonly input: Writable, private readonly assertOwner: () => void, private readonly onClose: (error?: unknown) => void, timeoutMs = 5000) {
+  constructor(private readonly journal: Journal, target: OmpTarget, private readonly output: Readable, private readonly input: Writable, private readonly assertOwner: () => void, private readonly onClose: (error?: unknown) => void, timeoutMs = 5000, native?: OmpNativeChannel) {
     this.target = { ...target, grant: { ...target.grant } };
+    if (native) {
+      if (!/^[0-9a-f]{64}$/.test(native.key)) throw new Error("Invalid OMP native channel key");
+      this.native = { key: native.key, identity: nativeIdentity.parse(native.identity), assertLive: native.assertLive };
+    }
     this.assertTarget();
     this.timer = setTimeout(() => this.close("OMP activation timed out"), timeoutMs);
     void this.bound.catch(() => {});
@@ -45,10 +65,47 @@ export class OmpBridge {
     output.once("close", this.disconnect);
     output.once("error", this.disconnect);
     input.once("error", this.disconnect);
+    if (this.native) this.send("native_hello", "hello", { nonce: this.epoch });
+  }
+
+  /** Trusted in-process entry point; a bound session alone never enables daemon dispatch. */
+  dispatch(fence: DispatchFence, command: Omit<CommandContract, "payloadHash">, text: string): string {
+    if (this.phase !== "bound" || !this.dispatchAvailable || this.sentAttempt || this.run !== undefined || !this.input.writable)
+      throw new Error("OMP binding is not eligible for dispatch");
+    const t = this.target, g = t.grant;
+    if (!text.trim() || !dispatchActions[command.action] || command.roomId !== fence.room ||
+        command.provider !== "omp" || command.terminalId !== t.terminalId || command.incarnation !== t.incarnation ||
+        command.runEvidence !== t.runEvidence || command.taskId !== g.taskId || command.revision !== t.taskRevision ||
+        command.resource !== g.resource ||
+        command.candidate !== g.candidate || command.planRevision !== g.planRevision)
+      throw new Error("OMP dispatch does not match the activation contract");
+    this.assertTarget();
+    const attemptId = `omp:${command.id}`;
+    const payload = { contract: this.contract!, attemptId, text };
+    const request = this.native
+      ? { type: "native_dispatch", payload, proof: this.proof("dispatch", payload) }
+      : { type: "prompt", id: attemptId, message: `/kz-suv-dispatch-v1 ${JSON.stringify(payload)}` };
+    const bytes = Buffer.from(JSON.stringify(request) + "\n");
+    if (bytes.length > OMP_FRAME_BYTES) throw new Error("OMP dispatch exceeds frame limit");
+    const hash = payloadHash(bytes);
+    this.journal.commands.prepare({ ...command, payloadHash: hash });
+    const state = { kind: "omp-dispatch-attempt", attemptId, sessionId: this.contract!.sessionId, epoch: this.epoch };
+    const event: Observation = { id: `${attemptId}:write`, aggregateId: command.id, aggregateSequence: 1,
+      sourceId: this.sourceId, connectionEpoch: this.epoch, lifetime: this.contract!.sessionId,
+      observedAt: new Date().toISOString(), payloadVersion: 1, payload: state };
+    this.journal.commitAttempt(event, { version: 1, state }, { id: attemptId, commandId: command.id,
+      targetSessionId: t.terminalId, targetIncarnation: t.incarnation, runEvidence: t.runEvidence, payloadHash: hash }, fence, () => {
+      this.assertTarget();
+      if (!this.input.writable || this.phase !== "bound") throw new Error("OMP channel is no longer writable");
+      this.sentAttempt = attemptId;
+      this.input.write(bytes, error => { if (error) this.disconnect(); });
+    });
+    return attemptId;
   }
 
   private assertTarget(): void {
     this.assertOwner();
+    this.native?.assertLive();
     const t = this.target;
     this.journal.policy.assertOmpActivation(t.grant, t.taskRevision, t.terminalId, t.incarnation, t.runEvidence);
     const pane = this.journal.canonical.entity(t.paneId);
@@ -59,7 +116,7 @@ export class OmpBridge {
         mapping?.to !== terminal.id || mapping.freshness !== "fresh") throw new Error("OMP pane binding is not verified");
   }
 
-  private readonly disconnect = () => this.close("OMP RPC disconnected");
+  private readonly disconnect = () => this.close("OMP channel disconnected");
   private readonly receive = (chunk: Buffer) => {
     try { this.frames.push(chunk, raw => this.onFrame(frame.parse(raw))); }
     catch (error) { this.close(error instanceof Error ? error.message : "Invalid OMP frame"); }
@@ -73,6 +130,7 @@ export class OmpBridge {
 
   private onFrame(f: z.infer<typeof frame>): void {
     if (this.phase === "closed") return;
+    if (this.native) return this.onNativeFrame(f);
     if (f.type === "ready") {
       if (this.phase !== "starting" || f.protocolVersion !== 1) throw new Error("Unsupported OMP RPC startup");
       this.phase = "commands";
@@ -83,6 +141,7 @@ export class OmpBridge {
       const result = z.object({ commands: z.array(z.object({ name: z.string(), source: z.string() })) }).safeParse(f.data);
       if (f.success !== true || !result.success || !result.data.commands.some(c => c.name === "kz-suv-bind-v1" && c.source === "extension"))
         throw new Error("OMP activation extension is unavailable");
+      this.dispatchAvailable = result.data.commands.some(c => c.name === "kz-suv-dispatch-v1" && c.source === "extension");
       this.phase = "state";
       this.send("get_state", "state");
       return;
@@ -108,6 +167,13 @@ export class OmpBridge {
           if (echoed[key] !== expected[key]) throw new Error("OMP activation acknowledgment mismatch");
         }
         this.acknowledged = true;
+      } else if (this.phase === "bound" && this.sentAttempt) {
+        const accepted = z.strictObject({ contract: receipt, attemptId: z.string() }).parse(JSON.parse(text));
+        if (accepted.attemptId !== this.sentAttempt || JSON.stringify(accepted.contract) !== JSON.stringify(this.contract))
+          throw new Error("OMP dispatch acknowledgment mismatch");
+        this.journal.commands.reconcile({ id: `${accepted.attemptId}:ack`, attemptId: accepted.attemptId,
+          delivery: "acknowledged", evidence: `OMP extension accepted ${this.contract!.sessionId} on ${this.epoch}`,
+          observedAt: new Date().toISOString() });
       }
     }
     if (this.phase === "ack" && f.type === "response" && f.id === "bind") {
@@ -137,16 +203,54 @@ export class OmpBridge {
     if (this.phase === "bound") this.observe(f);
   }
 
+  private get sourceId(): string { return this.native ? "omp-native-v1" : "omp-rpc-v1"; }
+
+  private proof(role: Parameters<typeof nativeProof>[1], payload?: object): string {
+    return nativeProof(this.native!.key, role, this.challenge!, this.epoch, this.native!.identity, payload);
+  }
+
+  private onNativeFrame(f: z.infer<typeof frame>): void {
+    if (this.phase === "starting" && f.type === "native_challenge") {
+      this.challenge = z.uuid().parse(f.challenge);
+      const identity = nativeIdentity.parse(f.identity);
+      const expected = this.native!.identity;
+      if (identity.sessionId !== expected.sessionId || identity.terminal !== expected.terminal || identity.pid !== expected.pid || identity.cwd !== expected.cwd ||
+          !verifyNativeProof(this.proof("receiver"), f.proof)) throw new Error("OMP native receiver rejected");
+      this.assertTarget();
+      const g = this.target.grant;
+      this.contract = { nonce: this.epoch, sessionId: identity.sessionId, taskId: g.taskId, revision: this.target.taskRevision, scope: JSON.stringify(g) };
+      this.phase = "ack";
+      this.send("native_bind", "bind", { contract: this.contract, proof: this.proof("sender", this.contract) });
+      return;
+    }
+    if (this.phase === "ack" && f.type === "native_bound" && verifyNativeProof(this.proof("bound", this.contract), f.proof)) {
+      this.assertTarget();
+      this.persist("activation-ack", { contract: this.contract });
+      this.dispatchAvailable = true;
+      this.phase = "bound";
+      clearTimeout(this.timer);
+      this.result.resolve({ sessionId: this.contract!.sessionId, aggregateId: this.aggregateId });
+      return;
+    }
+    if (this.phase === "bound" && this.sentAttempt && f.type === "native_accepted" && f.attemptId === this.sentAttempt &&
+        verifyNativeProof(this.proof("accepted", { attemptId: this.sentAttempt }), f.proof)) {
+      this.journal.commands.reconcile({ id: `${this.sentAttempt}:ack`, attemptId: this.sentAttempt, delivery: "acknowledged",
+        evidence: `OMP native extension accepted ${this.contract!.sessionId} on ${this.epoch}`, observedAt: new Date().toISOString() });
+      return;
+    }
+    throw new Error("Invalid OMP native frame or proof");
+  }
+
   private get aggregateId(): string { return `omp:${this.epoch}`; }
 
   private persist(kind: string, fields: object): void {
     const n = this.sequence + 1;
-    const payload = { kind, coverage: "partial", dispatch: "disabled", sessionId: this.contract!.sessionId,
+    const payload = { kind, coverage: "partial", sessionId: this.contract!.sessionId,
       paneId: this.target.paneId, terminalId: this.target.terminalId, incarnation: this.target.incarnation,
       taskId: this.target.grant.taskId, revision: this.target.taskRevision, ...fields };
     const observedAt = new Date().toISOString();
     this.journal.ingest({ id: `${this.aggregateId}:${n}`, aggregateId: this.aggregateId, aggregateSequence: n,
-      sourceId: "omp-rpc-v1", sourceSequence: n, connectionEpoch: this.epoch, lifetime: this.contract!.sessionId,
+      sourceId: this.sourceId, sourceSequence: n, connectionEpoch: this.epoch, lifetime: this.contract!.sessionId,
       observedAt, payloadVersion: 1, payload }, { version: n, state: payload });
     this.sequence = n;
   }
