@@ -5,7 +5,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { renameSync, writeFileSync, unlinkSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import type { Journal } from "../persistence/journal.js";
 import { readOperator, OPERATOR_CREDENTIAL_FILE } from "../ipc/gateway.js";
@@ -114,6 +114,19 @@ export class WebGateway {
     res.end(JSON.stringify(body));
   }
 
+  private asset(res: ServerResponse, name: string, type: string): void {
+    const body = readFileSync(new URL(name, import.meta.url));
+    res.writeHead(200, {
+      "Content-Type": type,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy":
+        "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    });
+    res.end(body);
+  }
+
   private async body(req: IncomingMessage): Promise<unknown> {
     let content = "";
     for await (const chunk of req) {
@@ -142,6 +155,16 @@ export class WebGateway {
       if (!req.url || req.url.includes("?") || req.url.includes("#"))
         return this.send(res, 400, { error: "INVALID_PATH" });
       const method = req.method;
+      if (method === "GET" && req.url === "/")
+        return this.asset(res, "dashboard.html", "text/html; charset=utf-8");
+      if (method === "GET" && req.url === "/dashboard.css")
+        return this.asset(res, "dashboard.css", "text/css; charset=utf-8");
+      if (method === "GET" && req.url === "/dashboard.js")
+        return this.asset(
+          res,
+          "dashboard.js",
+          "text/javascript; charset=utf-8",
+        );
       if (method === "POST" && req.url === "/v1/session") {
         if (
           req.headers.origin !== origin ||

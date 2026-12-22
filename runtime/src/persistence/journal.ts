@@ -532,6 +532,7 @@ export class Journal {
     rooms: unknown;
     topology: unknown;
     decisions: unknown;
+    details: unknown;
     coverage: object;
   } {
     this.db.exec("BEGIN");
@@ -557,6 +558,51 @@ export class Journal {
           `SELECT g.id,g.revision,g.task_id,g.resource,g.action,g.candidate,g.plan_revision,g.task_revision,g.issuer,g.expires_at,g.revoked_at,a.actor AS approval_actor,a.expires_at AS approval_expires_at FROM policy_grants g LEFT JOIN policy_approvals a ON a.grant_sequence=g.sequence ORDER BY g.sequence DESC LIMIT 256`,
         )
         .all();
+      const details = this.db
+        .prepare(
+          `SELECT t.id AS task_id, c.revision, c.contract, c.created_at
+        FROM tasks t LEFT JOIN task_contracts c ON c.task_id=t.id
+        ORDER BY t.id,c.created_at DESC LIMIT 512`,
+        )
+        .all();
+      const progress = this.db
+        .prepare(
+          `SELECT task_id,revision,state,evidence,created_at
+        FROM task_progress ORDER BY sequence DESC LIMIT 256`,
+        )
+        .all();
+      const acceptance = this.db
+        .prepare(
+          `SELECT task_id,revision,candidate,stage,actor,evidence,created_at,invalidated
+        FROM task_acceptance ORDER BY sequence DESC LIMIT 256`,
+        )
+        .all();
+      const dependencies = this.db
+        .prepare(
+          `SELECT task_id,depends_on FROM task_edges ORDER BY task_id LIMIT 256`,
+        )
+        .all();
+      const members = this.db
+        .prepare(
+          `SELECT room_id,actual_identity,role,provider_session_id,attached_at,detached_at
+        FROM room_members ORDER BY room_id LIMIT 256`,
+        )
+        .all();
+      const gaps = this.db
+        .prepare(
+          `SELECT core_instance_id,started_at,ended_at,cause,confidence
+        FROM observation_gaps ORDER BY started_at DESC LIMIT 128`,
+        )
+        .all();
+      const links = this.db
+        .prepare(
+          `SELECT m.pane_id,m.terminal_session_id,m.valid_from,m.valid_until,
+        s.provider AS provider,s.id AS provider_session_id,e.id AS execution_id,e.state AS execution_state
+        FROM mapping_history m LEFT JOIN provider_sessions s ON s.terminal_session_id=m.terminal_session_id
+        LEFT JOIN agent_executions e ON e.provider_session_id=s.id
+        ORDER BY m.valid_from DESC LIMIT 256`,
+        )
+        .all();
       return {
         version: 1,
         cursor,
@@ -564,15 +610,38 @@ export class Journal {
         rooms: redactValue(rooms),
         topology: redactValue(topology),
         decisions: redactValue(decisions),
+        details: redactValue({
+          contracts: details.map((row) => ({
+            ...row,
+            contract: row.contract ? JSON.parse(String(row.contract)) : null,
+          })),
+          progress,
+          acceptance,
+          dependencies,
+          members,
+          gaps,
+          links,
+        }),
         coverage: {
           events: "journal",
           topology: "partial",
           usage: "unavailable",
           qualityAudit: "unavailable",
           freshness: "unknown",
-          truncated: [tasks, rooms, topology, decisions].some(
-            (rows) => rows.length === 256,
-          ),
+          truncated:
+            [
+              tasks,
+              rooms,
+              topology,
+              decisions,
+              progress,
+              acceptance,
+              dependencies,
+              members,
+              links,
+            ].some((rows) => rows.length === 256) ||
+            details.length === 512 ||
+            gaps.length === 128,
         },
       };
     } finally {

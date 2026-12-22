@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>kz-suv · Operations</title>
+    <link rel="stylesheet" href="/dashboard.css" />
+  </head>
+  <body>
+    <header>
+      <div class="brand">
+        <span class="mark">KZ</span>
+        <div><strong>kz-suv</strong><small>LOCAL OPERATIONS / M7</small></div>
+      </div>
+      <div id="connection" role="status">Not connected</div>
+    </header>
+    <main>
+      <section id="login" class="login">
+        <p class="eyebrow">SECURE LOCAL ACCESS</p>
+        <h1>Operations, in context.</h1>
+        <p>
+          Connect using the local operator credential. This dashboard is
+          read-only; an authenticated session is not a Human approval.
+        </p>
+        <form id="login-form">
+          <label
+            >Operator token<input
+              id="token"
+              type="password"
+              required
+              autocomplete="off"
+              spellcheck="false"
+              pattern="[a-f0-9]{64}" /></label
+          ><button type="submit">Connect →</button>
+          <p id="login-error" role="alert"></p>
+        </form>
+      </section>
+      <section id="workspace" hidden>
+        <div class="heading">
+          <div>
+            <p class="eyebrow">OPERATIONS / AVAILABLE READ MODELS</p>
+            <h1>Mission control<span class="period">.</span></h1>
+            <p class="subtitle">
+              Observed state, not assumed authority. Missing evidence stays
+              visible.
+            </p>
+          </div>
+          <button id="logout" class="secondary">Disconnect</button>
+        </div>
+        <div class="status-strip">
+          <span id="cursor">Journal cursor —</span
+          ><span id="freshness">Freshness unknown</span
+          ><span id="coverage">Coverage partial</span
+          ><span>Accounting &amp; audit: unavailable until M8</span>
+        </div>
+        <nav aria-label="Dashboard sections">
+          <button data-view="overview" aria-current="page">Overview</button
+          ><button data-view="tasks">Task detail</button
+          ><button data-view="topology">Live topology</button
+          ><button data-view="decisions">Decisions &amp; approvals</button>
+        </nav>
+        <div id="content" aria-live="polite"></div>
+        <footer>
+          READ-ONLY · No room layout changes or command dispatch · Snapshot
+          refresh every 10s
+        </footer>
+      </section>
+    </main>
+    <script src="/dashboard.js" defer></script>
+  </body>
+</html>
