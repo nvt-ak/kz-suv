@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { TOPOLOGY_SCHEMA } from "./topology-schema.js";
 import { WORKFLOW_SCHEMA } from "./workflow-schema.js";
 import { PROVENANCE_SCHEMA } from "./provenance-schema.js";
@@ -10,6 +11,7 @@ import { POLICY_SCHEMA } from "./policy-schema.js";
 import { RESOURCE_SCHEMA } from "./resource-schema.js";
 import { RECOVERY_SCHEMA } from "./recovery.js";
 import { ROOM_COORDINATION_SCHEMA } from "./rooms.js";
+import { WORKFLOW_ENGINE_SCHEMA } from "./workflow.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -60,6 +62,7 @@ const MIGRATIONS = [
   RESOURCE_SCHEMA,
   RECOVERY_SCHEMA,
   ROOM_COORDINATION_SCHEMA,
+  WORKFLOW_ENGINE_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */
@@ -89,7 +92,10 @@ export function migrate(db: DatabaseSync, file: string): void {
     }
   }
   if (latest > 0 && latest < MIGRATIONS.length) {
-    const backup = `${file}.before-v${latest + 1}.db`;
+    const baseline = `${file}.before-v${latest + 1}.db`;
+    const backup = existsSync(baseline)
+      ? `${baseline}.${randomUUID()}`
+      : baseline;
     db.prepare("VACUUM INTO ?").run(backup);
     chmodSync(backup, 0o600);
     const snapshot = new DatabaseSync(backup, { readOnly: true });

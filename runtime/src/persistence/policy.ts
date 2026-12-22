@@ -126,6 +126,53 @@ export class Policy {
       .get(taskId);
   }
 
+  currentPlanSequence(
+    taskId: string,
+    revision: string,
+    candidate: string,
+  ): number | undefined {
+    const row = this.plan(taskId);
+    return row?.revision === revision && row.candidate === candidate
+      ? Number(row.sequence)
+      : undefined;
+  }
+
+  currentPlan(taskId: string, revision: string): ReviewPlan | undefined {
+    const row = this.plan(taskId);
+    if (!row || row.revision !== revision) return;
+    return {
+      taskId,
+      revision,
+      candidate: String(row.candidate),
+      author: String(row.author),
+      ...(row.accepting_lead
+        ? { acceptingLead: String(row.accepting_lead) }
+        : {}),
+      source: String(row.source),
+      reason: String(row.reason),
+      authorityEvidence: String(row.authority_evidence),
+      obligations: JSON.parse(
+        String(row.required_reviews),
+      ) as ReviewPlan["obligations"],
+    };
+  }
+
+  reviewsPassed(taskId: string, revision: string, candidate: string): boolean {
+    const row = this.plan(taskId);
+    if (!row || row.revision !== revision || row.candidate !== candidate)
+      return false;
+    return (
+      JSON.parse(String(row.required_reviews)) as ReviewPlan["obligations"]
+    ).every(
+      (o) =>
+        this.db
+          .prepare(
+            "SELECT verdict FROM policy_reviews WHERE plan_sequence=? AND obligation=? ORDER BY sequence DESC LIMIT 1",
+          )
+          .get(row.sequence!, o.id)?.verdict === "pass",
+    );
+  }
+
   recordPlan(plan: ReviewPlan): void {
     text(
       plan.taskId,
@@ -137,6 +184,31 @@ export class Policy {
       plan.authorityEvidence,
     );
     if (plan.acceptingLead !== undefined) text(plan.acceptingLead);
+    const taskAuthor = this.db
+      .prepare(
+        "SELECT json_extract(contract,'$.author') AS author FROM task_contracts WHERE task_id=? AND revision=?",
+      )
+      .get(plan.taskId, plan.revision);
+    if (taskAuthor && taskAuthor.author !== plan.author)
+      throw new Error("Review plan author mismatch");
+    const prior = this.plan(plan.taskId);
+    if (prior && prior.revision === plan.revision)
+      throw new Error("Review plan changes require a new revision");
+    if (prior && taskAuthor) {
+      const approval = this.db
+        .prepare(
+          `SELECT 1 FROM approvals WHERE task_id=? AND action='review.plan.change'
+        AND scope=? AND revision=? AND revoked_at IS NULL AND actor_identity=?`,
+        )
+        .get(
+          plan.taskId,
+          plan.candidate,
+          plan.revision,
+          plan.authorityEvidence,
+        );
+      if (!approval)
+        throw new Error("Review plan change requires recorded authority");
+    }
     const ids = new Set<string>();
     for (const obligation of plan.obligations) {
       text(obligation.id);
@@ -202,6 +274,13 @@ export class Policy {
         VALUES(?,?,?,?,?,?)`,
         )
         .run(plan.sequence!, obligationId, actor, verdict, evidence, now());
+      if (verdict === "fail")
+        this.db
+          .prepare(
+            `UPDATE task_acceptance SET invalidated=1
+        WHERE plan_sequence=? AND stage IN ('technical_accepted','human_accepted')`,
+          )
+          .run(plan.sequence!);
     });
   }
 
@@ -223,17 +302,38 @@ export class Policy {
   }
 
   /** Read-only activation boundary; never admits a command or resumes a stopped scope. */
-  assertOmpActivation(scope: GrantScope, revision: string, terminal: string, incarnation: string, runEvidence: string): void {
+  assertOmpActivation(
+    scope: GrantScope,
+    revision: string,
+    terminal: string,
+    incarnation: string,
+    runEvidence: string,
+  ): void {
     this.assertHealthy();
     const grant = this.matchingGrant(scope);
     const plan = this.plan(scope.taskId);
-    if (scope.action !== "pane.adopt" || !grant || grant.revoked_at !== null ||
-        grant.task_revision !== revision || grant.terminal !== terminal || grant.incarnation !== incarnation ||
-        grant.run_evidence !== runEvidence || String(grant.expires_at) <= now() ||
-        plan?.revision !== scope.planRevision || plan.candidate !== scope.candidate ||
-        this.latestStop(scope.taskId, scope.resource) || this.hasPendingStop(scope.resource) ||
-        this.db.prepare("SELECT max(sequence) AS sequence FROM policy_grants WHERE id=?").get(scope.id)?.sequence !== grant.sequence ||
-        !this.db.prepare("SELECT 1 FROM tasks WHERE id=? AND brief_revision=?").get(scope.taskId, revision)) {
+    if (
+      scope.action !== "pane.adopt" ||
+      !grant ||
+      grant.revoked_at !== null ||
+      grant.task_revision !== revision ||
+      grant.terminal !== terminal ||
+      grant.incarnation !== incarnation ||
+      grant.run_evidence !== runEvidence ||
+      String(grant.expires_at) <= now() ||
+      plan?.revision !== scope.planRevision ||
+      plan.candidate !== scope.candidate ||
+      this.latestStop(scope.taskId, scope.resource) ||
+      this.hasPendingStop(scope.resource) ||
+      this.db
+        .prepare(
+          "SELECT max(sequence) AS sequence FROM policy_grants WHERE id=?",
+        )
+        .get(scope.id)?.sequence !== grant.sequence ||
+      !this.db
+        .prepare("SELECT 1 FROM tasks WHERE id=? AND brief_revision=?")
+        .get(scope.taskId, revision)
+    ) {
       throw new Error("OMP activation grant is not current for this target");
     }
   }

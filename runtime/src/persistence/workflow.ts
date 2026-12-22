@@ -1,0 +1,541 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { Policy } from "./policy.js";
+
+const required = (value: string): string => {
+  if (!value?.trim()) throw new Error("Nonempty workflow field required");
+  return value;
+};
+const stamp = () => new Date().toISOString();
+
+export interface TaskContract {
+  task: string;
+  workflow: string;
+  room: string;
+  revision: string;
+  objective: string;
+  scope: string;
+  constraints: string;
+  dependencies: readonly string[];
+  artifacts: readonly string[];
+  acceptance: string;
+  completion: string;
+  capabilities: readonly string[];
+  retryLimit: number;
+  author: string;
+  source: string;
+}
+export type Stage =
+  | "turn_ended"
+  | "result_received"
+  | "artifact_verified"
+  | "technical_accepted"
+  | "human_accepted";
+export interface ContextFact {
+  source:
+    | "intent"
+    | "inventory"
+    | "execution"
+    | "ownership"
+    | "capability"
+    | "result"
+    | "policy";
+  key: string;
+  value: string;
+  task?: string;
+  repository?: string;
+  observedAt: string;
+}
+
+/** Select explicitly scoped facts, newest first; budgets apply to serialized payload. */
+export function buildContext(input: {
+  task: string;
+  repository: string;
+  intent: string;
+  facts: readonly ContextFact[];
+  maxBytes: number;
+  maxFacts: number;
+}): { intent: string; facts: ContextFact[]; omitted: number } {
+  required(input.task);
+  required(input.repository);
+  required(input.intent);
+  if (
+    !Number.isSafeInteger(input.maxBytes) ||
+    input.maxBytes < 128 ||
+    !Number.isSafeInteger(input.maxFacts) ||
+    input.maxFacts < 0
+  )
+    throw new Error("Invalid context bounds");
+  const selected: ContextFact[] = [];
+  const eligible = input.facts.filter(
+    (f) =>
+      (f.task === input.task || f.repository === input.repository) &&
+      (!f.task || f.task === input.task) &&
+      (!f.repository || f.repository === input.repository) &&
+      Object.values(f).every((v) => typeof v === "string" && v.length > 0),
+  );
+  const priority: Record<ContextFact["source"], number> = {
+    intent: 0,
+    policy: 1,
+    ownership: 2,
+    capability: 3,
+    result: 4,
+    execution: 5,
+    inventory: 6,
+  };
+  eligible.sort(
+    (a, b) =>
+      priority[a.source] - priority[b.source] ||
+      b.observedAt.localeCompare(a.observedAt) ||
+      a.key.localeCompare(b.key),
+  );
+  const baseline = JSON.stringify({
+    intent: input.intent,
+    facts: [],
+    omitted: input.facts.length,
+  });
+  if (Buffer.byteLength(baseline) > input.maxBytes)
+    throw new Error("Intent exceeds context budget");
+  for (const fact of eligible) {
+    if (selected.length === input.maxFacts) break;
+    const candidate = [...selected, fact];
+    if (
+      Buffer.byteLength(
+        JSON.stringify({
+          intent: input.intent,
+          facts: candidate,
+          omitted: input.facts.length,
+        }),
+      ) <= input.maxBytes
+    )
+      selected.push(fact);
+  }
+  return {
+    intent: input.intent,
+    facts: selected,
+    omitted: input.facts.length - selected.length,
+  };
+}
+
+export class WorkflowEngine {
+  constructor(
+    private readonly db: DatabaseSync,
+    private readonly policy: Policy,
+  ) {}
+
+  private transaction<T>(fn: () => T): T {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      this.db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private validate(contract: TaskContract): void {
+    for (const key of [
+      "task",
+      "workflow",
+      "room",
+      "revision",
+      "objective",
+      "scope",
+      "constraints",
+      "acceptance",
+      "completion",
+      "author",
+      "source",
+    ] as const)
+      required(contract[key]);
+    for (const value of [
+      ...contract.dependencies,
+      ...contract.artifacts,
+      ...contract.capabilities,
+    ])
+      required(value);
+    if (!Number.isSafeInteger(contract.retryLimit) || contract.retryLimit < 0)
+      throw new Error("Invalid retry limit");
+    if (
+      new Set(contract.dependencies).size !== contract.dependencies.length ||
+      contract.dependencies.includes(contract.task)
+    )
+      throw new Error("Invalid dependencies");
+  }
+
+  register(contract: TaskContract): void {
+    this.validate(contract);
+    this.transaction(() => {
+      this.db
+        .prepare("INSERT OR IGNORE INTO workflows(id,state) VALUES(?,'active')")
+        .run(contract.workflow);
+      for (const id of contract.dependencies) {
+        const row = this.db
+          .prepare("SELECT workflow_id FROM tasks WHERE id=?")
+          .get(id);
+        if (!row || row.workflow_id !== contract.workflow)
+          throw new Error(
+            "Dependency must be a registered task in the workflow",
+          );
+      }
+      this.db
+        .prepare(
+          "INSERT INTO tasks(id,workflow_id,state,brief_revision) VALUES(?,?,'created',?)",
+        )
+        .run(contract.task, contract.workflow, contract.revision);
+      this.db
+        .prepare(
+          "INSERT INTO rooms(id,task_id,lifecycle) VALUES(?,?,'created')",
+        )
+        .run(contract.room, contract.task);
+      this.db
+        .prepare(
+          "INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)",
+        )
+        .run(
+          contract.task,
+          contract.revision,
+          JSON.stringify(contract),
+          stamp(),
+        );
+      for (const id of contract.dependencies)
+        this.db
+          .prepare("INSERT INTO task_edges(task_id,depends_on) VALUES(?,?)")
+          .run(contract.task, id);
+      this.checkpoint(
+        contract.task,
+        contract.revision,
+        "registered",
+        contract.source,
+      );
+    });
+  }
+
+  private checkpoint(
+    task: string,
+    revision: string,
+    state: string,
+    evidence: string,
+  ): void {
+    this.db
+      .prepare(
+        "INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)",
+      )
+      .run(task, revision, state, evidence, stamp());
+  }
+
+  revise(
+    task: string,
+    revision: string,
+    contract: TaskContract,
+    reason: string,
+    authority: string,
+  ): void {
+    required(reason);
+    required(authority);
+    if (contract.task !== task || contract.revision !== revision)
+      throw new Error("Revision identity mismatch");
+    this.validate(contract);
+    this.transaction(() => {
+      const current = this.current(task);
+      if (current.revision === revision)
+        throw new Error("Revision must change");
+      if (
+        contract.workflow !== current.workflow ||
+        contract.room !== current.room ||
+        contract.author !== current.author
+      )
+        throw new Error("Revision cannot change task identity or author");
+      if (contract.dependencies.join("\0") !== current.dependencies.join("\0"))
+        throw new Error("Dependencies require new DAG registration");
+      this.db
+        .prepare("UPDATE tasks SET brief_revision=? WHERE id=?")
+        .run(revision, task);
+      this.db
+        .prepare(
+          "INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)",
+        )
+        .run(task, revision, JSON.stringify(contract), stamp());
+      this.checkpoint(task, revision, "revised", `${reason}: ${authority}`);
+    });
+  }
+
+  current(task: string): TaskContract {
+    const row = this.db
+      .prepare(
+        `SELECT c.contract FROM task_contracts c JOIN tasks t ON t.id=c.task_id
+      AND t.brief_revision=c.revision WHERE c.task_id=?`,
+      )
+      .get(task);
+    if (!row) throw new Error("Unknown workflow task");
+    return JSON.parse(String(row.contract)) as TaskContract;
+  }
+
+  acknowledge(
+    task: string,
+    revision: string,
+    actor: string,
+    evidence: string,
+  ): void {
+    required(actor);
+    required(evidence);
+    if (this.current(task).revision !== revision)
+      throw new Error("Stale acknowledgment");
+    this.db
+      .prepare(
+        "INSERT INTO task_acknowledgments(task_id,revision,actor,evidence,created_at) VALUES(?,?,?,?,?)",
+      )
+      .run(task, revision, actor, evidence, stamp());
+  }
+
+  ready(task: string, actor: string, capabilities: readonly string[]): boolean {
+    const c = this.current(task);
+    const ack = this.db
+      .prepare(
+        "SELECT 1 FROM task_acknowledgments WHERE task_id=? AND revision=? AND actor=?",
+      )
+      .get(task, c.revision, actor);
+    const deps = this.db
+      .prepare(
+        `SELECT 1 FROM task_edges e WHERE e.task_id=? AND NOT EXISTS
+      (SELECT 1 FROM task_acceptance a JOIN tasks t ON t.id=a.task_id AND t.brief_revision=a.revision
+       JOIN policy_plans p ON p.task_id=t.id AND p.revision=t.brief_revision AND p.candidate=a.candidate
+       AND p.sequence=(SELECT max(sequence) FROM policy_plans WHERE task_id=t.id)
+       WHERE a.task_id=e.depends_on AND a.stage='technical_accepted' AND a.plan_sequence=p.sequence AND a.invalidated=0) LIMIT 1`,
+      )
+      .get(task);
+    return (
+      !!ack &&
+      !deps &&
+      c.capabilities.every((cap) => capabilities.includes(cap)) &&
+      !!this.policy.currentPlan(c.task, c.revision)
+    );
+  }
+
+  record(
+    task: string,
+    revision: string,
+    stage: Stage,
+    actor: string,
+    evidence: string,
+    candidate: string,
+  ): void {
+    required(actor);
+    required(evidence);
+    required(candidate);
+    const c = this.current(task);
+    if (c.revision !== revision) throw new Error("Stale acceptance revision");
+    const plan = this.policy.currentPlan(task, revision);
+    if (plan?.candidate !== candidate)
+      throw new Error("Candidate/review plan mismatch");
+    const planSequence = this.policy.currentPlanSequence(
+      task,
+      revision,
+      candidate,
+    );
+    if (stage === "technical_accepted") {
+      if (
+        !plan ||
+        (plan.acceptingLead
+          ? plan.acceptingLead !== actor
+          : actor !== c.author) ||
+        !this.policy.reviewsPassed(task, revision, candidate)
+      )
+        throw new Error("Required review or accepting Lead missing");
+    }
+    if (stage === "human_accepted") {
+      const approval = this.db
+        .prepare(
+          `SELECT 1 FROM approvals WHERE task_id=? AND actor_identity=?
+        AND action='task.accept' AND scope=? AND revision=? AND revoked_at IS NULL`,
+        )
+        .get(task, actor, candidate, revision);
+      if (!approval)
+        throw new Error("Authenticated Human acceptance approval required");
+    }
+    const prior: Partial<Record<Stage, Stage>> = {
+      result_received: "turn_ended",
+      artifact_verified: "result_received",
+      technical_accepted: "artifact_verified",
+      human_accepted: "technical_accepted",
+    };
+    this.transaction(() => {
+      const currentPlan = this.policy.currentPlan(task, revision);
+      if (
+        currentPlan?.candidate !== candidate ||
+        this.policy.currentPlanSequence(task, revision, candidate) !==
+          planSequence
+      )
+        throw new Error("Review plan changed during acceptance");
+      if (
+        stage === "technical_accepted" &&
+        !this.policy.reviewsPassed(task, revision, candidate)
+      )
+        throw new Error("Review verdict changed during acceptance");
+      const previous = prior[stage];
+      if (
+        stage === "technical_accepted" &&
+        this.db
+          .prepare(
+            `SELECT 1 FROM task_edges e WHERE e.task_id=? AND NOT EXISTS
+        (SELECT 1 FROM task_acceptance a JOIN tasks t ON t.id=a.task_id AND t.brief_revision=a.revision
+         JOIN policy_plans p ON p.task_id=t.id AND p.revision=t.brief_revision AND p.candidate=a.candidate
+         AND p.sequence=(SELECT max(sequence) FROM policy_plans WHERE task_id=t.id)
+         WHERE a.task_id=e.depends_on AND a.stage='technical_accepted' AND a.plan_sequence=p.sequence AND a.invalidated=0) LIMIT 1`,
+          )
+          .get(task)
+      )
+        throw new Error("Dependencies unaccepted");
+      if (
+        previous &&
+        !this.db
+          .prepare(
+            "SELECT 1 FROM task_acceptance WHERE task_id=? AND revision=? AND candidate=? AND stage=? AND plan_sequence IS ? AND invalidated=0",
+          )
+          .get(task, revision, candidate, previous, planSequence ?? null)
+      )
+        throw new Error(`Missing ${previous} evidence`);
+      this.db
+        .prepare(
+          "INSERT INTO task_acceptance(task_id,revision,candidate,stage,actor,evidence,created_at,plan_sequence) VALUES(?,?,?,?,?,?,?,?)",
+        )
+        .run(
+          task,
+          revision,
+          candidate,
+          stage,
+          actor,
+          evidence,
+          stamp(),
+          planSequence ?? null,
+        );
+      this.checkpoint(task, revision, stage, evidence);
+    });
+  }
+
+  retry(
+    task: string,
+    revision: string,
+    outcome: "known_unsent" | "failed",
+    evidence: string,
+  ): number {
+    required(evidence);
+    return this.transaction(() => {
+      const c = this.current(task);
+      if (
+        c.revision !== revision ||
+        !["known_unsent", "failed"].includes(outcome)
+      )
+        throw new Error("Uncertain or stale work cannot be retried");
+      const count = Number(
+        this.db
+          .prepare(
+            "SELECT count(*) AS count FROM task_progress WHERE task_id=? AND revision=? AND state='retry_authorized'",
+          )
+          .get(task, revision)!.count,
+      );
+      if (count >= c.retryLimit) throw new Error("Retry budget exhausted");
+      if (
+        this.db
+          .prepare(
+            `SELECT 1 FROM commands c LEFT JOIN command_records r ON r.command_id=c.id
+        WHERE c.room_id=? AND (c.state NOT IN ('completed','failed') OR r.delivery='uncertain') LIMIT 1`,
+          )
+          .get(c.room)
+      )
+        throw new Error("Unresolved execution prevents retry");
+      this.checkpoint(
+        task,
+        revision,
+        "retry_authorized",
+        `${outcome}: ${evidence}`,
+      );
+      return count + 1;
+    });
+  }
+
+  adjudicate(
+    task: string,
+    revision: string,
+    actor: string,
+    decision: string,
+    evidence: string,
+  ): void {
+    required(actor);
+    required(decision);
+    required(evidence);
+    this.transaction(() => {
+      const c = this.current(task);
+      const plan = this.policy.currentPlan(task, revision);
+      if (
+        c.revision !== revision ||
+        !plan?.acceptingLead ||
+        plan.acceptingLead !== actor
+      )
+        throw new Error("Named accepting Lead required for adjudication");
+      // Audit the decision without manufacturing a Peer pass or erasing dissent.
+      this.checkpoint(
+        task,
+        revision,
+        "adjudication",
+        JSON.stringify({ actor, decision, evidence }),
+      );
+    });
+  }
+
+  status(task: string): {
+    revision: string;
+    stages: Stage[];
+    blockers: string[];
+  } {
+    const c = this.current(task);
+    const plan = this.policy.currentPlan(task, c.revision);
+    const planSequence = plan
+      ? this.policy.currentPlanSequence(task, c.revision, plan.candidate)
+      : undefined;
+    const rows = this.db
+      .prepare(
+        "SELECT stage FROM task_acceptance WHERE task_id=? AND revision=? AND plan_sequence IS ? AND invalidated=0 ORDER BY sequence",
+      )
+      .all(task, c.revision, planSequence ?? null);
+    const blockers: string[] = [];
+    if (!plan) blockers.push("review plan missing");
+    if (
+      this.db
+        .prepare(
+          `SELECT 1 FROM task_edges e WHERE e.task_id=? AND NOT EXISTS
+      (SELECT 1 FROM task_acceptance a JOIN tasks t ON t.id=a.task_id AND t.brief_revision=a.revision
+       JOIN policy_plans p ON p.task_id=t.id AND p.revision=t.brief_revision AND p.candidate=a.candidate
+       AND p.sequence=(SELECT max(sequence) FROM policy_plans WHERE task_id=t.id)
+       WHERE a.task_id=e.depends_on AND a.stage='technical_accepted' AND a.plan_sequence=p.sequence AND a.invalidated=0) LIMIT 1`,
+        )
+        .get(task)
+    )
+      blockers.push("dependencies unaccepted");
+    return {
+      revision: c.revision,
+      stages: rows.map((r) => String(r.stage) as Stage),
+      blockers,
+    };
+  }
+}
+
+export const WORKFLOW_ENGINE_SCHEMA = `
+CREATE TABLE task_contracts (task_id TEXT NOT NULL REFERENCES tasks(id), revision TEXT NOT NULL,
+ contract TEXT NOT NULL CHECK(json_valid(contract)), created_at TEXT NOT NULL, PRIMARY KEY(task_id,revision)) STRICT;
+CREATE TABLE task_edges (task_id TEXT NOT NULL REFERENCES tasks(id), depends_on TEXT NOT NULL REFERENCES tasks(id),
+ PRIMARY KEY(task_id,depends_on), CHECK(task_id<>depends_on)) STRICT;
+CREATE TABLE task_progress (sequence INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL REFERENCES tasks(id),
+ revision TEXT NOT NULL, state TEXT NOT NULL, evidence TEXT NOT NULL, created_at TEXT NOT NULL) STRICT;
+CREATE TABLE task_acknowledgments (task_id TEXT NOT NULL, revision TEXT NOT NULL, actor TEXT NOT NULL,
+ evidence TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(task_id,revision,actor),
+ FOREIGN KEY(task_id,revision) REFERENCES task_contracts(task_id,revision)) STRICT;
+CREATE TABLE task_acceptance (sequence INTEGER PRIMARY KEY AUTOINCREMENT, task_id TEXT NOT NULL,
+ revision TEXT NOT NULL, candidate TEXT NOT NULL, stage TEXT NOT NULL CHECK(stage IN
+ ('turn_ended','result_received','artifact_verified','technical_accepted','human_accepted')),
+ actor TEXT NOT NULL, evidence TEXT NOT NULL, created_at TEXT NOT NULL,
+ plan_sequence INTEGER REFERENCES policy_plans(sequence),
+ invalidated INTEGER NOT NULL DEFAULT 0 CHECK(invalidated IN(0,1)),
+ UNIQUE(task_id,revision,candidate,stage), FOREIGN KEY(task_id,revision) REFERENCES task_contracts(task_id,revision)) STRICT;
+`;

@@ -1,6 +1,6 @@
 # KZ-21 — Durable DAG, bounded context và evidence acceptance
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: implemented candidate r1; scoped checks PASS, independent static Peer review completed; chưa Human accepted, chưa full provider-swap runtime accepted.
 - Milestone: M6.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §8.2–8.3; §10; delegation.md.
 - Dependencies: [KZ-12](12-m3-command-ledger.md), [KZ-13](13-m3-policy-stop-revocation.md), [KZ-14](14-m3-resources-worktrees.md), [KZ-16](16-m5-omp-bridge.md), [KZ-17](17-m5-claude-bridge.md), [KZ-18](18-m5-codex-bridge.md), [KZ-20](20-m6-room-coordination.md)
@@ -18,6 +18,14 @@ Workflow engine/context builder; revision acknowledgment và acceptance records.
 ## Acceptance
 
 Turn ended/result received/artifact verified/technical accepted/Human accepted tách biệt; author không thay independent reviewer; standalone không bịa Peer/Lead acceptance; full provider swap acceptance chờ recovery contracts liên quan ở 19.
+
+## Candidate evidence — r1 (2026-12-22)
+
+- Candidate: working tree `master` at base `2583de159e8ba82f79e59b77a08ad4ef3dea66e3`; scope `runtime/src/persistence/workflow.ts`, integration in `journal.ts`/`migrations.ts`/`policy.ts`, scoped tests and migration fixture. Existing unrelated change to `tasks/19-m4b-provider-recovery.md` preserved. Authorized Main-checkout exception in verification policy applies.
+- Durable task contracts, registered room, dependency edges, revision-specific acknowledgments, progress and acceptance records; context selection requires explicit task/repository relevance and enforces encoded byte/fact budgets. Capability + dependencies + acknowledgment + current review plan gate `ready`; no provider-name branch or control/launch route added.
+- Evidence levels remain distinct: turn ended → result → artifact → technical acceptance → Human acceptance. Independent reviewer identity is checked against registered author; Lead identity, when named, is checked against actual plan. Standalone plan does not invent a Lead. Human acceptance requires separately recorded actor/scope/revision approval; no actual Human acceptance recorded. Review-plan change requires new revision and recorded authority. Failed review invalidates existing technical/Human acceptance and dependent DAG readiness.
+- Checks executed after final code edit: `cd runtime && npm run typecheck` PASS; `npx vitest run test/workflow-engine.test.ts test/policy.test.ts test/rooms.test.ts test/migration-backup.test.ts` PASS (19 tests). Independent read-only Peer via Herdr terminal `t1z6` reported six static findings; fixes covered author binding, candidate/review invalidation, review-plan revision/authority, standalone acceptance, scoped context and interrupted migration backup retry. Additional tests cover bounded retry, dissent and room completion. Peer findings were review evidence, not acceptance; post-fix independent rereview not recorded.
+- Limits: no live provider execution, swap/recovery proof (KZ-19), external dispatch or Human approval performed. In-memory `buildContext` consumes caller-provided facts; its source provenance/freshness must be established by callers, not inferred from text. Review-plan authority is a recorded approval, not inferred from the plan's evidence string. Changes to candidate, review verdict, brief revision, source policy, migration history or provider capability invalidate affected checks and require renewed evidence. Technical acceptance and Human acceptance remain separate decisions.
 
 ## Evidence và authority gate
 
