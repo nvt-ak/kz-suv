@@ -13,6 +13,7 @@ import { ResourceRegistry } from "./resources.js";
 import { RoomRegistry } from "./rooms.js";
 import { WorkflowEngine } from "./workflow.js";
 import { UsageLedger } from "./usage.js";
+import { TimeHealthLedger } from "./time-health.js";
 import { WorkflowRecovery } from "./recovery.js";
 import { TransportRecovery } from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
@@ -63,6 +64,7 @@ export class Journal {
   readonly rooms: RoomRegistry;
   readonly workflow: WorkflowEngine;
   readonly usage: UsageLedger;
+  readonly timeHealth: TimeHealthLedger;
   readonly canonical = new CanonicalRegistry(this);
   readonly recovery: WorkflowRecovery;
   private readonly transports = new Set<TransportRecovery>();
@@ -81,6 +83,7 @@ export class Journal {
       this.assertDurability();
       migrate(this.db, options.file);
       this.usage = new UsageLedger(this.db);
+      this.timeHealth = new TimeHealthLedger(this.db);
       this.policy = new Policy(this.db, realpathSync(options.file));
       this.ownership = new Ownership(this.db, this.policy);
       this.commands = new CommandLedger(this.db, this.policy);

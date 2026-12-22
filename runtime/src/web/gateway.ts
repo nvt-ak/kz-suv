@@ -206,6 +206,18 @@ export class WebGateway {
         if (cookie) this.sessions.delete(cookie);
         return this.send(res, 401, { error: "UNAUTHORIZED" });
       }
+      if (method === "GET" && req.url.startsWith("/v1/tasks/") && req.url.endsWith("/time-health")) {
+        const task = req.url.slice("/v1/tasks/".length, -"/time-health".length);
+        if (!task || !/^[A-Za-z0-9._-]{1,128}$/.test(task))
+          return this.send(res, 400, { error: "INVALID_TASK" });
+        try {
+          return this.send(res, 200, this.journal.timeHealth.project(task, new Date().toISOString()));
+        } catch (error) {
+          if (error instanceof Error && error.message === "Unknown task")
+            return this.send(res, 404, { error: "NOT_FOUND" });
+          throw error;
+        }
+      }
       if (method === "POST" && req.url === "/v1/logout") {
         if (
           req.headers.origin !== origin ||

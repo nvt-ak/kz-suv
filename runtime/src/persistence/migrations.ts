@@ -14,6 +14,7 @@ import { RECOVERY_SCHEMA } from "./recovery.js";
 import { ROOM_COORDINATION_SCHEMA } from "./rooms.js";
 import { WORKFLOW_ENGINE_SCHEMA } from "./workflow.js";
 import { USAGE_SCHEMA } from "./usage.js";
+import { TIME_HEALTH_SCHEMA } from "./time-health.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -70,6 +71,7 @@ const MIGRATIONS = [
     disposition TEXT NOT NULL, reconciled_at TEXT
   ) STRICT;`,
   USAGE_SCHEMA,
+  TIME_HEALTH_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */
