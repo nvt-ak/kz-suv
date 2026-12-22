@@ -1,8 +1,8 @@
-import { createWriteStream, type WriteStream } from 'node:fs';
-import { finished } from 'node:stream/promises';
-import pino, { type DestinationStream, type Logger } from 'pino';
-import type { LogLevel } from '../config/schema.js';
-import { redactLogLine, redactValue } from './redact.js';
+import { createWriteStream, type WriteStream } from "node:fs";
+import { finished } from "node:stream/promises";
+import pino, { type DestinationStream, type Logger } from "pino";
+import type { LogLevel } from "../config/schema.js";
+import { redactLogLine, redactValue } from "./redact.js";
 
 export interface LoggerOptions {
   readonly level: LogLevel;
@@ -32,7 +32,11 @@ class RedactingDestination implements DestinationStream {
   private readonly extraKeys: readonly string[];
   private readonly onError: (error: Error) => void;
 
-  constructor(inner: DestinationStream, extraKeys: readonly string[], onError: (error: Error) => void) {
+  constructor(
+    inner: DestinationStream,
+    extraKeys: readonly string[],
+    onError: (error: Error) => void,
+  ) {
     this.inner = inner;
     this.extraKeys = extraKeys;
     this.onError = onError;
@@ -55,20 +59,27 @@ export function createLogger(options: LoggerOptions): RuntimeLogger {
     if (sinkError) return;
     sinkError = error;
     // Never echo sink error text: it can contain operator paths or credentials.
-    process.stderr.write('kz-suv-runtime: log sink failed; stopping daemon\n');
+    process.stderr.write("kz-suv: log sink failed; stopping daemon\n");
     failed.resolve(error);
   };
   const ownedFile: WriteStream | null = options.destination
     ? null
-    : createWriteStream(options.file ?? '/dev/null', { flags: 'a', mode: 0o600 });
-  ownedFile?.on('error', onError);
-  const sink = new RedactingDestination(options.destination ?? ownedFile!, extraKeys, onError);
+    : createWriteStream(options.file ?? "/dev/null", {
+        flags: "a",
+        mode: 0o600,
+      });
+  ownedFile?.on("error", onError);
+  const sink = new RedactingDestination(
+    options.destination ?? ownedFile!,
+    extraKeys,
+    onError,
+  );
   let closePromise: Promise<void> | null = null;
 
   const pinoLogger = pino(
     {
       level: options.level,
-      base: { component: 'kz-suv-runtime', ...(options.base ?? {}) },
+      base: { component: "kz-suv", ...(options.base ?? {}) },
       timestamp: pino.stdTimeFunctions.isoTime,
       formatters: {
         level: (label) => ({ level: label }),
@@ -81,30 +92,50 @@ export function createLogger(options: LoggerOptions): RuntimeLogger {
     pino: logger,
     failure: failed.promise,
     info(bindings, message) {
-      if (typeof bindings === 'string') logger.info(redactValue(bindings));
-      else logger.info(redactValue(bindings), message === undefined ? undefined : redactTextValue(message));
+      if (typeof bindings === "string") logger.info(redactValue(bindings));
+      else
+        logger.info(
+          redactValue(bindings),
+          message === undefined ? undefined : redactTextValue(message),
+        );
     },
     warn(bindings, message) {
-      if (typeof bindings === 'string') logger.warn(redactTextValue(bindings));
-      else logger.warn(redactValue(bindings), message === undefined ? undefined : redactTextValue(message));
+      if (typeof bindings === "string") logger.warn(redactTextValue(bindings));
+      else
+        logger.warn(
+          redactValue(bindings),
+          message === undefined ? undefined : redactTextValue(message),
+        );
     },
     error(bindings, message) {
-      if (typeof bindings === 'string') logger.error(redactTextValue(bindings));
-      else logger.error(redactValue(bindings), message === undefined ? undefined : redactTextValue(message));
+      if (typeof bindings === "string") logger.error(redactTextValue(bindings));
+      else
+        logger.error(
+          redactValue(bindings),
+          message === undefined ? undefined : redactTextValue(message),
+        );
     },
     debug(bindings, message) {
-      if (typeof bindings === 'string') logger.debug(redactTextValue(bindings));
-      else logger.debug(redactValue(bindings), message === undefined ? undefined : redactTextValue(message));
+      if (typeof bindings === "string") logger.debug(redactTextValue(bindings));
+      else
+        logger.debug(
+          redactValue(bindings),
+          message === undefined ? undefined : redactTextValue(message),
+        );
     },
     child(bindings) {
-      return wrap(logger.child(redactValue(bindings) as Record<string, unknown>));
+      return wrap(
+        logger.child(redactValue(bindings) as Record<string, unknown>),
+      );
     },
     async flush() {
       if (sinkError) throw sinkError;
       pinoLogger.flush();
       if (ownedFile) {
         const barrier = Promise.withResolvers<void>();
-        ownedFile.write('', (error) => error ? barrier.reject(error) : barrier.resolve());
+        ownedFile.write("", (error) =>
+          error ? barrier.reject(error) : barrier.resolve(),
+        );
         await barrier.promise;
       }
       if (sinkError) throw sinkError;

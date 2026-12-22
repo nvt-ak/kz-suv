@@ -1,5 +1,5 @@
 {
-  "name": "kz-suv-runtime",
+  "name": "kz-suv",
   "version": "0.1.0",
   "private": true,
   "description": "kz-suv daemon lifecycle bootstrap (KZ-05): start/status/stop/config/logs",
@@ -8,14 +8,17 @@
     "node": "24.15.0"
   },
   "bin": {
-    "kz-suv-runtime": "./dist/cli.js"
+    "kz-suv": "./dist/cli.js"
   },
   "files": [
     "dist"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && cp src/web/dashboard.html src/web/dashboard.css src/web/dashboard.js dist/web/",
-    "start": "node dist/cli.js",
+    "start": "node dist/cli.js start",
+    "stop": "node dist/cli.js stop",
+    "status": "node dist/cli.js status",
+    "logs": "node dist/cli.js logs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "pretest": "npm run build",
     "test": "vitest run"
@@ -25,7 +28,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.7.0",
+    "@types/node": "^24.19.5",
     "typescript": "^5.9.3",
     "vitest": "^3.2.7"
   }

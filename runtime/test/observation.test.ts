@@ -15,6 +15,49 @@ import {
   HerdrObserver,
 } from "../src/observation/herdr.js";
 import { observeProcess } from "../src/observation/process.js";
+import type { Notice, ReadConnection } from "../src/observation/core.js";
+
+function controlledObserver() {
+  let listener: (notice: Notice) => void = () => {};
+  let subscriptions = 0;
+  let failNext = false;
+  let interruptDocument = false;
+  let titleFlood = false;
+  let nextSequence = 0;
+  const connection: ReadConnection = {
+    listen(fn) { listener = fn; return () => {}; },
+    close() {},
+    async request(method) {
+      if (method === "hello") return { generation: 1, version: "test", core: { id: "controlled-core" }, methods: ["events.subscribe", "doc.get"], features: [] };
+      if (method === "events.subscribe") {
+        subscriptions++;
+        if (failNext) { failNext = false; throw new Error("temporary subscription failure"); }
+        nextSequence = Math.max(nextSequence, subscriptions);
+        return { seq: nextSequence, terminals: [{ address: "t1", state: "live" }] };
+      }
+      if (method === "doc.get") {
+        if (titleFlood) {
+          for (let i = 0; i < 12; i++) listener({ method: "event", params: { seq: ++nextSequence, type: "title", terminal: "t1" } });
+        }
+        if (interruptDocument) {
+          interruptDocument = false;
+          listener({ method: "event", params: { seq: ++nextSequence, type: "terminal.updated" } });
+        }
+        return { version: 3, value: { spaces: [] } };
+      }
+      throw new Error("unexpected method");
+    },
+  };
+  observer = new HerdrObserver(connection, registry, { machineId: "controlled", appSchema: APP_SCHEMA, evidence: ["test source"] });
+  return {
+    observer,
+    count: () => subscriptions,
+    failSubscription: () => { failNext = true; },
+    interrupt: () => { interruptDocument = true; },
+    floodTitles: () => { titleFlood = true; },
+    notify: (params: { seq: number; type: string; terminal?: string }) => listener({ method: "event", params }),
+  };
+}
 
 let dir: string;
 let journal: Journal;
@@ -161,6 +204,50 @@ async function eventually(predicate: () => boolean) {
   }
   expect(predicate()).toBe(true);
 }
+it("reconciles again when an event arrives during a document refresh without needing another notice", async () => {
+  const test = controlledObserver();
+  await test.observer.start();
+  test.interrupt();
+  await test.observer.refresh();
+  await eventually(() => test.observer.snapshot().reconciliation === "reconciled");
+  expect(test.count()).toBe(3);
+  expect(test.observer.snapshot().terminalHealth).toBe("healthy");
+});
+
+it("does not starve document reconciliation on contiguous title-only events", async () => {
+  const test = controlledObserver();
+  await test.observer.start();
+  test.floodTitles();
+  await test.observer.refresh();
+  expect(test.observer.snapshot().reconciliation).toBe("reconciled");
+  expect(test.observer.snapshot().documentGeneration).toBe(test.observer.snapshot().terminalGeneration);
+  expect(test.count()).toBe(2);
+});
+
+it("resyncs on a sequence gap or title for an unknown terminal", async () => {
+  const test = controlledObserver();
+  await test.observer.start();
+  test.notify({ seq: 3, type: "title", terminal: "t1" });
+  expect(test.observer.snapshot().reconciliation).toBe("pending");
+  expect(test.observer.targetGate("absent").allowed).toBe(false);
+  await eventually(() => test.observer.snapshot().reconciliation === "reconciled");
+  const count = test.count();
+  test.notify({ seq: 4, type: "title", terminal: "new-terminal" });
+  expect(test.observer.snapshot().reconciliation).toBe("pending");
+  await eventually(() => test.count() > count && test.observer.snapshot().reconciliation === "reconciled");
+});
+
+it("retries a transient subscription failure while the read connection remains connected", async () => {
+  const test = controlledObserver();
+  await test.observer.start();
+  test.failSubscription();
+  await test.observer.refresh();
+  expect(test.observer.status().connected).toBe(true);
+  await eventually(() => test.observer.snapshot().reconciliation === "reconciled");
+  expect(test.count()).toBe(3);
+  expect(test.observer.snapshot().terminalHealth).toBe("healthy");
+});
+
 it("subscribes before document reads, keeps sources independent and projects orphan/non-terminal inventory", async () => {
   const o = await start();
   expect(calls).toEqual(["hello", "hello", "events.subscribe", "doc.get"]);

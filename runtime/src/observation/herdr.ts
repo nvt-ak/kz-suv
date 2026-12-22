@@ -151,6 +151,8 @@ export class HerdrObserver {
   // Continuity evidence, independent of the currently usable projection.
   private lastAcceptedDocumentVersion: number | null = null;
   private refreshing: Promise<void> | null = null;
+  private subscriptionRetry: NodeJS.Timeout | undefined;
+  private subscriptionFailures = 0;
   private terminalIds = new Map<string, string>();
   constructor(
     private readonly connection: ReadConnection,
@@ -323,7 +325,14 @@ export class HerdrObserver {
     if (notice.method === "event") {
       const event = eventSchema.safeParse(notice.params);
       if (event.success && event.data.seq <= this.seq) return;
-      if (event.success) this.seq = event.data.seq;
+      if (event.success) {
+        const contiguous = event.data.seq === this.seq + 1;
+        this.seq = event.data.seq;
+        // A known terminal's title is display metadata, not topology or
+        // liveness. Do not let frequent cosmetic events starve reconciliation.
+        // A sequence gap or unknown terminal still requires full resync.
+        if (contiguous && event.data.type === "title" && event.data.terminal && this.terminalIds.has(event.data.terminal)) return;
+      }
     }
     // Unknown/new event types also invalidate; resubscribe provides the authoritative snapshot.
     this.invalidate();
@@ -397,6 +406,8 @@ export class HerdrObserver {
   }
   refresh(): Promise<void> {
     if (this.refreshing) return this.refreshing;
+    clearTimeout(this.subscriptionRetry);
+    this.subscriptionRetry = undefined;
     const revision = this.revision;
     this.refreshing = this.read().finally(() => {
       this.refreshing = null;
@@ -482,7 +493,17 @@ export class HerdrObserver {
       this.state.terminalSequence = snapshot.seq;
       this.state.terminalHealth = "healthy";
       terminalsOk = true;
+      this.subscriptionFailures = 0;
     } catch {
+      if (this.connected && !this.closed && this.subscriptionFailures < 3) {
+        const delay = [50, 150, 500][this.subscriptionFailures++]!;
+        this.subscriptionRetry = setTimeout(() => {
+          this.subscriptionRetry = undefined;
+          if (this.connected && !this.closed)
+            void this.refresh().catch(() => {});
+        }, delay);
+        this.subscriptionRetry.unref();
+      }
       this.terminalIds.clear();
       this.state.terminalHealth = "unavailable";
       this.state.topologyHealth =
@@ -638,6 +659,8 @@ export class HerdrObserver {
   }
   close(): void {
     this.closed = true;
+    clearTimeout(this.subscriptionRetry);
+    this.subscriptionRetry = undefined;
     this.disconnect();
     this.detach?.();
     this.detach = undefined;

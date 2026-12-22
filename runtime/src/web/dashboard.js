@@ -54,7 +54,7 @@ function renderOverview() {
   );
   const observations = available("observations");
   const observationPanel = observations.length
-    ? observations.map((source) => `<article class="card full"><h2>Herdr · read-only observation</h2>${row("State", source.state)}${row("Terminal coverage", source.observation?.terminalHealth || "unknown")}${row("Topology coverage", source.observation?.topologyHealth || "unknown")}${row("Observed terminal records", source.observation?.terminals?.length ?? "unknown")}${row("Issue", source.issue || "none recorded")}<p class="muted">Inventory only. Provider usage collection and dispatch authorization are separate.</p></article>`).join("")
+    ? observations.map((source) => `<article class="card full"><h2>Herdr · read-only observation</h2>${row("State", source.state)}${row("Reconciliation", source.observation?.reconciliation || "unknown")}${row("Terminal coverage", source.observation?.terminalHealth || "unknown")}${row("Topology coverage", source.observation?.topologyHealth || "unknown")}${row("Observed terminal records", source.observation?.terminals?.length ?? "unknown")}${row("Observed panes", source.observation?.panes?.length ?? "unknown")}${row("Refresh generation", source.observation?.generation ?? "unknown")}${row("Terminal generation", source.observation?.terminalGeneration ?? "unknown")}${row("Document generation", source.observation?.documentGeneration ?? "unknown")}${row("Issue", source.issue || "none recorded; health may still be degraded")}<p class="muted">Inventory only. Stale records are not current connectivity or authorized mappings. Provider usage collection and dispatch authorization are separate.</p></article>`).join("")
     : `<article class="card full"><h2>Herdr observation · unavailable</h2><p>No read-only Core source configured.</p></article>`;
   const usagePanel = observationPanel + (usage?.total?.samples
     ? `<article class="card full"><h2>Usage / cost · partial</h2><p class="muted">${text(usage.sourceRecords)} retained source records · coverage ${text(usage.total.coverage)}. Provider bridge ingestion is not established; totals are not exact invoices.</p>${numbers.join("")}${costs.join("")}${estimates.join("")}${row("Unallocated samples", usage.shared?.samples ? usage.shared.samples : "unknown")}${row("Gaps", usage.total.gaps?.join(", ") || "none recorded; completeness unverified")}</article>`
@@ -157,6 +157,13 @@ function renderTopology() {
   const panes = available("topology"),
     links = detail("links"),
     gaps = detail("gaps");
+  const observed = available("observations").map((source) => {
+    const state = source.observation;
+    const records = state?.panes || [];
+    const status = `${source.state || "unknown"} · terminal ${state?.terminalHealth || "unknown"} · document ${state?.topologyHealth || "unknown"} · reconciliation ${state?.reconciliation || "unknown"}`;
+    const rows = records.slice(0, 256).map((pane) => `<tr><td><code>${text(pane.workspace)}</code></td><td><code>${text(pane.tab)}</code></td><td><code>${text(pane.id)}</code></td><td>${text(pane.content)} · ${text(pane.terminal)}</td></tr>`);
+    return `<article class="card full"><h2>Herdr observed inventory · ${text(state?.machineId)}</h2><p class="muted">Read-only, partial source evidence; ${text(status)}. Core ${text(state?.coreId)} · document version ${text(state?.documentVersion)} · terminal sequence ${text(state?.terminalSequence)}. These panes are not workflow mappings or provider executions.</p>${table(["Workspace", "Tab", "Observed pane", "Content / terminal address"], rows)}${records.length > 256 ? `<p class="muted">Showing 256 of ${records.length} observed panes.</p>` : ""}${source.issue ? row("Source issue", source.issue) : ""}</article>`;
+  }).join("") || empty("No Herdr observer configured; observed inventory unavailable.");
   const rows = panes.map((p) => {
     const active = links.filter((l) => l.pane_id === p.id && !l.valid_until);
     return `<tr><td><code>${text(p.workspace_id)}</code></td><td><code>${text(p.tab_id)}</code></td><td><code>${text(p.external_id)}</code><br><span class="muted">${text(p.kind)}</span></td><td>${active.length ? active.map((l) => `<div>${text(l.terminal_session_id)} / ${text(l.provider)} / ${text(l.execution_state)}</div>`).join("") : badge("unmapped / unknown")}</td></tr>`;
@@ -164,7 +171,7 @@ function renderTopology() {
   const orphans = links.filter(
     (l) => !l.valid_until && !panes.some((p) => p.id === l.pane_id),
   );
-  return `<p class="muted">Recorded mapping only. No live connectivity guarantee; absent or stale mappings cannot establish an offline terminal.</p>${table(["Workspace", "Tab", "Pane", "Terminal / provider / execution"], rows)}<h2 class="section-title">Orphan / unrepresented mappings</h2>${orphans.map((l) => row(l.terminal_session_id, l.pane_id, l.valid_from)).join("") || empty("No orphan in the visible mapping projection; completeness unknown.")}<h2 class="section-title">Observation gaps</h2>${gaps.map((g) => `<div class="card row"><div><strong>${text(g.cause)}</strong><small>${text(g.core_instance_id)} · ${text(g.started_at)}</small></div>${badge(g.ended_at ? "ended / reconciliation unknown" : "open / unknown")}</div>`).join("") || empty("No gap recorded in the visible projection; freshness remains unknown.")}`;
+  return `<h2 class="section-title">Observed Core / App inventory</h2>${observed}<h2 class="section-title">Recorded workflow mappings</h2><p class="muted">Separate workflow records only. No live connectivity guarantee; absent or stale mappings cannot establish an offline terminal.</p>${table(["Workspace", "Tab", "Pane", "Terminal / provider / execution"], rows)}<h2 class="section-title">Orphan / unrepresented mappings</h2>${orphans.map((l) => row(l.terminal_session_id, l.pane_id, l.valid_from)).join("") || empty("No orphan in the visible mapping projection; completeness unknown.")}<h2 class="section-title">Observation gaps</h2>${gaps.map((g) => `<div class="card row"><div><strong>${text(g.cause)}</strong><small>${text(g.core_instance_id)} · ${text(g.started_at)}</small></div>${badge(g.ended_at ? "ended / reconciliation unknown" : "open / unknown")}</div>`).join("") || empty("No gap recorded in the visible projection; freshness remains unknown.")}`;
 }
 function renderDecisions() {
   const decisions = available("decisions");
@@ -199,7 +206,7 @@ function render() {
   $("freshness").textContent =
     `Freshness ${snapshot.coverage?.freshness || "unknown"}`;
   $("coverage").textContent =
-    `Topology ${snapshot.coverage?.topology || "unknown"} · accounting ${snapshot.coverage?.usage || "unknown"} · quality/audit ${snapshot.coverage?.qualityAudit || "unknown"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
+    `Recorded topology ${snapshot.coverage?.topology || "unknown"} · Herdr ${available("observations").map((source) => source.state).join(", ") || "unavailable"} · accounting ${snapshot.coverage?.usage || "unknown"} · quality/audit ${snapshot.coverage?.qualityAudit || "unknown"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
   $("content").innerHTML = {
     overview: renderOverview,
     tasks: renderTasks,

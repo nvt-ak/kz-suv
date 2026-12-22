@@ -8,6 +8,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
 import { WebGateway } from "../src/web/gateway.js";
@@ -38,6 +39,32 @@ it("rejects an occupied port without replacing the active address", async () => 
   await expect(WebGateway.start(journal, dir, gateway.port)).rejects.toMatchObject({ code: "EADDRINUSE" });
   expect(readFileSync(path.join(dir, "web.json"), "utf8")).toBe(address);
   expect((await fetch(`http://127.0.0.1:${gateway.port}`)).status).toBe(200);
+});
+
+it("shows stale Herdr inventory separately from absent workflow mappings", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = {
+    getElementById: () => ({ addEventListener() {} }),
+    querySelectorAll: () => [],
+  };
+  const render = (observations: unknown[]) => runInNewContext(
+    `${script}\nsnapshot = input; renderTopology()`,
+    { document, input: { topology: [], details: { links: [], gaps: [] }, observations } },
+  ) as string;
+  const stale = render([{ state: "degraded", observation: {
+    machineId: "machine-a", coreId: "core-a", terminalHealth: "stale",
+    topologyHealth: "stale", reconciliation: "pending", documentVersion: 5,
+    terminalSequence: 9, panes: [{ id: "pane-a", workspace: "space-a", tab: "tab-a", terminal: "terminal-a", content: "terminal" }],
+  } }]);
+  expect(stale).toContain("Observed Core / App inventory");
+  expect(stale).toContain("pane-a");
+  expect(stale).toContain("degraded · terminal stale · document stale · reconciliation pending");
+  expect(stale).toContain("These panes are not workflow mappings or provider executions.");
+  expect(stale).toContain("Recorded workflow mappings");
+  expect(stale).toContain("No recorded entries in this projection");
+  const absent = render([]);
+  expect(absent).toContain("No Herdr observer configured");
+  expect(absent).not.toContain("pane-a");
 });
 
 it("serves a read-only dashboard with unavailable accounting and detail projections", async () => {

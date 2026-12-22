@@ -1,13 +1,10 @@
+#!/usr/bin/env node
 import { ensureDataLayout, inspectDataLayout } from "./config/dirs.js";
 import { readFlags, loadContext, type Context } from "./config/load.js";
 import { EXIT, OwnershipError } from "./errors.js";
 import { createLogger } from "./logging/logger.js";
 import { redactValue } from "./logging/redact.js";
-import {
-  startDaemon,
-  RUNTIME_VERSION,
-  type DaemonHandle,
-} from "./daemon.js";
+import { startDaemon, RUNTIME_VERSION, type DaemonHandle } from "./daemon.js";
 import { exitCodeForStart, startProcess } from "./lifecycle/supervisor.js";
 import {
   exitCodeForStop,
@@ -18,7 +15,7 @@ import { exitCodeForLogs, readLogs } from "./commands/logs.js";
 
 const USAGE = `kz-suv runtime (KZ-05 lifecycle bootstrap)
 
-Usage: kz-suv-runtime <command> [options]
+Usage: kz-suv <command> [options]
 
 Commands:
   start     Start the daemon and wait until it reports ready

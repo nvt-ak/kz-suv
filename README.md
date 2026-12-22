@@ -10,14 +10,16 @@ Yêu cầu Node.js **24.15.0** và npm. Lệnh dưới đây dùng data director
 cd runtime
 npm ci
 npm run build
-node dist/cli.js start
-node dist/cli.js status
-node dist/cli.js logs --lines 50
+npm start
+npm run status
+npm run logs -- --lines 50
 # Khi kết thúc:
-node dist/cli.js stop
+npm stop
 ```
 
 `start` khởi chạy daemon detached và đợi trạng thái process `ready`; trạng thái đó **không** xác nhận Core/provider dispatch hay workflow recovery. Browser đóng không dừng daemon. Nếu gặp stale lock/socket, **không** xóa hoặc ghi đè khi chưa xác minh chủ cũ đã ngừng và quyền sở hữu; xem [CLI lifecycle và recovery](runtime/docs/runtime-cli.md). Chưa có macOS service tự cài đặt hoặc bằng chứng supervision/restart lúc login được chấp nhận.
+
+Sau khi build, có thể cài CLI bằng `npm install -g .` trong `runtime`, rồi dùng `kz-suv start`, `kz-suv status`, `kz-suv logs` và `kz-suv stop`. Cài đặt CLI không tự start daemon; chạy `kz-suv` không có subcommand sẽ hiện help. Gỡ package bằng `npm uninstall -g kz-suv`.
 
 ## Read-only Herdr observation
 
@@ -29,12 +31,14 @@ node dist/cli.js stop
     "endpoint": "/absolute/path/to/active-core.sock",
     "machineId": "local-machine-identity",
     "appSchema": "herdr-app@11ca88ff7f968cf7bb6503b9707893ebb7b53bef",
-    "evidence": ["Operator selected this local Core; endpoint verified from running Core"]
+    "evidence": [
+      "Operator selected this local Core; endpoint verified from running Core"
+    ]
   }
 }
 ```
 
-Restart daemon sau khi đổi config. Observer chỉ đọc inventory/topology; không attach provider hoặc gửi command. Dashboard Overview hiển thị coverage và lỗi nguồn; Core unavailable không ngăn mở dashboard. Schema App không khớp giữ topology unknown. Observation không tự tạo task, token/cost hoặc xác nhận dispatch readiness.
+Restart daemon sau khi đổi config. Observer chỉ đọc inventory/topology; không attach provider hoặc gửi command. Dashboard Overview hiển thị coverage, các thế hệ refresh và lỗi nguồn; trang Topology hiển thị **observed Core/App inventory** riêng với **recorded workflow mappings**. Inventory stale/degraded vẫn có thể còn bản ghi cũ và không xác nhận kết nối hiện tại, mapping hay dispatch readiness. Core unavailable không ngăn mở dashboard. Schema App không khớp giữ topology unknown. Observation không tự tạo task, room, token/cost hoặc quality/audit evidence; những bảng này chỉ có dữ liệu khi workflow/provider ghi evidence tương ứng.
 
 ## Mở dashboard
 
