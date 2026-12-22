@@ -15,6 +15,7 @@ import { ROOM_COORDINATION_SCHEMA } from "./rooms.js";
 import { WORKFLOW_ENGINE_SCHEMA } from "./workflow.js";
 import { USAGE_SCHEMA } from "./usage.js";
 import { TIME_HEALTH_SCHEMA } from "./time-health.js";
+import { QUALITY_SCHEMA } from "./quality.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -72,6 +73,7 @@ const MIGRATIONS = [
   ) STRICT;`,
   USAGE_SCHEMA,
   TIME_HEALTH_SCHEMA,
+  QUALITY_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */
