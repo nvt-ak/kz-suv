@@ -1,6 +1,6 @@
 # KZ-28 — Tool và instruction provenance projections
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: implemented candidate r1; scoped checks PASS; chưa independent Peer review hoặc runtime/Human accepted.
 - Milestone: M8.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §10.2; M8.
 - Dependencies: [KZ-06](06-m1-sqlite-journal.md), [KZ-16](16-m5-omp-bridge.md), [KZ-17](17-m5-claude-bridge.md), [KZ-18](18-m5-codex-bridge.md), [KZ-20](20-m6-room-coordination.md), [KZ-27](27-m8-quality-ledger.md)
@@ -18,6 +18,13 @@ Provenance capture/projections và evidence-linked compliance/effectiveness asse
 ## Acceptance
 
 Analytics không retry; safety denial không agent fault; tool success và agent misinterpretation riêng; no raw sensitive payload default; no causal claims từ skill presence/correlation.
+
+## Candidate evidence — r1 (2026-12-22)
+
+- Candidate: `master` base `b0b02fcc`; Main checkout exception trong verification policy; implementation `runtime/src/persistence/execution-provenance.ts`, migration/journal integration và `runtime/test/execution-provenance.test.ts`.
+- T40–T43: append-only evidence records, corrected projections, tool call/attempt denominator và coverage; instruction exposure/claim/assessment tách biệt. No provider collection claimed: API records only explicitly supplied source evidence, not a synthetic complete provider trace. Mediated timeout requires actual command attempt row; native timeout requires correlation and remains uncertain. Analytics has no retry execution path.
+- Checks after last code edit: `cd runtime && npm run typecheck` PASS; `npx vitest run test/execution-provenance.test.ts test/provenance-schema.test.ts test/quality.test.ts` PASS (7 tests, 3 files). Coverage: scoped persistence projections T40–T43, not live provider capture or runtime acceptance. Independent Peer review and named Lead adjudication pending; no runtime-accepted claim. Invalidate on plan/coverage revision, command-ledger identity change, provider trace capability revision, migration incompatibility or later code change.
+- Herdr pane/session closure unavailable outside Herdr (`HERDR_ENV` unset); no external review session was created or controlled here. Do not conflate this with a completed independent review.
 
 ## Evidence và authority gate
 

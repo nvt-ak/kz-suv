@@ -15,6 +15,7 @@ import { WorkflowEngine } from "./workflow.js";
 import { UsageLedger } from "./usage.js";
 import { TimeHealthLedger } from "./time-health.js";
 import { QualityLedger } from "./quality.js";
+import { ExecutionProvenance } from "./execution-provenance.js";
 import { WorkflowRecovery } from "./recovery.js";
 import { TransportRecovery } from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
@@ -67,6 +68,7 @@ export class Journal {
   readonly usage: UsageLedger;
   readonly timeHealth: TimeHealthLedger;
   readonly quality: QualityLedger;
+  readonly executionProvenance: ExecutionProvenance;
   readonly canonical = new CanonicalRegistry(this);
   readonly recovery: WorkflowRecovery;
   private readonly transports = new Set<TransportRecovery>();
@@ -87,6 +89,7 @@ export class Journal {
       this.usage = new UsageLedger(this.db);
       this.timeHealth = new TimeHealthLedger(this.db);
       this.quality = new QualityLedger(this.db);
+      this.executionProvenance = new ExecutionProvenance(this.db);
       this.policy = new Policy(this.db, realpathSync(options.file));
       this.ownership = new Ownership(this.db, this.policy);
       this.commands = new CommandLedger(this.db, this.policy);
