@@ -24,6 +24,7 @@ import { expect, it, vi } from "vitest";
 import { loadContext } from "../src/config/load.js";
 import { startDaemon } from "../src/daemon.js";
 import { Journal } from "../src/persistence/journal.js";
+import { attachCoordinator } from "./coordinator-fixture.js";
 import type { Evidence } from "../src/persistence/canonical.js";
 import { OmpBridge } from "../src/provider/omp.js";
 import {
@@ -87,7 +88,8 @@ async function fixture(dispatch = false, launcher = false) {
   registry.map("pane-terminal", pane.id, terminal.id, evidence);
   let bound = { ...contract, terminalId: terminal.id };
   register(ctx.paths.db, bound);
-  const fence = dispatch ? (launcher ? (daemon!.enableOmpDispatch("verified isolated fixture reconciliation"), daemon!.acquireOmpCoordinator(bound.roomId, "fixture coordinator")) : activate(journal)) : undefined;
+  if (dispatch && launcher) attachCoordinator(ctx.paths.db, bound.roomId, "fixture coordinator");
+  const fence = dispatch ? (launcher ? (daemon!.enableOmpDispatch("verified isolated fixture reconciliation"), daemon!.acquireOmpCoordinator(bound.roomId, "fixture coordinator")) : activate(journal, ctx.paths.db)) : undefined;
   if (fence) {
     const workspace = journal.resources.prepare(fence, {
       id: "docs",
@@ -422,6 +424,7 @@ it("binds an owned App/Core receipt through the real daemon and policy journal",
     expect(f.journal.snapshot(`omp:${owned.bridge.epoch}`)?.state).toMatchObject({ kind: "activation-ack" });
     expect(() => f.daemon!.dispatchOmp(owned!, { daemon: { owner: "untrusted", generation: 0, token: "none" }, room: "room", coordinator: "none", generation: 0 }, f.command, "must not deliver"))
       .toThrow(/Stale or disabled daemon fence/);
+    attachCoordinator(f.paths.db, f.command.roomId, "test owner");
     const fence = f.daemon!.acquireOmpCoordinator(f.command.roomId, "test owner");
     expect(() => f.daemon!.dispatchOmp(owned!, fence, f.command, "must not deliver"))
       .toThrow(/Stale or disabled daemon fence/);

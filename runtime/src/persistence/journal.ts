@@ -8,6 +8,7 @@ import { Ownership, type DispatchFence } from "./ownership.js";
 import { CanonicalRegistry } from "./canonical.js";
 import { CommandLedger } from "./commands.js";
 import { ResourceRegistry } from "./resources.js";
+import { RoomRegistry } from "./rooms.js";
 import { WorkflowRecovery } from "./recovery.js";
 import { TransportRecovery } from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
@@ -55,6 +56,7 @@ export class Journal {
   readonly commands: CommandLedger;
   readonly policy: Policy;
   readonly resources: ResourceRegistry;
+  readonly rooms: RoomRegistry;
   readonly canonical = new CanonicalRegistry(this);
   readonly recovery: WorkflowRecovery;
   private readonly transports = new Set<TransportRecovery>();
@@ -81,6 +83,7 @@ export class Journal {
         this.policy,
       );
       this.recovery = new WorkflowRecovery(this.db, this.ownership);
+      this.rooms = new RoomRegistry(this.db, this.ownership);
     } catch (error) {
       this.db.close();
       throw error;

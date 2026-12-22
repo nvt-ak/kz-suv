@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Journal, type Observation } from "../src/persistence/journal.js";
+import { coordinator } from "./coordinator-fixture.js";
 import type { DispatchFence } from "../src/persistence/ownership.js";
 import { command, recordAuthority, register } from "./policy-fixture.js";
 
@@ -41,7 +42,7 @@ function seedCommand() {
 function authorize() {
   const daemon = journal.ownership.acquireDaemon("daemon");
   journal.ownership.enableDispatch(daemon, "test reconciliation");
-  fence = journal.ownership.acquireCoordinator(daemon, "room", "coordinator");
+  fence = coordinator(journal, file, daemon, "room", "coordinator");
 }
 const attempt = {
   id: "attempt",

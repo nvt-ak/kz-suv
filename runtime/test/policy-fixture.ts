@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { coordinator } from "./coordinator-fixture.js";
 import { payloadHash, type CommandContract } from "../src/persistence/commands.js";
 import type { Journal, Observation } from "../src/persistence/journal.js";
 import type { Grant, ReviewPlan } from "../src/persistence/policy.js";
@@ -37,10 +38,10 @@ export function recordAuthority(journal: Journal, c = command, obligations: Revi
   return grant;
 }
 
-export function activate(journal: Journal, room = command.roomId) {
+export function activate(journal: Journal, file: string, room = command.roomId) {
   const daemon = journal.ownership.acquireDaemon("daemon");
   journal.ownership.enableDispatch(daemon, "verified reconciliation");
-  return journal.ownership.acquireCoordinator(daemon, room, "coordinator");
+  return coordinator(journal, file, daemon, room, "coordinator");
 }
 
 export function sendContract(c = command) {

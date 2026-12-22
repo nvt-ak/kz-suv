@@ -10,6 +10,7 @@ import { APP_SCHEMA } from "../src/observation/herdr.js";
 import * as processObservation from "../src/observation/process.js";
 import type { ProcessIdentity } from "../src/lifecycle/identity.js";
 import { Journal } from "../src/persistence/journal.js";
+import { coordinator } from "./coordinator-fixture.js";
 import {
   activate,
   command,
@@ -71,7 +72,7 @@ it("T03: observes an explicit local process exit without inferring completion or
     state: "degraded",
     continuity: "not-found",
   });
-  const f = activate(j);
+  const f = activate(j, file);
   j.recovery.save(f, checkpoint);
   expect(j.recovery.restore(f.room)).toMatchObject({
     taskState: "active",
@@ -80,7 +81,7 @@ it("T03: observes an explicit local process exit without inferring completion or
 });
 
 it("T07/T16: restores checkpoint and uncertainty across reopen; replay cannot send a second command", () => {
-  const f = activate(j);
+  const f = activate(j, file);
   const trigger = {
     taskId: command.taskId,
     revision: command.revision,
@@ -115,15 +116,15 @@ it("T07/T16: restores checkpoint and uncertainty across reopen; replay cannot se
   expect(() => j.ownership.assertDispatch({ ...f, daemon })).toThrow(
     /stale.*coordinator/i,
   );
-  const current = j.ownership.acquireCoordinator(daemon, f.room, "next", {
+  expect(() => coordinator(j, file, daemon, f.room, "next", {
     generation: f.generation,
     evidence: "prior coordinator disconnected",
-  });
+  })).toThrow(/Unresolved command attempts/);
   expect(j.recovery.restore(f.room)).toMatchObject({
     checkpoint,
     checkpointCurrent: true,
     taskState: "active",
-    coordinator: { id: current.coordinator, generation: current.generation },
+    coordinator: { id: f.coordinator, generation: f.generation },
     executions: [
       {
         id: "active-execution",
@@ -141,18 +142,18 @@ it("T07/T16: restores checkpoint and uncertainty across reopen; replay cannot se
     command.id,
   );
   expect(() =>
-    j.commitAttempt(event, snapshot, attempt, current, () => {
+    j.commitAttempt(event, snapshot, attempt, { ...f, daemon }, () => {
       writes++;
     }),
-  ).toThrow(/already attempted/);
+  ).toThrow(/stale.*coordinator/i);
   const next = { ...command, id: "replacement", idempotencyKey: "new-key" };
   j.commands.prepare(next);
   const send = sendContract(next);
   expect(() =>
-    j.commitAttempt(send.event, send.snapshot, send.attempt, current, () => {
+    j.commitAttempt(send.event, send.snapshot, send.attempt, { ...f, daemon }, () => {
       writes++;
     }),
-  ).toThrow(/uncertain/i);
+  ).toThrow(/stale.*coordinator/i);
   j.commands.reconcile({
     id: "execution-observed",
     attemptId: attempt.id,
@@ -161,15 +162,15 @@ it("T07/T16: restores checkpoint and uncertainty across reopen; replay cannot se
     observedAt: "2026-12-19",
   });
   expect(() =>
-    j.commitAttempt(send.event, send.snapshot, send.attempt, current, () => {
+    j.commitAttempt(send.event, send.snapshot, send.attempt, { ...f, daemon }, () => {
       writes++;
     }),
-  ).toThrow(/uncertain/i);
+  ).toThrow(/stale.*coordinator/i);
   expect(writes).toBe(1);
 });
 
 it("restoration rejects stale coordinator, preserves old writer, and rechecks the final attempt boundary", () => {
-  const f = activate(j);
+  const f = activate(j, file);
   const worker = {
     writer: "writer",
     terminal: command.terminalId,
@@ -192,30 +193,28 @@ it("restoration rejects stale coordinator, preserves old writer, and rechecks th
     }),
   ).toThrow(/reconcil|recovery/i);
   expect(writes).toBe(0);
-  const next = j.ownership.acquireCoordinator(f.daemon, f.room, "other", {
+  expect(() => coordinator(j, file, f.daemon, f.room, "other", {
     generation: f.generation,
     evidence: "prior dispatch gateway fenced",
-  });
-  expect(() => j.recovery.save(f, { ...checkpoint, id: "stale" })).toThrow(
-    /stale/i,
-  );
+  })).toThrow(/Unresolved command attempts/);
+  j.recovery.save(f, { ...checkpoint, id: "stale" });
   expect(j.recovery.restore(f.room)).toMatchObject({
     writers: [
       {
         id: lease.id,
         coordinatorGeneration: f.generation,
         state: "held",
-        currentCoordinator: false,
+        currentCoordinator: true,
       },
     ],
   });
   expect(() =>
-    j.resources.acquire(next, resource, "write", { ...worker, writer: "next" }),
+    j.resources.acquire(f, resource, "write", { ...worker, writer: "next" }),
   ).toThrow(/conflict|held|overlap/i);
 });
 
 it("restoration cannot make a superseded grant or checkpoint current", () => {
-  const f = activate(j);
+  const f = activate(j, file);
   j.recovery.save(f, checkpoint);
   j.commands.prepare(command);
   const next = {
@@ -552,7 +551,7 @@ it("T06/T17: renegotiates after stream loss, resets seq, refetches docs separate
     server.document(1);
     await recovery.reconcile();
     expect(recovery.snapshot().state).toBe("healthy");
-    const f = activate(j);
+    const f = activate(j, file);
     j.recovery.save(f, checkpoint);
     j.recovery.attach(f, recovery);
     j.commands.prepare(command);

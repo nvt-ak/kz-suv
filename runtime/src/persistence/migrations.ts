@@ -9,6 +9,7 @@ import { COMMAND_SCHEMA } from "./command-schema.js";
 import { POLICY_SCHEMA } from "./policy-schema.js";
 import { RESOURCE_SCHEMA } from "./resource-schema.js";
 import { RECOVERY_SCHEMA } from "./recovery.js";
+import { ROOM_COORDINATION_SCHEMA } from "./rooms.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -58,6 +59,7 @@ const MIGRATIONS = [
   POLICY_SCHEMA,
   RESOURCE_SCHEMA,
   RECOVERY_SCHEMA,
+  ROOM_COORDINATION_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */

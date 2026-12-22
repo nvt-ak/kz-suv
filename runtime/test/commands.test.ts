@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { beforeEach, afterEach, expect, it } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
+import { coordinator } from "./coordinator-fixture.js";
 import { payloadHash, type CommandContract } from "../src/persistence/commands.js";
 import type { DispatchFence } from "../src/persistence/ownership.js";
 import { recordAuthority } from "./policy-fixture.js";
@@ -20,7 +21,7 @@ beforeEach(() => {
  INSERT INTO workflows(id,state) VALUES('wf','active');
  INSERT INTO tasks(id,workflow_id,state,brief_revision) VALUES('task','wf','active','r1');
  INSERT INTO rooms(id,task_id,lifecycle) VALUES('room','task','active');`); db.close();
- const daemon=j.ownership.acquireDaemon("main"); j.ownership.enableDispatch(daemon,"reconciled"); f=j.ownership.acquireCoordinator(daemon,"room","lead");
+ const daemon=j.ownership.acquireDaemon("main"); j.ownership.enableDispatch(daemon,"reconciled"); f=coordinator(j,file,daemon,"room","lead");
  recordAuthority(j, c);
 });
 afterEach(()=>{ j.close(); rmSync(dir,{recursive:true,force:true}); });

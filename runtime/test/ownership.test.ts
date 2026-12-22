@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
+import { coordinator } from "./coordinator-fixture.js";
 import { command, recordAuthority, register, sendContract } from "./policy-fixture.js";
 
 let dir: string;
@@ -31,7 +32,7 @@ afterEach(() => { journal.close(); rmSync(dir, { recursive: true, force: true })
 function active() {
   const daemon = journal.ownership.acquireDaemon("d");
   journal.ownership.enableDispatch(daemon, "reconciliation complete");
-  return journal.ownership.acquireCoordinator(daemon, "r", "coordinator");
+  return coordinator(journal, file, daemon, "r", "coordinator");
 }
 
 it("allows exactly one of two simultaneous startup connections to own dispatch", async () => {
@@ -82,11 +83,14 @@ it("serializes startup contenders and preserves generation across release/reopen
 });
 it("starts dispatch disabled and fences daemon and coordinator handovers", () => {
   const daemon = journal.ownership.acquireDaemon("d");
-  const first = journal.ownership.acquireCoordinator(daemon, "r", "first");
+  const first = coordinator(journal, file, daemon, "r", "first");
   expect(() => journal.ownership.assertDispatch(first, "c")).toThrow(/disabled/);
   journal.ownership.enableDispatch(daemon, "verified state");
   journal.ownership.assertDispatch(first, "c");
-  const next = journal.ownership.acquireCoordinator(daemon, "r", "next", { generation: first.generation, evidence: "prior coordinator detached and authority revoked" });
+  const db = new DatabaseSync(file);
+  db.exec("UPDATE commands SET state='failed' WHERE id='c'");
+  db.close();
+  const next = coordinator(journal, file, daemon, "r", "next", { generation: first.generation, evidence: "prior coordinator detached and authority revoked" });
   expect(() => journal.ownership.assertDispatch(first, "c")).toThrow(/coordinator/);
   journal.ownership.assertDispatch(next, "c");
   const replacement = journal.ownership.acquireDaemon("new", { generation: daemon.generation, evidence: "prior process verified stopped" });
@@ -109,12 +113,13 @@ it("serializes handover against the synchronous write boundary and rejects cross
   const fence = active();
   const second = new Journal({ file, busyTimeoutMs: 1 });
   try {
-    const authorized = journal.ownership.acquireCoordinator(fence.daemon, command.roomId, "coordinator");
+    const crossRoom = fence;
+    const authorized = coordinator(journal, file, fence.daemon, command.roomId, "lead");
     journal.ownership.reassignResource(authorized, command.resource, "reconciled", {
       generation: 1, evidence: "previous writer stopped and worktree verified",
     });
     const { event, snapshot, attempt } = sendContract();
-    expect(() => journal.commitAttempt(event, snapshot, attempt, fence, () => { throw new Error("must not write"); })).toThrow(/room/);
+    expect(() => journal.commitAttempt(event, snapshot, attempt, crossRoom, () => { throw new Error("must not write"); })).toThrow(/room/);
     journal.commitAttempt(event, snapshot, attempt, authorized, () => {
       expect(() => second.ownership.acquireDaemon("contender", { generation: 1, evidence: "handover" })).toThrow(/locked/);
     });
@@ -122,7 +127,10 @@ it("serializes handover against the synchronous write boundary and rejects cross
 });
 it("keeps stale reconnect fenced after reopening the journal", () => {
   const fence = active();
-  journal.ownership.acquireCoordinator(fence.daemon, "r", "replacement", { generation: 1, evidence: "verified handover" });
+  const db = new DatabaseSync(file);
+  db.exec("UPDATE commands SET state='failed' WHERE id='c'");
+  db.close();
+  coordinator(journal, file, fence.daemon, "r", "replacement", { generation: 1, evidence: "verified handover" });
   journal.close();
   journal = new Journal({ file, busyTimeoutMs: 10 });
   expect(() => journal.ownership.assertDispatch(fence, "c")).toThrow(/coordinator/);

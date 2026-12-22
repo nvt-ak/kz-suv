@@ -462,12 +462,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
     acquireOmpCoordinator(room, coordinator, prior) {
       if (phase !== "ready" || shuttingDown || !journal || !daemonFence)
         throw new Error("Daemon is not ready for OMP coordinator");
-      return journal.ownership.acquireCoordinator(
-        daemonFence,
-        room,
-        coordinator,
-        prior,
-      );
+      return journal.rooms.handover(daemonFence, room, coordinator, prior);
     },
     dispatchOmp(binding, fence, command, text) {
       if (

@@ -1,6 +1,6 @@
 # KZ-20 — Task intake, logical rooms và multi-session coordination
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: implemented trong dedicated worktree `task/kz-20-room`; scoped tests pass, chưa live runtime-accepted.
 - Milestone: M6.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §5.4; §8.3; companion §1–§9.
 - Dependencies: [KZ-09](09-m2-canonical-identity.md), [KZ-13](13-m3-policy-stop-revocation.md), [KZ-14](14-m3-resources-worktrees.md), [KZ-15](15-m4a-recovery-foundation.md)
@@ -21,4 +21,8 @@ Zero sessions không mất task/grant/approval; room không sandbox, không tự
 
 ## Evidence và authority gate
 
-Đọc nguyên source sections và [coverage register](COVERAGE.md) trước khi implement; bullet task không thay thế contract nguồn. Ghi candidate/version, checks thực chạy, result, coverage/limits và invalidation conditions. Code changes chỉ trong dedicated verified task worktree theo [verification policy](../hc-ochestrator/verification-and-safety.md); một accountable writer mỗi scope. Review obligation lấy từ applicable requirements; giữ independent Peer và named accepting Lead khi yêu cầu, không tạo vai để lấp chỗ. Task này không phải grant launch/control/fault injection/external publication; thiếu authority chỉ chặn dependent actions. Không chọn route/provider capability chưa có evidence hoặc làm mock/stub để vượt acceptance.
+Candidate: branch `task/kz-20-room`, base `558999bf08c8206739fe8386c5d82e59850e03fb`, `/private/tmp/kz-suv-kz20-room`; author/integrating Lead: Main `t1tb`. Scope: durable trusted-local RoomRegistry with task intake, lifecycle, member attachment, coordinator transfer, dependency registry, communication ledger, continuation snapshot; ownership checks in the same writer transaction. No UI layout or provider startup automation. Existing global resource ownership and approval/policy ledgers remain authoritative; rooms are not a sandbox.
+
+Source reviewed: plan §5.4/§8.3 and companion §1–§9, [coverage register](COVERAGE.md), verification policy. Independent read-only Peer `t1z1` initially found non-atomic handover, direct acquisition/reconciliation bypass, incomplete authority continuation and completion guard; after corrections, Peer re-review verdict: **no blocking findings** (static only, no independent checks). Lead technical acceptance is scoped to the checks below, not Human/live acceptance.
+
+Checks on candidate after corrections: `npm run build` PASS; `npx vitest run test/rooms.test.ts test/ownership.test.ts test/resources.test.ts test/recovery.test.ts test/workflow-schema.test.ts test/policy.test.ts test/commands.test.ts test/durable-boundaries.test.ts test/omp.test.ts` PASS (9 files, 81 passed, 1 skipped). Scenarios covered locally: T27 conversation-only remains unregistered, T29 global ownership retained, T30/T31/T39 zero attachment/reopen/fencing, T33 no UI side effects, blocked/uncertain command retention, dependency and cross-room log. Limits: no live provider/Core session, no failure injection, no external publication or Human acceptance; fixture identities are not live binding evidence. Invalidate on schema, command/fence, grant, recovery or provider-session contract changes, or when runtime behavior contradicts these tests.

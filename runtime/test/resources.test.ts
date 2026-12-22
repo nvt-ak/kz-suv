@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
+import { coordinator } from "./coordinator-fixture.js";
 import { resourceIdentity, type Resource, type ResourceLease, type WorkerBinding, type WorkspacePreparation } from "../src/persistence/resources.js";
 import type { DispatchFence } from "../src/persistence/ownership.js";
 import { activate, command as nonWorkspaceCommand, recordAuthority, register, sendContract } from "./policy-fixture.js";
@@ -23,12 +24,12 @@ beforeEach(() => {
   writeFileSync(path.join(repo, "source.txt"), "base\n");
   writeFileSync(path.join(repo, "INSTRUCTIONS.md"), "fixture instructions\n");
   git(repo, "add", "."); git(repo, "commit", "-m", "fixture"); head = git(repo, "rev-parse", "HEAD");
-  journal = new Journal({ file, busyTimeoutMs: 5 }); register(file); fence = activate(journal);
+  journal = new Journal({ file, busyTimeoutMs: 5 }); register(file); fence = activate(journal, file);
   const db = new DatabaseSync(file);
   db.exec(`PRAGMA foreign_keys=ON;
     INSERT INTO tasks VALUES('task2','workflow','active','r1',NULL);
     INSERT INTO rooms(id,task_id,lifecycle) VALUES('room2','task2','active');`); db.close();
-  other = journal.ownership.acquireCoordinator(fence.daemon, "room2", "other coordinator");
+  other = coordinator(journal, file, fence.daemon, "room2", "other coordinator");
 });
 afterEach(() => { journal.close(); rmSync(dir, { recursive: true, force: true }); });
 function preparation(id = "workspace", overrides: Partial<WorkspacePreparation> = {}): WorkspacePreparation {
@@ -183,8 +184,7 @@ it("dispatches verified workspaces, but fences coordinator handover and changed 
   const secondSend = sendContract(second);
   expect(() => journal.admitAttempt(secondSend.event, secondSend.snapshot, secondSend.attempt, fence)).toThrow(/instructions changed/);
   writeFileSync(path.join(repo, "INSTRUCTIONS.md"), "fixture instructions\n");
-  const replacement = journal.ownership.acquireCoordinator(fence.daemon, fence.room, "replacement", { generation: fence.generation, evidence: "prior coordinator detached" });
-  expect(() => journal.admitAttempt(secondSend.event, secondSend.snapshot, secondSend.attempt, replacement)).toThrow(/unreconciled|binding/);
+  expect(() => coordinator(journal, file, fence.daemon, fence.room, "replacement", { generation: fence.generation, evidence: "prior coordinator detached" })).toThrow(/Unresolved command attempts/);
   expect(writes).toBe(1);
 });
 

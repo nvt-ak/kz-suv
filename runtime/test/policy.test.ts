@@ -12,6 +12,7 @@ import {
 import { LocalClient } from "../src/ipc/client.js";
 import { limitsSchema, type Envelope } from "../src/ipc/protocol.js";
 import { Journal } from "../src/persistence/journal.js";
+import { coordinator } from "./coordinator-fixture.js";
 import type { DispatchFence } from "../src/persistence/ownership.js";
 import type { CommandContract } from "../src/persistence/commands.js";
 import type { GrantScope } from "../src/persistence/policy.js";
@@ -31,7 +32,7 @@ beforeEach(() => {
   file = path.join(dir, "db");
   journal = new Journal({ file, busyTimeoutMs: 10 });
   register(file);
-  fence = activate(journal);
+  fence = activate(journal, file);
 });
 afterEach(() => {
   journal.close();
@@ -292,11 +293,10 @@ it("T34: abandoned marker then restart and revocation stays uncertain, never kno
   journal.policy.stop(grant, "human", "stop after restart");
   const daemon = journal.ownership.acquireDaemon("reopened");
   journal.ownership.enableDispatch(daemon, "unresolved attempt quarantined");
-  fence = journal.ownership.acquireCoordinator(daemon, command.roomId, "new", {
+  expect(() => coordinator(journal, file, daemon, command.roomId, "new", {
     generation: fence.generation,
     evidence: "previous coordinator gone",
-  });
-  expect(() => admit()).toThrow(/already attempted/);
+  })).toThrow(/Unresolved command attempts/);
   expect(journal.commands.state(command.id)).toEqual({
     delivery: "uncertain",
     execution: "unknown",

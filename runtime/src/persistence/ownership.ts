@@ -129,6 +129,10 @@ export class Ownership {
     if (!coordinator.trim()) throw new Error("Coordinator identity required");
     return this.transaction(() => {
       this.assertDaemon(daemon);
+      const member = this.db.prepare(`SELECT 1 FROM room_members m JOIN rooms r ON r.id=m.room_id
+        WHERE m.id=? AND m.room_id=? AND m.role='coordinator' AND m.detached_at IS NULL AND r.lifecycle='active'`)
+        .get(coordinator, room);
+      if (!member) throw new Error("Active coordinator member required");
       const row = this.db
         .prepare(
           "SELECT coordinator_id,coordinator_generation FROM rooms WHERE id=?",
@@ -142,6 +146,10 @@ export class Ownership {
       ) {
         throw new Error("Prior coordinator disposition required");
       }
+      if (row.coordinator_id !== null && this.db.prepare(`SELECT 1 FROM commands c LEFT JOIN command_records cr ON cr.command_id=c.id
+        WHERE c.room_id=? AND (c.state NOT IN ('completed','failed') OR
+        (cr.command_id IS NOT NULL AND (cr.delivery='uncertain' OR cr.execution NOT IN ('completed','failed')))) LIMIT 1`).get(room))
+        throw new Error("Unresolved command attempts require reconciliation before handover");
       const generation = Number(row.coordinator_generation) + 1;
       this.db
         .prepare(
@@ -176,7 +184,8 @@ export class Ownership {
         fence.generation,
         fence.daemon.generation,
       );
-    if (!row || row.lifecycle !== "active")
+    if (!row || row.lifecycle !== "active" || !this.db.prepare(`SELECT 1 FROM room_members
+      WHERE id=? AND room_id=? AND role='coordinator' AND detached_at IS NULL`).get(fence.coordinator, fence.room))
       throw new Error("Stale or inactive coordinator fence");
     if (
       commandId &&
