@@ -12,6 +12,7 @@ import { CommandLedger } from "./commands.js";
 import { ResourceRegistry } from "./resources.js";
 import { RoomRegistry } from "./rooms.js";
 import { WorkflowEngine } from "./workflow.js";
+import { UsageLedger } from "./usage.js";
 import { WorkflowRecovery } from "./recovery.js";
 import { TransportRecovery } from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
@@ -61,6 +62,7 @@ export class Journal {
   readonly resources: ResourceRegistry;
   readonly rooms: RoomRegistry;
   readonly workflow: WorkflowEngine;
+  readonly usage: UsageLedger;
   readonly canonical = new CanonicalRegistry(this);
   readonly recovery: WorkflowRecovery;
   private readonly transports = new Set<TransportRecovery>();
@@ -78,6 +80,7 @@ export class Journal {
         PRAGMA foreign_keys=ON; PRAGMA busy_timeout=${options.busyTimeoutMs};`);
       this.assertDurability();
       migrate(this.db, options.file);
+      this.usage = new UsageLedger(this.db);
       this.policy = new Policy(this.db, realpathSync(options.file));
       this.ownership = new Ownership(this.db, this.policy);
       this.commands = new CommandLedger(this.db, this.policy);
@@ -533,11 +536,13 @@ export class Journal {
     topology: unknown;
     decisions: unknown;
     details: unknown;
+    usage: unknown;
     coverage: object;
   } {
     this.db.exec("BEGIN");
     try {
       const cursor = this.highWatermark();
+      const usage = this.usage.rebuild();
       const tasks = this.db
         .prepare(
           "SELECT id,workflow_id,state,brief_revision,accepting_lead FROM tasks ORDER BY id LIMIT 256",
@@ -610,6 +615,7 @@ export class Journal {
         rooms: redactValue(rooms),
         topology: redactValue(topology),
         decisions: redactValue(decisions),
+        usage,
         details: redactValue({
           contracts: details.map((row) => ({
             ...row,
@@ -625,7 +631,7 @@ export class Journal {
         coverage: {
           events: "journal",
           topology: "partial",
-          usage: "unavailable",
+          usage: usage.total.samples ? "partial" : "unavailable",
           qualityAudit: "unavailable",
           freshness: "unknown",
           truncated:

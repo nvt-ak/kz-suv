@@ -60,6 +60,8 @@ it("keeps a readable pre-migration backup when upgrading an existing journal", (
   new Journal({ file, busyTimeoutMs: 100 }).close();
   const old = new DatabaseSync(file);
   old.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    DROP INDEX usage_samples_session;
+    DROP TABLE usage_samples;
     DROP TABLE workflow_retries;
     DROP TABLE task_acceptance;
     DROP TABLE task_acknowledgments;

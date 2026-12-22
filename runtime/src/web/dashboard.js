@@ -41,7 +41,21 @@ function renderOverview() {
       !d.approval_actor &&
       Date.parse(d.expires_at) > Date.now(),
   );
-  return `<div class="grid"><article class="card"><span class="label">Tracked tasks</span><div class="metric">${tasks.length}</div><span class="muted">Visible, capped projection</span></article><article class="card"><span class="label">Registered rooms</span><div class="metric">${rooms.length}</div><span class="muted">Not a pane layout</span></article><article class="card"><span class="label">Blocked tasks</span><div class="metric ${blocked.length ? "warning" : ""}">${blocked.length}</div><span class="muted">Only recorded state</span></article><article class="card wide"><h2>Attention queue</h2>${blocked.map((t) => row(t.id, t.state, `Brief ${t.brief_revision || "unknown"}`)).join("") || empty("No blocked task recorded in the visible projection.")}${row("Pending policy approvals", pending.length, "Not an authorization to approve or dispatch")}</article><article class="card"><h2>Evidence health</h2>${row("Freshness", snapshot.coverage?.freshness)}${row("Topology", snapshot.coverage?.topology)}${row("Journal", snapshot.coverage?.events)}${row("Observation gaps", detail("gaps").length)}${snapshot.coverage?.truncated ? row("Projection", "truncated") : ""}</article><article class="card full"><h2>Not yet available</h2><p class="muted">Usage / cost, quality and audit projections are unavailable until M8. No zero-valued estimates are shown.</p></article></div>`;
+  const usage = snapshot.usage;
+  const counters = usage?.total?.counters || {};
+  const numbers = Object.entries(counters).map(([key, value]) =>
+    row(key, value === null ? "unknown" : value),
+  );
+  const costs = Object.entries(usage?.total?.billed || {}).map(
+    ([currency, value]) => row(`Billed ${currency}`, `${value} micros`),
+  );
+  const estimates = Object.entries(usage?.total?.estimate || {}).map(
+    ([currency, value]) => row(`Estimate ${currency}`, `${value} micros`),
+  );
+  const usagePanel = usage?.total?.samples
+    ? `<article class="card full"><h2>Usage / cost · partial</h2><p class="muted">${text(usage.sourceRecords)} retained source records · coverage ${text(usage.total.coverage)}. Provider bridge ingestion is not established; totals are not exact invoices.</p>${numbers.join("")}${costs.join("")}${estimates.join("")}${row("Unallocated samples", usage.shared?.samples ? usage.shared.samples : "unknown")}${row("Gaps", usage.total.gaps?.join(", ") || "none recorded; completeness unverified")}</article>`
+    : `<article class="card full"><h2>Usage / cost unavailable</h2><p class="muted">No normalized provider observations. Legacy source records, if any, are not projected as zero usage.</p></article>`;
+  return `<div class="grid"><article class="card"><span class="label">Tracked tasks</span><div class="metric">${tasks.length}</div><span class="muted">Visible, capped projection</span></article><article class="card"><span class="label">Registered rooms</span><div class="metric">${rooms.length}</div><span class="muted">Not a pane layout</span></article><article class="card"><span class="label">Blocked tasks</span><div class="metric ${blocked.length ? "warning" : ""}">${blocked.length}</div><span class="muted">Only recorded state</span></article><article class="card wide"><h2>Attention queue</h2>${blocked.map((t) => row(t.id, t.state, `Brief ${t.brief_revision || "unknown"}`)).join("") || empty("No blocked task recorded in the visible projection.")}${row("Pending policy approvals", pending.length, "Not an authorization to approve or dispatch")}</article><article class="card"><h2>Evidence health</h2>${row("Freshness", snapshot.coverage?.freshness)}${row("Topology", snapshot.coverage?.topology)}${row("Journal", snapshot.coverage?.events)}${row("Observation gaps", detail("gaps").length)}${snapshot.coverage?.truncated ? row("Projection", "truncated") : ""}</article>${usagePanel}<article class="card full"><h2>Not yet available</h2><p class="muted">Quality and audit projections are unavailable. No zero-valued estimates are shown.</p></article></div>`;
 }
 function renderTasks() {
   const tasks = available("tasks");
@@ -55,6 +69,16 @@ function renderTasks() {
     contracts.find((c) => c.revision === task.brief_revision)?.contract ||
     contracts[0]?.contract;
   const rooms = available("rooms").filter((r) => r.task_id === selectedTask);
+  const usage = snapshot.usage?.tasks?.[selectedTask];
+  const usagePanel = usage
+    ? `<article class="card full"><h2>Attributed usage · partial</h2>${Object.entries(
+        usage.counters,
+      )
+        .map(([field, value]) => row(field, value === null ? "unknown" : value))
+        .join(
+          "",
+        )}${row("Coverage", usage.coverage)}${row("Gaps", usage.gaps.join(", ") || "completeness unverified")}</article>`
+    : `<article class="card full"><h2>Attributed usage</h2>${empty("No evidence-backed attribution for this task. Shared usage is not allocated equally.")}</article>`;
   const dependencies = detail("dependencies").filter(
     (d) => d.task_id === selectedTask,
   );
@@ -93,7 +117,7 @@ function renderTasks() {
       .sort((a, b) => b.at.localeCompare(a.at))
       .map((e) => row(e.kind, e.at, e.evidence))
       .join("") || empty("No recorded progress or acceptance.")
-  }</article><article class="card"><h2>Provenance coverage</h2><p class="muted">Tools &amp; instruction provenance projection unavailable. Do not infer no tools or rules were used.</p><p class="muted">Output metadata and artifact verification are not exposed as a complete task read model.</p></article></div>`;
+  }</article>${usagePanel}<article class="card"><h2>Provenance coverage</h2><p class="muted">Tools &amp; instruction provenance projection unavailable. Do not infer no tools or rules were used.</p><p class="muted">Output metadata and artifact verification are not exposed as a complete task read model.</p></article></div>`;
 }
 function renderTopology() {
   const panes = available("topology"),

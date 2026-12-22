@@ -1,6 +1,6 @@
 # KZ-25 — Usage/cost normalization và attribution
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: implemented candidate r1; scoped build/tests PASS; chưa independent Peer/Lead, provider ingestion hoặc runtime acceptance.
 - Milestone: M8.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §10.1; M8.
 - Dependencies: [KZ-06](06-m1-sqlite-journal.md), [KZ-16](16-m5-omp-bridge.md), [KZ-17](17-m5-claude-bridge.md), [KZ-18](18-m5-codex-bridge.md), [KZ-20](20-m6-room-coordination.md)
@@ -18,6 +18,14 @@ Usage observations/projections + correction/rebuild APIs và coverage-aware read
 ## Acceptance
 
 Unknown khác zero; replay không double count; missing attribution không chia đều; estimate không giả invoice; không cam kết exact total khi thiếu bridge fields.
+
+## Candidate evidence — r1 (2026-12-22)
+
+- Candidate: `master` at `8390ebe977276a7738899e0f3567d81c16a518de` plus uncommitted Main-checkout changes under the documented task-grant exception. Single Main writer for KZ-25 scope. Schema migration and immutable usage samples/corrections in `runtime/src/persistence/usage.ts`, `migrations.ts`; atomic read model in `journal.ts`; conditional Overview/Task detail in dashboard. This is not independent acceptance.
+- `cd runtime && npm run build` PASS; `npx vitest run test/usage.test.ts test/web-gateway.test.ts test/migration-backup.test.ts test/provenance-schema.test.ts` PASS (4 files, 20 tests). Checks cover cumulative/delta transitions, reset epoch, replay and conflicting replay after correction, parent/child dedup, attribution versus shared, billed versus estimate, unknown counters/baselines, overlap and missing-source gaps, correction/rebuild, legacy unmigrated gap, migration backup and authenticated gateway projection with populated usage. Cost is accepted only on delta samples with known input/output counters; cumulative cost snapshots and cost on unknown usage are rejected at ingestion.
+- Isolated Chrome headless smoke of built dashboard assets with an in-memory fixture containing task-attributed and shared usage returned `data-browser-check="PASS"` for the populated Task detail panel. This was not the actual localhost gateway or production bridge; it checks client rendering only.
+- Limits: no provider bridge emits normalized samples through this API; no provider-specific fields/pricing contract validated for OMP, Claude or Codex. Existing `usage_observations` remain legacy/unmigrated, never silently folded into a total. Empty normalized source remains unavailable, populated source remains partial/unknown. No actual-browser check of populated usage against the authenticated localhost gateway or long-lived/live restore performed. KZ-24's earlier empty-DB browser evidence does not cover this candidate.
+- Invalidation: migration/schema change, bridge field/semantics change, pricing revision or attribution evidence change, retained-source loss, projection/UI mutation, or provider native-resume change requires rechecking. Peer/Lead and Human acceptance remain pending; Herdr-managed peer panes could not be inspected or closed from this non-Herdr session (`HERDR_ENV` unset).
 
 ## Evidence và authority gate
 

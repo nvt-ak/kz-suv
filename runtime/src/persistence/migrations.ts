@@ -13,6 +13,7 @@ import { RESOURCE_SCHEMA } from "./resource-schema.js";
 import { RECOVERY_SCHEMA } from "./recovery.js";
 import { ROOM_COORDINATION_SCHEMA } from "./rooms.js";
 import { WORKFLOW_ENGINE_SCHEMA } from "./workflow.js";
+import { USAGE_SCHEMA } from "./usage.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -68,6 +69,7 @@ const MIGRATIONS = [
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), snapshot_position INTEGER NOT NULL,
     disposition TEXT NOT NULL, reconciled_at TEXT
   ) STRICT;`,
+  USAGE_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */

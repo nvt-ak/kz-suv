@@ -1,3 +1,4 @@
+import { DatabaseSync } from "node:sqlite";
 import {
   mkdtempSync,
   readFileSync,
@@ -73,6 +74,106 @@ it("serves a read-only dashboard with unavailable accounting and detail projecti
   });
 });
 
+it("serves attributed and shared usage with separate billed and estimated costs", async () => {
+  const db = new DatabaseSync(path.join(dir, "db"));
+  db.exec(
+    "INSERT INTO workflows(id,state) VALUES('workflow','active'); INSERT INTO tasks(id,workflow_id,state) VALUES('task-a','workflow','active')",
+  );
+  db.close();
+  const counters = {
+    input: 8,
+    output: 0,
+    cacheRead: null,
+    cacheWrite: null,
+    reasoning: null,
+  };
+  journal.usage.record({
+    schemaVersion: 1,
+    provider: "provider-a",
+    nativeSession: "native-1",
+    sourceSample: "one",
+    epoch: "run-1",
+    sequence: 0,
+    observedAt: "2026-12-22T00:00:00Z",
+    semantics: "delta",
+    counters,
+    evidence: "event:one",
+    coverage: "partial",
+    attribution: {
+      taskId: "task-a",
+      assignmentId: "assign",
+      executionId: "exec",
+      briefRevision: "r1",
+      evidence: "assignment-record",
+    },
+    cost: {
+      kind: "estimate",
+      amountMicros: 300,
+      currency: "USD",
+      model: "model-a",
+      priceRevision: "price-1",
+      effectiveAt: "2026-12-22",
+      method: "rate per token",
+      evidence: "price-sheet",
+    },
+  });
+  journal.usage.record({
+    schemaVersion: 1,
+    provider: "provider-a",
+    nativeSession: "native-1",
+    sourceSample: "two",
+    epoch: "run-1",
+    sequence: 1,
+    observedAt: "2026-12-22T00:01:00Z",
+    semantics: "delta",
+    counters: { ...counters, input: 5 },
+    evidence: "event:two",
+    coverage: "partial",
+    cost: {
+      kind: "billed",
+      amountMicros: 200,
+      currency: "USD",
+      model: "model-a",
+      evidence: "invoice-line",
+    },
+  });
+  gateway = await WebGateway.start(journal, dir);
+  const base = `http://127.0.0.1:${gateway.port}`;
+  const session = await fetch(`${base}/v1/session`, {
+    method: "POST",
+    headers: {
+      origin: base,
+      "content-type": "application/json",
+      authorization: `Bearer ${token}`,
+    },
+    body: "{}",
+  });
+  expect(session.status).toBe(200);
+  const response = await fetch(`${base}/v1/snapshot`, {
+    headers: { cookie: session.headers.get("set-cookie")!.split(";")[0]! },
+  });
+  expect(response.status).toBe(200);
+  const projection = (await response.json()) as {
+    coverage: { usage: string };
+    usage: {
+      total: {
+        counters: { input: number };
+        billed: Record<string, number>;
+        estimate: Record<string, number>;
+        gaps: string[];
+      };
+      tasks: Record<string, { counters: { input: number } }>;
+      shared: { counters: { input: number } };
+    };
+  };
+  expect(projection.coverage.usage).toBe("partial");
+  expect(projection.usage.total.counters.input).toBe(13);
+  expect(projection.usage.tasks["task-a"]?.counters.input).toBe(8);
+  expect(projection.usage.shared.counters.input).toBe(5);
+  expect(projection.usage.total.billed.USD).toBe(200);
+  expect(projection.usage.total.estimate.USD).toBe(300);
+  expect(projection.usage.total.gaps).toContain("unallocated");
+});
 it("replaces a crashed owner's address and closes after external address removal", async () => {
   writeFileSync(
     path.join(dir, "web.json"),
