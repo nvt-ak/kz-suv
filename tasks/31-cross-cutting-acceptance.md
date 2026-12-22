@@ -1,6 +1,6 @@
 # KZ-31 — Evidence receipts, scope acceptance và regression matrix
 
-- Trạng thái: **documentation register implemented (`delegated-r1`)**. Independent Peer `t1vn` **APPROVED**; Main accepted the bounded baseline register, not full-runtime or Human acceptance. No GAP closed. Peer session ended and pane closed after capturing `/tmp/kz31-peer-focused.png`.
+- Trạng thái: **documentation register implemented (`delegated-r1`), reconciled with task receipts E13–E30 on 2026-12-22**. Independent Peer `t1vn` **APPROVED** and Main accepted the bounded baseline only; the current receipt delta has no fresh independent Peer/Lead verdict. No full-runtime or Human acceptance; no GAP closed. Baseline Peer session ended and pane closed after capturing `/tmp/kz31-peer-focused.png`. No additional KZ-31 Peer pane/session was launched for this reconciliation.
 - Milestone: M0–M8.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §1; §2 invariants; §11–§13; operating policy.
 - Dependencies: [KZ-01](01-m0-authority-contracts.md)
@@ -21,6 +21,10 @@ Own coverage/acceptance register, không thay implementation ownership ở tasks
 Accountable author: KZ-31 delegated Lead; Main là integration owner và accepting Lead, sẽ bố trí independent Peer. Base `c516f849326686456410a0303e10502593cab8cc`, branch `task/kz-31-acceptance`; writable scope chỉ task này và hai register documents. Không recursive delegation hay worker launches. [KZ-13](13-m3-policy-stop-revocation.md) đang triển khai độc lập; chưa có candidate/check/verdict được handback cho snapshot này.
 
 Verification của handback chỉ gồm bounded standalone Node check: local links/anchors của ba files, source ID/owner reconciliation, coverage 24 GAP/43 scenarios/14 invariants, 10 milestone exits và 12 candidate records. Historical digest comparisons được ghi riêng trong evidence index; không chạy runtime tests hoặc live checks. Source/owner, authority, candidate hoặc combined-state changes invalidate phần bị ảnh hưởng; Main reverify actual integrated candidate trước acceptance.
+
+## Receipt reconciliation — 2026-12-22
+
+[Acceptance register](../docs/discovery/kz31-acceptance-register.md#current-receipt-reconciliation-2026-12-22) retains G01–G24, T01–T43, I01–I14 and §12 milestone exits while distinguishing baseline status from the post-baseline [E13–E30 evidence index](../docs/discovery/kz31-evidence.md#post-baseline-receipts-e13e30). The delta cites task-recorded candidate/check/verdict/limitations; it is **not** a newly executed integrated runtime check or a Peer/Lead acceptance of each changed task. In particular, KZ-22 Peer requests changes, KZ-17 Claude is static, KZ-18/19 are blocked and KZ-29 remains partial. Independent review for this new register delta is still open. `herdr-app ls` on this reconciliation showed only Main terminal `t1tb` in the `kz-suv` space, no related Peer pane; therefore there was no live KZ-31 Peer session/pane to end or close. The already-closed baseline Peer requires no further action. Do not close Main or unverified owners' resources. The separate `herdr` CLI was not used because `HERDR_ENV=1` was not present.
 
 ## Acceptance
 
