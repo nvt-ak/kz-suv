@@ -1,0 +1,43 @@
+# kz-suv
+
+kz-suv là daemon cục bộ và dashboard cho workflow Chief of Staff trong Herdr. Repository còn chứa [architecture plan](docs/plans/brief-orchestration.md), [31 task records](tasks/README.md) và [acceptance/regression register](docs/discovery/kz31-acceptance-register.md). Hoàn thành task/documentation **không** đồng nghĩa toàn hệ thống đã được chấp nhận cho vận hành production: xem [candidate evidence](docs/discovery/kz31-evidence.md) trước khi dựa vào một capability.
+
+## Chạy cục bộ
+
+Yêu cầu Node.js **24.15.0** và npm. Lệnh dưới đây dùng data directory mặc định `~/.local/share/kz-suv`; có thể chọn data directory riêng bằng `--data-dir <path>` trên **mọi** lệnh CLI hoặc đặt `KZ_SUV_DATA_DIR`. Không dùng data directory đang thuộc daemon khác.
+
+```sh
+cd runtime
+npm ci
+npm run build
+node dist/cli.js start
+node dist/cli.js status
+node dist/cli.js logs --lines 50
+# Khi kết thúc:
+node dist/cli.js stop
+```
+
+`start` khởi chạy daemon detached và đợi trạng thái process `ready`; trạng thái đó **không** xác nhận Core/provider dispatch hay workflow recovery. Browser đóng không dừng daemon. Nếu gặp stale lock/socket, **không** xóa hoặc ghi đè khi chưa xác minh chủ cũ đã ngừng và quyền sở hữu; xem [CLI lifecycle và recovery](runtime/docs/runtime-cli.md). Chưa có macOS service tự cài đặt hoặc bằng chứng supervision/restart lúc login được chấp nhận.
+
+## Mở dashboard
+
+Khi daemon chạy, địa chỉ HTTP loopback được ghi tại `<data-dir>/runtime/web.json` (`host`, `port`); port được chọn động. Với data directory mặc định, từ thư mục `runtime` chạy:
+
+```sh
+node -e 'const a=require(process.env.HOME+"/.local/share/kz-suv/runtime/web.json"); console.log(`http://${a.host}:${a.port}/`)'
+```
+
+Mở URL in ra trong browser **trên cùng máy**. Với `--data-dir` hoặc `KZ_SUV_DATA_DIR`, đọc `<data-dir>/runtime/web.json` tương ứng. Không expose port hoặc file credentials ra mạng. Nếu không thấy file hoặc không kết nối được, kiểm tra `status` và `logs` thay vì đoán port.
+
+Đăng nhập bằng **operator token riêng** trong `<data-dir>/runtime/policy.operator.json`, không dùng IPC token. File này phải do operator provision: regular file do UID hiện tại sở hữu, mode `0600`, JSON có `principal` là grant issuer và `token` là 32 byte ngẫu nhiên mã hóa lowercase hex (64 ký tự). Không có credential mặc định hoặc tự sinh. Dashboard đọc lại credential mỗi lần đăng nhập, nên có thể provision/rotate file khi daemon đang chạy để đăng nhập mới; **IPC/policy** chỉ đọc credential khi gateway khởi động, cần restart daemon để thay đổi có hiệu lực ở đó. Các browser session đã cấp vẫn tồn tại đến khi logout, hết hạn hoặc daemon restart. Xem [operator setup và authority](runtime/docs/policy-gateway.md). Giữ token bí mật, không đưa vào URL, logs hoặc commit.
+
+Dashboard hiển thị snapshot/evidence đã lưu (Overview, Task detail, Usage & performance, Quality & audit, topology); nguồn chưa được quan sát vẫn là **unknown**, không phải zero hay bằng chứng vắng mặt. Phiên đăng nhập không chứng minh người dùng là Human hoặc tự cấp quyền approval. Các mutation được phép vẫn chịu grant/revision và policy gate riêng. Không coi dashboard hoặc local IPC là giao diện điều khiển Core/provider tùy ý.
+
+## Tra cứu và kiểm tra
+
+- `node dist/cli.js --help` — lệnh, flags và exit codes hiện có; `node dist/cli.js config` — cấu hình hiệu lực đã redact.
+- `npm run typecheck` — kiểm tra TypeScript; `npm test` — Vitest (tự build trước). Các lệnh kiểm tra không thay thế runtime/Peer/Human acceptance.
+- [Coverage register](tasks/COVERAGE.md) — source/owner của G01–G24 và T01–T43; [KZ-31](tasks/31-cross-cutting-acceptance.md) — giới hạn chấp nhận và các receipt E01–E30.
+- [Local IPC](runtime/docs/local-ipc.md), [policy gateway](runtime/docs/policy-gateway.md) — ranh giới auth/authority. Live provider control, fault injection, external publication và cleanup cần quyền riêng theo [operating policy](HC_OCHESTRATOR.md).
+
+Các giới hạn quan trọng tại thời điểm ghi: OMP mới có một lần giao task scoped được acknowledgment, không chứng minh unattended/general dispatch; Claude bridge chưa được functional-accepted; Codex và provider-native recovery còn blocked. KZ-22 backup/restore có Peer yêu cầu sửa; KZ-29 còn partial. Không suy luận các milestone M0–M8 hoặc 24 GAP đã đóng chỉ từ 31 task records.

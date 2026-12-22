@@ -301,12 +301,6 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
     try {
       await logger.flush();
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
-      logger.info(
-        { event: "daemon.ready", pid: identity.pid, dataDir: config.dataDir },
-        "daemon ready",
-      );
-      await logger.flush();
-      if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       journal = new Journal({ file: paths.db, busyTimeoutMs: 1000 });
       daemonFence = journal.ownership.acquireDaemon(record.bootId);
       journal.recoverAttempts();
@@ -322,6 +316,12 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       phase = "ready";
       const state = persist("ready");
+      logger.info(
+        { event: "daemon.ready", pid: identity.pid, dataDir: config.dataDir },
+        "daemon ready",
+      );
+      await logger.flush();
+      if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       heartbeatTimer = setInterval(() => {
         if (shuttingDown) return;
         heartbeatSeq += 1;

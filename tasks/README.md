@@ -16,8 +16,15 @@ Breakdown của [architecture plan](../docs/plans/brief-orchestration.md), khôn
 | KZ-14 | done, scoped | Peer `t1vr` xác nhận hai blocker đã đóng; Main chấp nhận tích hợp cục bộ. Build và 55 scoped tests PASS; không live runtime acceptance. |
 | KZ-15 | done, scoped | `c2` sửa T17 qua Peer `t1w0` và Lead `t1tb`; sau tích hợp TypeScript build PASS, 29 test recovery/observation PASS. Chưa runtime acceptance. |
 | KZ-16 | implemented, scoped | [Activation và dispatch cô lập](16-m5-omp-bridge.md#functional-acceptance-record) với OMP 19.8.2; 65 test dispatch/caller PASS. Live dispatch và recovery chưa được chấp nhận. |
-| KZ-17–18 | blocked | [Provider capability matrix](../docs/discovery/provider-capability-matrix.md#6-blocked--pending) chưa có activation/ack contract được xác minh hoặc quyền chạy probe cô lập cho Claude/Codex. |
-| KZ-19–30 | planned | Chờ các dependency tương ứng trong bảng bên dưới; chưa có acceptance. |
+| KZ-17 | candidate in_review | [Scoped OMP delivery](17-m5-claude-bridge.md) được acknowledged; Claude bridge có static candidate trong worktree, chưa independent Peer/Lead hoặc functional/runtime acceptance. |
+| KZ-18 | blocked | [Codex discovery](18-m5-codex-bridge.md) chưa xác minh registration/ack theo revision; thiếu authority chạy probe cô lập, chưa functional acceptance. |
+| KZ-19 | acceptance blocked | [Provider recovery assessment](19-m4b-provider-recovery.md) đã đối chiếu ba provider; thiếu native resume/context/run binding runtime proof. |
+| KZ-20 | implemented, scoped | [Room coordination](20-m6-room-coordination.md) có candidate và scoped tests PASS; chưa live runtime acceptance. |
+| KZ-21 | implemented, scoped | [Workflow/context review](21-m6-workflow-context-review.md) có scoped checks và static Peer review; chưa Human hoặc provider-swap runtime acceptance. |
+| KZ-22 | in_review, changes requested | [Backup/restore](22-m7-backup-restore.md) có scoped tests PASS; independent Peer yêu cầu sửa, chưa technical/runtime/Human acceptance. |
+| KZ-23–28 | implemented candidates, scoped | [Web gateway](23-m7-web-gateway.md), [models dashboard](24-m7-dashboard-available-models.md), [usage](25-m8-usage-cost.md), [health](26-m8-time-health.md), [quality](27-m8-quality-ledger.md), [provenance](28-m8-tools-instructions.md): scoped checks theo từng receipt; chưa đủ independent review/Lead hoặc runtime/Human acceptance, provider data coverage vẫn partial. |
+| KZ-29 | partial implementation | [Audit/improvements](29-m8-audit-improvements.md) có candidate và scoped checks; chưa đủ acceptance hoặc independent Peer/Lead. |
+| KZ-30 | implemented candidate, scoped | [Final dashboard](30-m8-dashboard-final.md) có scoped checks và isolated browser smoke; chưa independent Peer/Lead hoặc Human acceptance, provider-wide coverage chưa chứng minh. |
 | KZ-31 | done, documentation scope | Independent Peer `t1vn` APPROVED; Main chấp nhận baseline register. Không đóng GAP hoặc chấp nhận runtime. |
 
 Evidence launch/ACK: [M0 receipt](../docs/discovery/m0-launch-receipt.md). Đây là quan sát đã ghi nhận, không phải live status tự động.

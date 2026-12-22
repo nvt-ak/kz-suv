@@ -79,11 +79,13 @@ describe("fix-r3 lifecycle fencing", () => {
     const { logger, gate } = deferredLogger();
     const handle = startDaemon({ context: ctx, logger });
     handles.push(handle);
+    const info = vi.spyOn(logger, "info");
     mkdirSync(ctx.paths.state);
     const outcome = expect(handle.ready).rejects.toThrow();
     gate.resolve();
     await outcome;
     expect(readLock(ctx.paths.lock).kind).toBe("absent");
+    expect(info.mock.calls.some(([fields]) => fields.event === "daemon.ready")).toBe(false);
   });
 
   it("preserves replacement lock and state during shutdown", async () => {
@@ -170,6 +172,8 @@ describe("fix-r3 configuration and sinks", () => {
     const handle = startDaemon({ context: explicit });
     handles.push(handle);
     await handle.ready;
+    expect(readStatus(explicit).process).toBe("ready");
+    expect(readFileSync(path.join(explicit.paths.runtimeDir, "web.json"), "utf8")).toBeTruthy();
     await handle.shutdown("test");
     expect(readFileSync(file, "utf8")).toContain("daemon.ready");
   });
