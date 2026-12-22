@@ -102,6 +102,10 @@ The rows below describe the `provider-r1` baseline. Subsequent Human-authorized 
 
 Re-run this bounded discovery (not every task) when: any provider version changes; installed help output or hook/config files change; session storage schema (`version`, `session_meta`, transcript record types) changes; KZ-01 resolves an authority/attachment route; any claim is contradicted by later runtime observation.
 
+## 7.1 Bounded OMP 19.8.6 live delivery update (2026-12-22)
+
+This is a versioned addendum, not a rewrite of the `v19.8.0` discovery baseline or other providers' statuses. `runtime-verified` only for the owned one-shot native App/Core canary: the OMP extension identified session `01a29b85-86b9-76ec-9ee9-b3150f795300` and terminal `t1xs`, acknowledged a matching operative grant/revision, emitted `message_start` for the exact agent-attributed task, and the real daemon journal resolved attempt `omp:bdc2351e-24fd-4cfb-bdf8-c8c826f0b81d` to `delivery: acknowledged`, `execution: unknown`. See [KZ-16 live acceptance record](../../tasks/16-m5-omp-bridge.md#live-dispatch-gate--owned-canary-verified-production-route-pending). This is historical evidence for the pre-review candidate only: Peer found its `message_start` receipt could match an unrelated agent-attributed message with identical text. The revised adapter injects a per-delivery marker; an owned App/Core canary with OMP 19.8.6 on pane `pb994e6d6c9123b59a6e63ed24f4345bd` reached durable `delivery: acknowledged`, `execution: unknown` for attempt `omp:f6b72546-971e-4f16-bfba-c4fac297e2f6` (receipt `/var/folders/qd/vtnp582d5xbdh46zr2dmx1x80000gn/T/kz16-live-authorized-eoXnSE/receipt.json`). Independent Peer acceptance for the revised candidate is pending. No automatic registration, recovery, assistant completion or general production dispatch is claimed. Invalidate on OMP event/extension API, App/Core identity/launch, policy, model or target-session change.
+
 ## 8. Historical checks performed for baseline m0-r1
 
 - Every relative Markdown link above resolves from `docs/discovery/` to an existing repo file.

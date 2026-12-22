@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { chmodSync, lstatSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { dirname, isAbsolute } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 import { Frames } from "../ipc/protocol.js";
 import {
   nativeIdentity,
@@ -26,6 +26,7 @@ type Extension = {
   ): void | Promise<void>;
   on(
     event:
+      | "message_start"
       | "session_start"
       | "session_before_switch"
       | "session_switch"
@@ -60,10 +61,12 @@ function native(pi: Extension, path: string, key: string): void {
   let active = true;
   let server: ReturnType<typeof createServer> | undefined;
   let owner: Socket | undefined;
+  let pending: { attemptId: string; text: string; socket: Socket; sessionId: string; acknowledge(): void } | undefined;
   const sockets = new Set<Socket>();
   const invalidate = () => {
     if (!active) return;
     active = false;
+    pending = undefined;
     for (const socket of sockets) socket.destroy();
     server?.close();
   };
@@ -76,6 +79,19 @@ function native(pi: Extension, path: string, key: string): void {
     "session_shutdown",
   ] as const)
     pi.on(event, invalidate);
+
+  pi.on("message_start", (event, ctx) => {
+    if (!pending || !owner || !active || pending.socket !== owner || owner.destroyed) return;
+    const message = (event as { message?: { role?: string; attribution?: string; content?: unknown } }).message;
+    if (message?.role !== "user" || message.attribution !== "agent" ||
+      !Array.isArray(message.content) || message.content.length !== 1 ||
+      (message.content[0] as { type?: string; text?: string }).type !== "text" ||
+      (message.content[0] as { text?: string }).text !== pending.text ||
+      ctx.sessionManager.getSessionId() !== pending.sessionId) return;
+    const { acknowledge } = pending;
+    pending = undefined;
+    acknowledge();
+  });
 
   pi.on("session_start", (_, ctx) => {
     if (!active || server) return;
@@ -181,18 +197,19 @@ function native(pi: Extension, path: string, key: string): void {
             )
               throw new Error("OMP native dispatch rejected");
             consumed = true;
-            void Promise.resolve(
-              pi.sendUserMessage(text, { attribution: "agent" }),
-            )
-              .then(() => {
-                if (current() && !socket.destroyed)
-                  send({
-                    type: "native_accepted",
-                    attemptId,
-                    proof: proof("accepted", { attemptId }),
-                  });
-              })
-              .catch(() => socket.destroy());
+            // The provider event carries no submission ID. Give this one input an
+            // unguessable marker so an independently queued identical task cannot ack it.
+            const deliveredText = `${text}\n\n[kz-suv delivery ${randomUUID()}]`;
+            pending = { attemptId, text: deliveredText, socket, sessionId: identity.sessionId, acknowledge: () => {
+              if (current() && !socket.destroyed)
+                send({ type: "native_accepted", attemptId, proof: proof("accepted", { attemptId }) });
+            } };
+            try {
+              void Promise.resolve(pi.sendUserMessage(deliveredText, { attribution: "agent" }))
+                .catch(() => socket.destroy());
+            } catch {
+              socket.destroy();
+            }
           });
         } catch {
           socket.destroy();
@@ -204,6 +221,11 @@ function native(pi: Extension, path: string, key: string): void {
       if (!active) return;
       try {
         chmodSync(path, 0o600);
+        writeFileSync(
+          join(dirname(path), "identity.json"),
+          JSON.stringify(identity),
+          { flag: "wx", mode: 0o600 },
+        );
       } catch {
         invalidate();
       }
@@ -213,11 +235,18 @@ function native(pi: Extension, path: string, key: string): void {
 
 export default function activate(pi: Extension): void {
   const path = process.env.KZ16_NATIVE_SOCKET;
-  const key = process.env.KZ16_NATIVE_KEY;
-  if (path !== undefined || key !== undefined) {
-    if (!path || !key)
+  const keyFile = process.env.KZ16_NATIVE_KEY_FILE;
+  if (path !== undefined || keyFile !== undefined) {
+    if (!path || !keyFile || dirname(path) !== dirname(keyFile))
       throw new Error("Incomplete OMP native launch configuration");
-    native(pi, path, key);
+    const stat = lstatSync(keyFile);
+    if (
+      !stat.isFile() ||
+      stat.uid !== process.getuid?.() ||
+      (stat.mode & 0o777) !== 0o600
+    )
+      throw new Error("Untrusted OMP native launch key");
+    native(pi, path, readFileSync(keyFile, "utf8"));
     return;
   }
   let binding: string | undefined;

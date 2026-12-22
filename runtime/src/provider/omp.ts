@@ -234,6 +234,7 @@ export class OmpBridge {
     }
     if (this.phase === "bound" && this.sentAttempt && f.type === "native_accepted" && f.attemptId === this.sentAttempt &&
         verifyNativeProof(this.proof("accepted", { attemptId: this.sentAttempt }), f.proof)) {
+      this.assertTarget();
       this.journal.commands.reconcile({ id: `${this.sentAttempt}:ack`, attemptId: this.sentAttempt, delivery: "acknowledged",
         evidence: `OMP native extension accepted ${this.contract!.sessionId} on ${this.epoch}`, observedAt: new Date().toISOString() });
       return;

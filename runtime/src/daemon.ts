@@ -27,6 +27,10 @@ import {
   type OmpTarget,
 } from "./provider/omp.js";
 import type { Socket } from "node:net";
+import { launchOwnedOmp, UnboundOmpLaunchError, type HerdrControl, type OwnedOmpLaunch } from "./provider/omp-herdr.js";
+import type { NativeIdentity } from "./provider/omp-native.js";
+import type { CommandContract } from "./persistence/commands.js";
+import type { DispatchFence, PriorDisposition } from "./persistence/ownership.js";
 import type { Readable, Writable } from "node:stream";
 
 export const RUNTIME_VERSION = "0.1.0";
@@ -63,6 +67,20 @@ export interface DaemonHandle {
     socket: Socket,
     channel: OmpNativeChannel,
   ): OmpBridge;
+  /** Internal trusted coordinator route; requires provisioned identity, grant and dispatch fence. */
+  launchOmp(options: {
+    control: HerdrControl;
+    sourceTerminal: string;
+    cwd: string;
+    ompBinary: string;
+    extension: string;
+    model: string;
+    target(binding: { pane: string; terminal: string; incarnation: string; identity: NativeIdentity }): OmpTarget;
+  }): Promise<OwnedOmpLaunch>;
+  /** Reconciliation must be established by the caller; never inferred from startup. */
+  enableOmpDispatch(reconciliation: string): void;
+  acquireOmpCoordinator(room: string, coordinator: string, prior?: PriorDisposition): DispatchFence;
+  dispatchOmp(binding: OwnedOmpLaunch, fence: DispatchFence, command: Omit<CommandContract, "payloadHash">, text: string): string;
 }
 
 export interface DaemonOptions {
@@ -147,6 +165,10 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
   let heartbeatSeq = 0;
   let phase: DaemonPhase = "starting";
   let shuttingDown = false;
+  const ownedOmp = new Set<OwnedOmpLaunch>();
+  let unresolvedOwnedOmp = false;
+  const unresolvedBindings = new Set<OwnedOmpLaunch>();
+  let pendingOmpLaunches = 0;
   let shutdownPromise: Promise<void> | null = null;
   let heartbeatTimer: NodeJS.Timeout | null = null;
   const stopped = Promise.withResolvers<DaemonStopResult>();
@@ -190,6 +212,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         reason === "heartbeat_failed" ||
         reason === "log_sink_failed" ||
         reason === "startup_failed";
+      let unresolvedOmp = unresolvedOwnedOmp || pendingOmpLaunches > 0;
       try {
         try {
           logger.info(
@@ -207,9 +230,21 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
               try {
                 try {
                   await gateway?.close();
+                  for (const binding of [...ownedOmp]) {
+                    try {
+                      binding.close();
+                    } catch {
+                      // The pane may have moved; close() still revokes the local channel and key.
+                      failed = true;
+                      unresolvedOmp = true;
+                    }
+                  }
+                  ownedOmp.clear();
+                  if (unresolvedBindings.size > 0) unresolvedOmp = true;
+                  if (unresolvedOmp) failed = true;
                   for (const bridge of ompBridges.values()) bridge.close();
                 } finally {
-                  if (journal && daemonFence)
+                  if (journal && daemonFence && !unresolvedOmp)
                     journal.ownership.releaseDaemon(daemonFence);
                 }
               } finally {
@@ -281,7 +316,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
     input: Writable,
     native?: OmpNativeChannel,
   ): OmpBridge {
-    if (phase !== "ready" || !journal || !daemonFence)
+    if (phase !== "ready" || shuttingDown || !journal || !daemonFence)
       throw new Error("Daemon is not ready for OMP attachment");
     const store = journal,
       fence = daemonFence,
@@ -304,6 +339,8 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       },
       (error) => {
         ompBridges.delete(terminal);
+        ompStreams.delete(output);
+        ompStreams.delete(input);
         if (native) input.destroy();
         if (error)
           logger.error(
@@ -320,7 +357,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
     return bridge;
   }
 
-  return {
+  const handle: DaemonHandle = {
     ready,
     stopped: stopped.promise,
     shutdown,
@@ -336,5 +373,58 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         throw new Error("Expected a connected local OMP socket");
       return attachOmp(target, socket, socket, channel);
     },
+    async launchOmp(options) {
+      if (phase !== "ready" || shuttingDown || !journal || !daemonFence)
+        throw new Error("Daemon is not ready for OMP launch");
+      let binding: OwnedOmpLaunch;
+      pendingOmpLaunches++;
+      try {
+        binding = await launchOwnedOmp({ ...options, daemon: handle, registry: journal.canonical });
+      } catch (error) {
+        if (error instanceof UnboundOmpLaunchError) unresolvedOwnedOmp = true;
+        throw error;
+      } finally {
+        pendingOmpLaunches--;
+      }
+      if (phase !== "ready" || shuttingDown) {
+        try {
+          binding.close();
+        } finally {
+          throw new Error("Daemon stopped during OMP launch");
+        }
+      }
+      const close = binding.close.bind(binding);
+      const owned: OwnedOmpLaunch = { ...binding, close() {
+        try {
+          close();
+          ownedOmp.delete(owned);
+          unresolvedBindings.delete(owned);
+        } catch (error) {
+          // Revoking the local channel does not prove that the external pane stopped.
+          unresolvedBindings.add(owned);
+          throw error;
+        }
+      } };
+      ownedOmp.add(owned);
+      return owned;
+    },
+    enableOmpDispatch(reconciliation) {
+      if (phase !== "ready" || shuttingDown || !journal || !daemonFence)
+        throw new Error("Daemon is not ready for OMP dispatch");
+      journal.ownership.enableDispatch(daemonFence, reconciliation);
+    },
+    acquireOmpCoordinator(room, coordinator, prior) {
+      if (phase !== "ready" || shuttingDown || !journal || !daemonFence)
+        throw new Error("Daemon is not ready for OMP coordinator");
+      return journal.ownership.acquireCoordinator(daemonFence, room, coordinator, prior);
+    },
+    dispatchOmp(binding, fence, command, text) {
+      if (phase !== "ready" || shuttingDown || !journal || !daemonFence || !ownedOmp.has(binding) ||
+          ompBridges.get(command.terminalId) !== binding.bridge)
+        throw new Error("OMP binding is not owned by this daemon");
+      journal.ownership.assertDispatch(fence);
+      return binding.bridge.dispatch(fence, command, text);
+    },
   };
+  return handle;
 }

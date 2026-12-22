@@ -3,8 +3,11 @@ import { randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import extension from "../src/provider/omp-extension.js";
+import type { HerdrControl } from "../src/provider/omp-herdr.js";
+import type { OwnedOmpLaunch } from "../src/provider/omp-herdr.js";
 import { once } from "node:events";
 import {
+  existsSync,
   mkdtempSync,
   mkdirSync,
   realpathSync,
@@ -33,10 +36,10 @@ const id = "01a2943f-7e16-745c-b8b0-33cea1d14b6f";
 const emit = (output: PassThrough, data: object) =>
   output.write(JSON.stringify(data) + "\n");
 
-async function fixture(dispatch = false) {
+async function fixture(dispatch = false, launcher = false) {
   const dir = mkdtempSync(join(tmpdir(), "kz-omp-"));
   const ctx = loadContext({ argv: ["--data-dir", dir], env: {}, home: dir });
-  const daemon = dispatch ? undefined : startDaemon({ context: ctx });
+  const daemon = dispatch && !launcher ? undefined : startDaemon({ context: ctx });
   await daemon?.ready;
   const journal = new Journal({ file: ctx.paths.db, busyTimeoutMs: 1000 });
   const at = new Date().toISOString();
@@ -52,6 +55,7 @@ async function fixture(dispatch = false) {
     evidence: ["owned stdio"],
   };
   const registry = journal.canonical;
+  const contract = launcher ? { ...command, incarnation: "111" } : command;
   const m = registry.identify(
     {
       kind: "machine",
@@ -75,14 +79,14 @@ async function fixture(dispatch = false) {
       scope: c.id,
       externalId: "t",
       identityEvidence: ["terminal"],
-      incarnation: { id: command.incarnation, evidence: "owned" },
+      incarnation: { id: contract.incarnation, evidence: "owned" },
     },
     evidence,
   );
   registry.map("pane-terminal", pane.id, terminal.id, evidence);
-  let bound = { ...command, terminalId: terminal.id };
+  let bound = { ...contract, terminalId: terminal.id };
   register(ctx.paths.db, bound);
-  const fence = dispatch ? activate(journal) : undefined;
+  const fence = dispatch ? (launcher ? (daemon!.enableOmpDispatch("verified isolated fixture reconciliation"), daemon!.acquireOmpCoordinator(bound.roomId, "fixture coordinator")) : activate(journal)) : undefined;
   if (fence) {
     const workspace = journal.resources.prepare(fence, {
       id: "docs",
@@ -158,7 +162,7 @@ async function fixture(dispatch = false) {
         await daemon?.shutdown("test cleanup");
       } finally {
         journal.close();
-        rmSync(dir, { recursive: true, force: true });
+        rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
       }
     },
   };
@@ -379,6 +383,225 @@ it.each([true, false])(
   },
 );
 
+it("binds an owned App/Core receipt through the real daemon and policy journal", async () => {
+  const f = await fixture(false, true);
+  const sessionId = id;
+  let split = false;
+  let shutdown: (() => void) | undefined;
+  let keyFile: string | undefined;
+  const control: HerdrControl = {
+    list: () => ({ spaces: [{ id: "space", tabs: [{ id: "tab", terminals: [
+      { pane: "source", terminal: "main" }, ...(split ? [{ pane: "p", terminal: "t" }] : []),
+    ] }] }] }),
+    terminal: () => ({ address: "t", state: "live", pid: process.pid, created_ms: 111,
+      foreground: { name: "omp", pid: process.pid, cwd: process.cwd() } }),
+    split: (_source, argv) => {
+      expect(_source).toBe("source");
+      vi.stubEnv("KZ16_NATIVE_SOCKET", argv[5]);
+      vi.stubEnv("KZ16_NATIVE_KEY_FILE", argv[6]);
+      vi.stubEnv("HC_TERMINAL_ID", "t");
+      keyFile = argv[6];
+      const context = { sessionManager: { getSessionId: () => sessionId }, ui: { notify() {} },
+        isIdle: () => true, hasPendingMessages: () => false };
+      extension({ sendUserMessage() {}, registerCommand() {}, on(event, handler) {
+        if (event === "session_start") handler({}, context);
+        if (event === "session_shutdown") shutdown = () => handler({}, context);
+      } });
+      split = true;
+      return { pane: "p", terminal: "t" };
+    },
+    close: vi.fn(),
+  };
+  let owned: OwnedOmpLaunch | undefined;
+  try {
+    owned = await f.daemon!.launchOmp({ control,
+      sourceTerminal: "main", cwd: process.cwd(), ompBinary: "omp", extension: "extension.js", model: "offline",
+      target: ({ incarnation }) => ({ ...f.target, incarnation }) });
+    expect(await owned.bridge.bound).toMatchObject({ sessionId });
+    expect(f.journal.snapshot(`omp:${owned.bridge.epoch}`)?.state).toMatchObject({ kind: "activation-ack" });
+    expect(() => f.daemon!.dispatchOmp(owned!, { daemon: { owner: "untrusted", generation: 0, token: "none" }, room: "room", coordinator: "none", generation: 0 }, f.command, "must not deliver"))
+      .toThrow(/Stale or disabled daemon fence/);
+    const fence = f.daemon!.acquireOmpCoordinator(f.command.roomId, "test owner");
+    expect(() => f.daemon!.dispatchOmp(owned!, fence, f.command, "must not deliver"))
+      .toThrow(/Stale or disabled daemon fence/);
+    await f.daemon!.shutdown("owned launch cleanup");
+    expect(control.close).toHaveBeenCalledExactlyOnceWith("p");
+    expect(existsSync(keyFile!)).toBe(false);
+  } finally {
+    if (owned) owned.close();
+    shutdown?.();
+    vi.unstubAllEnvs();
+    await f.cleanup();
+  }
+});
+
+it.each(["explicit retry", "shutdown retry"])("releases daemon ownership after a transient owned-pane close failure via %s", async (mode) => {
+  const f = await fixture(false, true);
+  let split = false;
+  let shutdown: (() => void) | undefined;
+  const control: HerdrControl = {
+    list: () => ({ spaces: [{ id: "space", tabs: [{ id: "tab", terminals: [
+      { pane: "source", terminal: "main" }, ...(split ? [{ pane: "p", terminal: "t" }] : []),
+    ] }] }] }),
+    terminal: () => ({ address: "t", state: "live", pid: process.pid, created_ms: 111,
+      foreground: { name: "omp", pid: process.pid, cwd: process.cwd() } }),
+    split: (_source, argv) => {
+      vi.stubEnv("KZ16_NATIVE_SOCKET", argv[5]);
+      vi.stubEnv("KZ16_NATIVE_KEY_FILE", argv[6]);
+      vi.stubEnv("HC_TERMINAL_ID", "t");
+      const ctx = { sessionManager: { getSessionId: () => id }, ui: { notify() {} },
+        isIdle: () => true, hasPendingMessages: () => false };
+      extension({ sendUserMessage() {}, registerCommand() {}, on(event, handler) {
+        if (event === "session_start") handler({}, ctx);
+        if (event === "session_shutdown") shutdown = () => handler({}, ctx);
+      } });
+      split = true;
+      return { pane: "p", terminal: "t" };
+    },
+    close: vi.fn().mockImplementationOnce(() => { throw new Error("App temporarily unavailable"); }),
+  };
+  try {
+    const owned = await f.daemon!.launchOmp({ control, sourceTerminal: "main", cwd: process.cwd(),
+      ompBinary: "omp", extension: "extension.js", model: "offline", target: () => f.target });
+    expect(() => owned.close()).toThrow("App temporarily unavailable");
+    if (mode === "explicit retry") owned.close();
+    await f.daemon!.shutdown("verified close retry");
+    expect(control.close).toHaveBeenCalledTimes(2);
+    expect(await f.daemon!.stopped).toMatchObject({ failed: false });
+    const inspect = new Journal({ file: f.paths.db, busyTimeoutMs: 1000 });
+    try { expect(inspect.ownership.acquireDaemon("next owner")).toBeDefined(); }
+    finally { inspect.close(); }
+  } finally {
+    shutdown?.();
+    vi.unstubAllEnvs();
+    await f.cleanup();
+  }
+});
+
+it("retains ownership after App split loses its receipt", async () => {
+  const f = await fixture(false, true);
+  const control: HerdrControl = {
+    list: () => ({ spaces: [{ id: "space", tabs: [{ id: "tab", terminals: [{ pane: "source", terminal: "main" }] }] }] }),
+    terminal: () => { throw new Error("unexpected terminal query"); },
+    split: () => { throw new Error("split response lost"); },
+    close: vi.fn(),
+  };
+  try {
+    await expect(f.daemon!.launchOmp({ control, sourceTerminal: "main", cwd: process.cwd(),
+      ompBinary: "omp", extension: "extension.js", model: "offline", target: () => f.target }))
+      .rejects.toThrow(/pane=unknown terminal=unknown/);
+    await f.daemon!.shutdown("uncertain split");
+    expect(await f.daemon!.stopped).toMatchObject({ failed: true });
+    const inspect = new Journal({ file: f.paths.db, busyTimeoutMs: 1000 });
+    try { expect(() => inspect.ownership.acquireDaemon("next owner")).toThrow(/disposition/); }
+    finally { inspect.close(); }
+    expect(control.close).not.toHaveBeenCalled();
+  } finally { await f.cleanup(); }
+});
+
+it.each(["explicit close", "daemon shutdown"])("retains daemon ownership when an owned pane cannot be safely closed by %s", async (mode) => {
+  const f = await fixture(false, true);
+  let split = false;
+  let pane = "p";
+  let shutdown: (() => void) | undefined;
+  const control: HerdrControl = {
+    list: () => ({ spaces: [{ id: "space", tabs: [{ id: "tab", terminals: [
+      { pane: "source", terminal: "main" }, ...(split ? [{ pane, terminal: "t" }] : []),
+    ] }] }] }),
+    terminal: () => ({ address: "t", state: "live", pid: process.pid, created_ms: 111,
+      foreground: { name: "omp", pid: process.pid, cwd: process.cwd() } }),
+    split: (_source, argv) => {
+      vi.stubEnv("KZ16_NATIVE_SOCKET", argv[5]);
+      vi.stubEnv("KZ16_NATIVE_KEY_FILE", argv[6]);
+      vi.stubEnv("HC_TERMINAL_ID", "t");
+      const ctx = { sessionManager: { getSessionId: () => id }, ui: { notify() {} },
+        isIdle: () => true, hasPendingMessages: () => false };
+      extension({ sendUserMessage() {}, registerCommand() {}, on(event, handler) {
+        if (event === "session_start") handler({}, ctx);
+        if (event === "session_shutdown") shutdown = () => handler({}, ctx);
+      } });
+      split = true;
+      return { pane: "p", terminal: "t" };
+    },
+    close: vi.fn(),
+  };
+  try {
+    const owned = await f.daemon!.launchOmp({ control, sourceTerminal: "main", cwd: process.cwd(),
+      ompBinary: "omp", extension: "extension.js", model: "offline", target: () => f.target });
+    pane = "other";
+    if (mode === "explicit close") expect(() => owned.close()).toThrow(/mapping changed/);
+    await f.daemon!.shutdown("identity drift");
+    expect(await f.daemon!.stopped).toMatchObject({ failed: true });
+    expect(control.close).not.toHaveBeenCalled();
+    const inspect = new Journal({ file: f.paths.db, busyTimeoutMs: 1000 });
+    try { expect(() => inspect.ownership.acquireDaemon("next owner")).toThrow(/disposition/); }
+    finally { inspect.close(); }
+  } finally {
+    shutdown?.();
+    vi.unstubAllEnvs();
+    await f.cleanup();
+  }
+});
+
+it("dispatches once through the owned daemon binding after explicit reconciliation", async () => {
+  const f = await fixture(true, true);
+  const daemon = f.daemon!;
+  let split = false;
+  let shutdown: (() => void) | undefined;
+  let accepted: (() => void) | undefined;
+  const sent = vi.fn();
+  const control: HerdrControl = {
+    list: () => ({ spaces: [{ id: "space", tabs: [{ id: "tab", terminals: [
+      { pane: "source", terminal: "main" }, ...(split ? [{ pane: "p", terminal: "t" }] : []),
+    ] }] }] }),
+    terminal: () => ({ address: "t", state: "live", pid: process.pid, created_ms: 111,
+      foreground: { name: "omp", pid: process.pid, cwd: process.cwd() } }),
+    split: (_source, argv) => {
+      vi.stubEnv("KZ16_NATIVE_SOCKET", argv[5]);
+      vi.stubEnv("KZ16_NATIVE_KEY_FILE", argv[6]);
+      vi.stubEnv("HC_TERMINAL_ID", "t");
+      const context = { sessionManager: { getSessionId: () => id }, ui: { notify() {} },
+        isIdle: () => true, hasPendingMessages: () => false };
+      extension({ sendUserMessage: sent, registerCommand() {}, on(event, handler) {
+        if (event === "session_start") handler({}, context);
+        if (event === "message_start") accepted = () => handler({ message: {
+          role: "user", attribution: "agent", content: [{ type: "text", text: sent.mock.calls[0][0] }],
+        } }, context);
+        if (event === "session_shutdown") shutdown = () => handler({}, context);
+      } });
+      split = true;
+      return { pane: "p", terminal: "t" };
+    },
+    close: vi.fn(),
+  };
+  let owned: OwnedOmpLaunch | undefined;
+  try {
+    owned = await daemon.launchOmp({ control, sourceTerminal: "main", cwd: process.cwd(),
+      ompBinary: "omp", extension: "extension.js", model: "offline", target: () => f.target });
+    const command = f.command;
+    const fence = f.fence!;
+    const attempt = daemon.dispatchOmp(owned, fence, command, "synthetic task");
+    expect(attempt).toBe(`omp:${command.id}`);
+    expect(() => daemon.dispatchOmp(owned!, fence, command, "duplicate task"))
+      .toThrow(/not eligible/);
+    expect(() => daemon.dispatchOmp({ ...owned! }, fence, command, "foreign binding"))
+      .toThrow(/not owned by this daemon/);
+    await vi.waitFor(() => expect(sent).toHaveBeenCalledOnce());
+    expect(f.journal.commands.state(command.id)?.delivery).toBe("submitted");
+    accepted!();
+    await vi.waitFor(() => expect(f.journal.commands.state(command.id)).toMatchObject({ delivery: "acknowledged" }));
+    expect(sent.mock.calls[0][0]).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
+    expect(sent.mock.calls[0][1]).toEqual({ attribution: "agent" });
+    f.journal.policy.stop(f.target.grant, "human", "revoke owned dispatch");
+    expect(() => daemon.dispatchOmp(owned!, fence, command, "after revocation"))
+      .toThrow(/not eligible/);
+  } finally {
+    shutdown?.();
+    vi.unstubAllEnvs();
+    await f.cleanup();
+  }
+});
+
 it.each([
   "accept",
   "wrong key",
@@ -394,7 +617,9 @@ it.each([
   const path = join(realpathSync(f.dir), "omp.sock");
   const key = randomBytes(32).toString("hex");
   vi.stubEnv("KZ16_NATIVE_SOCKET", path);
-  vi.stubEnv("KZ16_NATIVE_KEY", key);
+  const keyFile = join(realpathSync(f.dir), "key");
+  writeFileSync(keyFile, key, { mode: 0o600 });
+  vi.stubEnv("KZ16_NATIVE_KEY_FILE", keyFile);
   vi.stubEnv("HC_TERMINAL_ID", "owned-native");
   let verified = true;
   const identity = {
@@ -404,6 +629,7 @@ it.each([
     cwd: process.cwd(),
   };
   const handlers = new Map<string, () => void>();
+  let observedMessage: { role: string; attribution: string; content: { type: string; text: string }[] } | undefined;
   const input = vi.fn();
   const ctx = {
     sessionManager: { getSessionId: () => id },
@@ -418,7 +644,7 @@ it.each([
       sendUserMessage: input,
       registerCommand() {},
       on(event, handler) {
-        handlers.set(event, () => handler({}, ctx));
+        handlers.set(event, () => handler(event === "message_start" ? { message: observedMessage } : {}, ctx));
       },
     });
     handlers.get("session_start")!();
@@ -498,6 +724,22 @@ it.each([
       const binding = await bridge.bound;
       if (mode === "accept") {
         bridge.dispatch(f.fence!, f.command, "synthetic task");
+        await vi.waitFor(() => expect(input).toHaveBeenCalledOnce());
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        handlers.get("message_start")?.();
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        observedMessage = { role: "user", attribution: "user", content: [{ type: "text", text: "synthetic task" }] };
+        handlers.get("message_start")!();
+        observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: "unrelated task" }] };
+        handlers.get("message_start")!();
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: "synthetic task" }] };
+        handlers.get("message_start")!();
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        const deliveredText = input.mock.calls[0]?.[0] as string;
+        expect(deliveredText).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
+        observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: deliveredText }] };
+        handlers.get("message_start")!();
         expect(() =>
           bridge!.dispatch(f.fence!, f.command, "synthetic task"),
         ).toThrow(/not eligible/);
@@ -508,7 +750,7 @@ it.each([
           }),
         );
         expect(input.mock.calls).toEqual([
-          ["synthetic task", { attribution: "agent" }],
+          [deliveredText, { attribution: "agent" }],
         ]);
         return;
       }
@@ -601,7 +843,7 @@ it.skipIf(!process.env.KZ16_OMP_BINARY)(
       child.stderr.on("data", (chunk) => {
         diagnostic += String(chunk);
       });
-      const deadline = setTimeout(() => child.kill("SIGKILL"), 8000);
+      const deadline = setTimeout(() => child.kill("SIGKILL"), 15000);
       try {
         const bridge = new OmpBridge(
           f.journal,
@@ -610,6 +852,7 @@ it.skipIf(!process.env.KZ16_OMP_BINARY)(
           child.stdin,
           () => f.journal.ownership.assertDaemon(f.fence!.daemon),
           () => {},
+          12000,
         );
         const binding = await bridge.bound.catch(async (error) => {
           await end;
@@ -658,5 +901,5 @@ it.skipIf(!process.env.KZ16_OMP_BINARY)(
       await f.cleanup();
     }
   },
-  10000,
+  18000,
 );
