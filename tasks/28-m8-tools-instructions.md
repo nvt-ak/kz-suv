@@ -24,7 +24,7 @@ Analytics không retry; safety denial không agent fault; tool success và agent
 - Candidate: `master` base `b0b02fcc`; Main checkout exception trong verification policy; implementation `runtime/src/persistence/execution-provenance.ts`, migration/journal integration và `runtime/test/execution-provenance.test.ts`.
 - T40–T43: append-only evidence records, corrected projections, tool call/attempt denominator và coverage; instruction exposure/claim/assessment tách biệt. No provider collection claimed: API records only explicitly supplied source evidence, not a synthetic complete provider trace. Mediated timeout requires actual command attempt row; native timeout requires correlation and remains uncertain. Analytics has no retry execution path.
 - Checks after last code edit: `cd runtime && npm run typecheck` PASS; `npx vitest run test/execution-provenance.test.ts test/provenance-schema.test.ts test/quality.test.ts` PASS (7 tests, 3 files). Coverage: scoped persistence projections T40–T43, not live provider capture or runtime acceptance. Independent Peer review and named Lead adjudication pending; no runtime-accepted claim. Invalidate on plan/coverage revision, command-ledger identity change, provider trace capability revision, migration incompatibility or later code change.
-- Herdr pane/session closure unavailable outside Herdr (`HERDR_ENV` unset); no external review session was created or controlled here. Do not conflate this with a completed independent review.
+- `HERDR_ENV` unset chỉ giới hạn `herdr` CLI, không chặn `herdr-app`. Chưa có evidence rằng phiên này tạo hoặc đóng pane Peer KZ-28; independent review vẫn pending.
 
 ## Evidence và authority gate
 

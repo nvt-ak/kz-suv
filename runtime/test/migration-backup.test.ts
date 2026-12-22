@@ -60,6 +60,17 @@ it("keeps a readable pre-migration backup when upgrading an existing journal", (
   new Journal({ file, busyTimeoutMs: 100 }).close();
   const old = new DatabaseSync(file);
   old.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON;
+    DROP INDEX audit_records_case;
+    DROP INDEX audit_records_task;
+    DROP TABLE audit_records;
+    DROP INDEX execution_provenance_task;
+    DROP INDEX execution_provenance_source;
+    DROP INDEX execution_provenance_attempt;
+    DROP TABLE execution_provenance;
+    DROP INDEX quality_findings_task;
+    DROP TABLE quality_assessments;
+    DROP TABLE quality_cases;
+    DROP TABLE quality_observations;
     DROP INDEX task_health_facts_task;
     DROP TABLE task_health_facts;
     DROP INDEX task_time_facts_task;
