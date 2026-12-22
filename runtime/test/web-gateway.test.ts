@@ -69,7 +69,7 @@ it("serves a read-only dashboard with unavailable accounting and detail projecti
   });
   expect(snapshot.coverage).toMatchObject({
     usage: "unavailable",
-    qualityAudit: "unavailable",
+    qualityAudit: "unknown",
     freshness: "unknown",
   });
 });
@@ -155,6 +155,10 @@ it("serves attributed and shared usage with separate billed and estimated costs"
   expect(response.status).toBe(200);
   const projection = (await response.json()) as {
     coverage: { usage: string };
+    accountability: {
+      tasks: Record<string, { time: { wallElapsedMs: number | null }; quality: { findings: unknown[] }; provenance: { summary: { coverage: string } } }>;
+      usageSamples: { task: string | null; execution: string | null; provider: string; model: string | null; evidence: string }[];
+    };
     usage: {
       total: {
         counters: { input: number };
@@ -173,6 +177,13 @@ it("serves attributed and shared usage with separate billed and estimated costs"
   expect(projection.usage.total.billed.USD).toBe(200);
   expect(projection.usage.total.estimate.USD).toBe(300);
   expect(projection.usage.total.gaps).toContain("unallocated");
+  expect(projection.accountability.tasks["task-a"]?.time.wallElapsedMs).toBeNull();
+  expect(projection.accountability.tasks["task-a"]?.quality.findings).toEqual([]);
+  expect(projection.accountability.tasks["task-a"]?.provenance.summary.coverage).toBe("unknown");
+  expect(projection.accountability.usageSamples).toEqual(expect.arrayContaining([
+    expect.objectContaining({ task: "task-a", execution: "exec", provider: "provider-a", model: "model-a", evidence: "event:one" }),
+    expect.objectContaining({ task: null, execution: null, provider: "provider-a", evidence: "event:two" }),
+  ]));
 });
 it("replaces a crashed owner's address and closes after external address removal", async () => {
   writeFileSync(

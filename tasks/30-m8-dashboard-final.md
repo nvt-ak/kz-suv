@@ -1,6 +1,6 @@
 # KZ-30 — Populate final accountability và provenance surfaces
 
-- Trạng thái: planned; chưa triển khai, chưa runtime-accepted.
+- Trạng thái: implemented candidate r1; scoped checks và isolated actual-browser smoke PASS; chưa independent Peer/Lead hoặc Human acceptance; provider-wide data coverage chưa được chứng minh.
 - Milestone: M8.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) ADR-012; §10.1–10.2; M8.
 - Dependencies: [KZ-24](24-m7-dashboard-available-models.md), [KZ-25](25-m8-usage-cost.md), [KZ-26](26-m8-time-health.md), [KZ-27](27-m8-quality-ledger.md), [KZ-28](28-m8-tools-instructions.md), [KZ-29](29-m8-audit-improvements.md)
@@ -18,6 +18,13 @@ Final six mandatory dashboard surfaces và actual-browser verification; availabl
 ## Acceptance
 
 Không mock data để claim complete; thiếu provider data là limitation visible, không zero/compliance pass; pending effectiveness không fabricate success.
+
+## Candidate evidence — r1 (2026-12-22)
+
+- Candidate: `master` at `bd1d2e6` plus Main-checkout KZ-30 changes under the documented task-grant exception; one Main writer. `runtime/src/persistence/journal.ts` projects retained usage samples, task time/health, quality, execution provenance and audit case/action history through authenticated snapshot; `runtime/src/web/dashboard.*` renders six read-only surfaces, task/execution/provider/model sample filters and evidence drilldown. The existing Overview usage aggregates remain coverage-qualified; no provider ingestion or causal effectiveness is inferred.
+- Checks after final code edit: `cd runtime && npm run build` PASS; `npx vitest run test/web-gateway.test.ts test/usage.test.ts test/time-health.test.ts test/quality.test.ts test/execution-provenance.test.ts test/audit.test.ts` PASS (6 files, 28 tests); `node --check src/web/dashboard.js` PASS. Isolated Chromium headless against disposable loopback gateway/credential: authenticated navigation through Overview, Task detail, Usage & performance, Quality & audit, Live topology and Decisions & approvals PASS; empty-state unknown coverage rendered. Browser smoke did not validate populated production data or every responsive layout.
+- Coverage/limits: snapshot accountability is bounded to 64 visible tasks, 128 audit cases and 256 current usage source samples, with truncation flag. Source completeness, provider bridge ingestion, model identification absent cost evidence, artifact/output projections and effectiveness cohorts remain partial/unknown; pending verification is not reported as success. Earlier KZ-29 partial implementation remains a dependency limit. No technical or Human acceptance claimed.
+- Invalidation: source schema/projection or correction semantics, gateway auth, browser runtime, provider bridge capability, audit/quality obligations or post-candidate edits require scoped re-verification. Independent Peer review and named Lead acceptance remain open. This session has no Herdr-managed pane (`HERDR_ENV` unset), so no related peer-review sessions or panes were identified/closed; do not close unverified owners' resources.
 
 ## Evidence và authority gate
 

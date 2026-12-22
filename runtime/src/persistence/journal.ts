@@ -549,6 +549,7 @@ export class Journal {
     decisions: unknown;
     details: unknown;
     usage: unknown;
+    accountability: unknown;
     coverage: object;
   } {
     this.db.exec("BEGIN");
@@ -620,6 +621,93 @@ export class Journal {
         ORDER BY m.valid_from DESC LIMIT 256`,
         )
         .all();
+      const taskIds = (tasks as { id: string }[])
+        .slice(0, 64)
+        .map((task) => task.id);
+      const asOf = new Date().toISOString();
+      const accountability = {
+        asOf,
+        tasks: Object.fromEntries(
+          taskIds.map((id) => [
+            id,
+            {
+              time: this.timeHealth.project(id, asOf),
+              quality: this.quality.rebuild(id),
+              provenance: this.executionProvenance.project(id),
+            },
+          ]),
+        ),
+        audits: (
+          this.db
+            .prepare(
+              "SELECT a.case_id,a.task_id FROM audit_records a WHERE a.kind='case' AND NOT EXISTS (SELECT 1 FROM audit_records next WHERE next.supersedes=a.id) ORDER BY a.observed_at DESC LIMIT 128",
+            )
+            .all() as { case_id: string; task_id: string }[]
+        )
+          .filter((row) => taskIds.includes(row.task_id))
+          .map((row) => ({
+            caseId: row.case_id,
+            taskId: row.task_id,
+            ...this.audit.project(row.case_id),
+          })),
+        usageSamples: (
+          this.db
+            .prepare(
+              `SELECT record FROM usage_samples s WHERE NOT EXISTS
+          (SELECT 1 FROM usage_samples next WHERE next.supersedes=s.id)
+          ORDER BY recorded_at DESC LIMIT 256`,
+            )
+            .all() as { record: string }[]
+        ).map(({ record }) => {
+          const sample = JSON.parse(record) as {
+            provider: string;
+            nativeSession: string;
+            sourceSample: string;
+            occurredAt?: string;
+            observedAt: string;
+            coverage: string;
+            evidence: string;
+            attribution?: { taskId: string; executionId: string };
+            cost?: {
+              model: string;
+              kind: string;
+              currency: string;
+              amountMicros: number;
+            };
+          };
+          return {
+            provider: sample.provider,
+            nativeSession: sample.nativeSession,
+            sourceSample: sample.sourceSample,
+            at: sample.occurredAt ?? sample.observedAt,
+            coverage: sample.coverage,
+            evidence: sample.evidence,
+            task: sample.attribution?.taskId ?? null,
+            execution: sample.attribution?.executionId ?? null,
+            model: sample.cost?.model ?? null,
+            cost: sample.cost ?? null,
+          };
+        }),
+        limits: {
+          tasks: (tasks as unknown[]).length > 64,
+          audits:
+            (
+              this.db
+                .prepare(
+                  "SELECT COUNT(DISTINCT case_id) AS n FROM audit_records WHERE kind='case'",
+                )
+                .get() as { n: number }
+            ).n > 128,
+          usageSamples:
+            (
+              this.db
+                .prepare(
+                  "SELECT COUNT(*) AS n FROM usage_samples s WHERE NOT EXISTS (SELECT 1 FROM usage_samples next WHERE next.supersedes=s.id)",
+                )
+                .get() as { n: number }
+            ).n > 256,
+        },
+      };
       return {
         version: 1,
         cursor,
@@ -628,6 +716,7 @@ export class Journal {
         topology: redactValue(topology),
         decisions: redactValue(decisions),
         usage,
+        accountability: redactValue(accountability),
         details: redactValue({
           contracts: details.map((row) => ({
             ...row,
@@ -644,7 +733,23 @@ export class Journal {
           events: "journal",
           topology: "partial",
           usage: usage.total.samples ? "partial" : "unavailable",
-          qualityAudit: "unavailable",
+          qualityAudit:
+            accountability.audits.length ||
+            Object.values(accountability.tasks).some(
+              (item) =>
+                (
+                  item as {
+                    quality: { findings: unknown[]; decisions: unknown[] };
+                    provenance: { calls: unknown[] };
+                  }
+                ).quality.findings.length ||
+                (item as { quality: { decisions: unknown[] } }).quality
+                  .decisions.length ||
+                (item as { provenance: { calls: unknown[] } }).provenance.calls
+                  .length,
+            )
+              ? "partial"
+              : "unknown",
           freshness: "unknown",
           truncated:
             [
@@ -659,7 +764,10 @@ export class Journal {
               links,
             ].some((rows) => rows.length === 256) ||
             details.length === 512 ||
-            gaps.length === 128,
+            gaps.length === 128 ||
+            accountability.limits.tasks ||
+            accountability.limits.audits ||
+            accountability.limits.usageSamples,
         },
       };
     } finally {

@@ -117,7 +117,37 @@ function renderTasks() {
       .sort((a, b) => b.at.localeCompare(a.at))
       .map((e) => row(e.kind, e.at, e.evidence))
       .join("") || empty("No recorded progress or acceptance.")
-  }</article>${usagePanel}<article class="card"><h2>Provenance coverage</h2><p class="muted">Tools &amp; instruction provenance projection unavailable. Do not infer no tools or rules were used.</p><p class="muted">Output metadata and artifact verification are not exposed as a complete task read model.</p></article></div>`;
+  }</article>${usagePanel}<article class="card full"><h2>Tools &amp; instruction provenance</h2>${renderProvenance(selectedTask)}</article></div>`;
+}
+const account = (task) => snapshot.accountability?.tasks?.[task];
+const evidence = (record) => `${record.source || "source unknown"} · ${record.evidence || "evidence unknown"} · ${record.observed_at || record.observedAt || "time unknown"} · ${record.coverage || "coverage unknown"}`;
+const list = (records, label, describe) => records?.length
+  ? records.map((record) => row(describe(record), record.status || record.outcome || record.verdict || record.level || "recorded", evidence(record))).join("")
+  : empty(`No ${label} retained; source completeness unknown.`);
+function renderProvenance(task) {
+  const p = account(task)?.provenance;
+  if (!p) return empty("No task projection available; provenance unknown.");
+  return `<p class="muted">Observed calls ${text(p.summary.observedCalls)} / denominator ${text(p.summary.denominator)} · attempts ${text(p.summary.observedAttempts)} · coverage ${text(p.summary.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.</p><h3>Tool calls &amp; attempts</h3>${list(p.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(p.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources / exposure / assessment</h3>${list(p.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(p.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(p.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(p.compliance, "compliance decisions", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict}`)}${list(p.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}<p class="muted">Availability, loading, claimed use and verified compliance are distinct. Correlation is not causation.</p>`;
+}
+const pick = (id, values, all = "All") => `<label class="label" for="${id}">${id.replace("filter-", "")}</label> <select id="${id}"><option value="">${all}</option>${values.map((v) => `<option value="${escape(v)}" ${filters[id] === v ? "selected" : ""}>${escape(v)}</option>`).join("")}</select>`;
+const filters = {};
+const unique = (rows, key) => [...new Set(rows.map((r) => r[key]).filter(Boolean))].sort();
+function renderUsage() {
+  const samples = snapshot.accountability?.usageSamples || [];
+  const keys = ["task", "execution", "provider", "model"];
+  const controls = keys.map((key) => pick(`filter-${key}`, unique(samples, key))).join(" ");
+  const filtered = samples.filter((r) => keys.every((key) => !filters[`filter-${key}`] || r[key] === filters[`filter-${key}`]));
+  const tasks = Object.entries(snapshot.accountability?.tasks || {}).filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
+  const usage = snapshot.usage;
+  const totals = usage?.total;
+  return `<p class="muted">Retained records only · provider ingestion and complete source coverage not established. Null tokens differ from zero. Billed amounts and estimates are separate; neither implies invoice completeness.</p><div class="card">${controls}</div><div class="grid"><article class="card wide"><h2>Aggregate usage &amp; cost</h2>${totals?.samples ? `${row("Samples", totals.samples, totals.coverage)}${Object.entries(totals.counters).map(([k, v]) => row(k, v)).join("")}${Object.entries(totals.billed).map(([k,v]) => row(`Billed ${k}`, `${v} micros`)).join("")}${Object.entries(totals.estimate).map(([k,v]) => row(`Estimate ${k}`, `${v} micros`)).join("")}${row("Shared / unallocated", usage.shared?.samples ?? "unknown")}${row("Gaps", totals.gaps.join(", ") || "completeness unknown")}` : empty("Usage unavailable: no retained source sample; not zero.")}</article><article class="card"><h2>Time &amp; health</h2>${tasks.map(([id, a]) => `<h3>${text(id)}</h3>${row("Elapsed", a.time.wallElapsedMs == null ? "unknown" : `${a.time.wallElapsedMs} ms`, a.time.coverage.join(", ") || "coverage unknown")}${row("Technical acceptance", a.time.timeToTechnicalAcceptMs == null ? "unknown" : `${a.time.timeToTechnicalAcceptMs} ms`)}${row("Human acceptance", a.time.timeToHumanAcceptMs == null ? "unknown" : `${a.time.timeToHumanAcceptMs} ms`)}${Object.entries(a.time.dimensionsMs).map(([k,v]) => row(k, v == null ? "unknown" : `${v} ms`)).join("")}${Object.entries(a.time.health).map(([k,v]) => row(k, v ? JSON.stringify(v.value) : "unknown", v ? `${v.source} · ${v.observedAt} · ${v.evidence}` : "no evidence")).join("")}`).join("") || empty("No selected task projection.")}</article></div><h2 class="section-title">Source samples · ${filtered.length} shown</h2><p class="muted">A sample with no cost has unknown model; no inference from provider or session. Projection capped: ${text(JSON.stringify(snapshot.accountability?.limits || {}))}</p>${table(["Task / execution", "Provider / session", "Model / cost", "Evidence / coverage"], filtered.map((r) => `<tr><td>${text(r.task)} / ${text(r.execution)}</td><td>${text(r.provider)} / ${text(r.nativeSession)}</td><td>${text(r.model)} / ${r.cost ? `${text(r.cost.kind)} ${text(r.cost.amountMicros)} ${text(r.cost.currency)} micros` : "unknown"}</td><td>${text(r.evidence)} · ${text(r.at)} · ${text(r.coverage)}</td></tr>`))}`;
+}
+function renderQuality() {
+  const tasks = Object.entries(snapshot.accountability?.tasks || {});
+  const audits = snapshot.accountability?.audits || [];
+  const controls = pick("filter-task", tasks.map(([id]) => id));
+  const selected = tasks.filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
+  return `<p class="muted">Findings are not rejection decisions; severity is ordinal, not a score. Empty evidence is unknown, never bug-free. Audit actions require later verification; pending is not success.</p><div class="card">${controls}</div>${selected.map(([id, a]) => `<article class="card"><h2>${text(id)} · quality ${text(a.quality.coverage)}</h2>${a.quality.findings.length || a.quality.decisions.length ? `${row("Confirmed incidents", a.quality.confirmedIncidents)}${row("Confirmed defects", a.quality.confirmedDefects)}${row("Rejection decisions", a.quality.rejectionDecisions)}${row("Severity distribution", JSON.stringify(a.quality.severity))}` : empty("No retained quality decisions; coverage unknown.")}<h3>Findings</h3>${list(a.quality.findings, "findings", (r) => `${r.kind} · ${r.incident} · ${r.requirement || "requirement unknown"}`)}<h3>Adjudication</h3>${list(a.quality.decisions, "decisions", (r) => `${r.kind} · ${r.subject} · ${r.severity || "severity unknown"} · ${r.actor}`)}<h3>Tool &amp; instruction assessments</h3>${list(a.provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.verdict}`)}${list(a.provenance.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict}`)}</article>`).join("") || empty("No selected task projection.")}<h2 class="section-title">Audit cases &amp; improvement effectiveness</h2>${audits.filter((a) => !filters["filter-task"] || a.taskId === filters["filter-task"]).map((a) => `<article class="card"><h3>${text(a.caseId)} · ${text(a.taskId)} · ${text(a.coverage)}</h3>${list(a.records, "audit records", (r) => `${r.kind} · ${r.phase || r.hypothesis || r.trigger || r.actionId || "record"}`)}<h3>Actions &amp; later verification</h3>${a.actions.map((r) => row(`${r.owner} · ${r.scope} · ${r.successCriterion}`, r.verification.status, `${r.evidence} · ${r.verification.evaluation || "evaluation pending"} · ${r.verification.cohort ? JSON.stringify(r.verification.cohort) : "cohort unknown"}`)).join("") || empty("No retained action; effectiveness unknown.")}<p class="muted">${text(a.limits)}</p></article>`).join("") || empty("No audit cases retained; source coverage unknown.")}`;
 }
 function renderTopology() {
   const panes = available("topology"),
@@ -165,13 +195,19 @@ function render() {
   $("freshness").textContent =
     `Freshness ${snapshot.coverage?.freshness || "unknown"}`;
   $("coverage").textContent =
-    `Topology ${snapshot.coverage?.topology || "unknown"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
+    `Topology ${snapshot.coverage?.topology || "unknown"} · accounting ${snapshot.coverage?.usage || "unknown"} · quality/audit ${snapshot.coverage?.qualityAudit || "unknown"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
   $("content").innerHTML = {
     overview: renderOverview,
     tasks: renderTasks,
+    usage: renderUsage,
+    quality: renderQuality,
     topology: renderTopology,
     decisions: renderDecisions,
   }[view]();
+  document.querySelectorAll('#content select[id^="filter-"]').forEach((select) => select.addEventListener("change", (e) => {
+    filters[e.target.id] = e.target.value;
+    render();
+  }));
   $("task-picker")?.addEventListener("change", (e) => {
     selectedTask = e.target.value;
     render();
