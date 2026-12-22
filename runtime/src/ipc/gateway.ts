@@ -70,6 +70,7 @@ export class Gateway {
     private readonly socketPath: string,
     private readonly journal: Journal,
     private readonly limits: Limits,
+    private readonly provision?: (payload: unknown, principal: string) => Promise<unknown>,
   ) {
     this.tokenFile = path.join(path.dirname(socketPath), "ipc.token");
   }
@@ -255,7 +256,7 @@ export class Gateway {
                   "read.journal",
                   "record.intent",
                   "request.reconciliation",
-                  ...(operatorPrincipal ? ["policy.stop", "policy.stop.query"] : []),
+                  ...(operatorPrincipal ? ["policy.stop", "policy.stop.query", ...(this.provision ? ["task.provision"] : [])] : []),
                 ],
                 dispatch: false,
               },
@@ -296,6 +297,17 @@ export class Gateway {
             case "heartbeat":
               payloadSchemas.heartbeat.parse(msg.payload);
               break;
+            case "task.provision": {
+              if (!operatorPrincipal || !this.provision) {
+                send("error", { code: "PERMISSION_DENIED" }, msg.messageId);
+                break;
+              }
+              void this.provision(msg.payload, operatorPrincipal).then(
+                result => send("command.result", result, msg.messageId),
+                error => send("error", { code: "PROVISION_FAILED", message: String(error) }, msg.messageId),
+              );
+              break;
+            }
             case "subscribe": {
               const { after } = payloadSchemas.subscribe.parse(msg.payload);
               if (after > this.journal.highWatermark()) {

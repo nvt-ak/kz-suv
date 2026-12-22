@@ -1,11 +1,17 @@
 # KZ-16 — OMP provider bridge
 
-- Trạng thái: **implemented, scoped / revised receipt live-probed; independent Peer CONDITIONAL; general Dispatch live vẫn tắt** — activation/dispatch đã được kiểm chứng cô lập; real-daemon + App/Core + OMP 19.8.6 canary đã chạy lại sau sửa receipt. Peer `t1y4` xác nhận ba blocker trước đã xử lý trong source nhưng chưa chạy lại test hoặc xác thực manifest. Shutdown race in-flight launch được sửa; Peer `t1y9` tìm thấy socket connect chưa có deadline, sau đó Peer `t1yb` đánh giá candidate có timeout là CONDITIONAL (activation timer chặn `bridge.bound`, nhưng không chứng minh wall-clock bound khi event loop hoặc subprocess bị treo). Chưa có production coordinator/provisioner, recovery hoặc auto-registration; `dispatch: not_implemented` vẫn đúng cho startup/IPC. Xem [evidence](../docs/discovery/kz16-omp-probe.md) và [functional acceptance record](#functional-acceptance-record).
+- Trạng thái: **scoped authenticated dispatch live-probed; independent Peer CONDITIONAL; general/unattended Dispatch chưa được chấp nhận** — owned App/Core pane và native OMP session đã nhận task KZ-17; command delivery được ghi `acknowledged`, worker handback xong. Provisioner không tự động đăng ký/adopt manual pane và không chứng minh recovery hay unattended production. Xem [evidence](../docs/discovery/kz16-omp-probe.md), [trial record](#production-route-gate-after-scoped-kz-17-authorization-2026-12-22) và [functional acceptance record](#functional-acceptance-record).
 - Milestone: M5.
 - Nguồn: [plan](../docs/plans/brief-orchestration.md) §8; §10.1–10.2; M5; companion §2.
 - Dependencies: [KZ-03](03-m0-provider-discovery.md), [KZ-09](09-m2-canonical-identity.md), [KZ-12](12-m3-command-ledger.md), [KZ-13](13-m3-policy-stop-revocation.md)
 - GAP liên quan: G04,G07,G13,G15,G20,G24.
 - Scenario liên quan: T15,T22,T38.
+
+### Production route gate after scoped KZ-17 authorization (2026-12-22)
+
+Human authorized a bounded trial of KZ-17 on kz-suv, maximum two sends; see [KZ-17 trial grant](17-m5-claude-bridge.md#scoped-trial-grant-2026-12-22). `runtime/src/provider/omp-provisioner.ts` now takes authenticated `task.provision` through IPC, pins a dedicated worktree, creates task/room authority and launches an owned App/Core pane before native OMP dispatch. The first three diagnostic launches failed before any task send: unbound pane, inactive coordinator room, and conflicting command hash. Their durable receipts and pane/terminal ownership were reconciled; rooms are blocked, attempts absent and panes closed. Do not replay those keys.
+
+One fresh-key scoped send succeeded on 2026-12-22: receipt in the isolated `kz17-production-jmpmSf` data directory records `submitted` for KZ-17, pane `p821dad2b80c513241560c0bd410022b4`, terminal `t1yv`, and command `command:54865bbd78efdd63d41b5b9c27eb66203b06cf92ddbc983e27d79690d303cd4b`. SQLite command delivery became `acknowledged`, attempt `resolved`; execution remained `unknown` in that ledger, although the worker produced a handback and scoped Claude source changes in `/private/tmp/kz-suv-kz17-claude`. Graceful daemon shutdown closed the owned pane and terminal; worktree retained for integration. After the last code edit, `npm run typecheck`, `npm run build`, and six affected test files passed (91 pass, 1 skip). Peer `t1yq` accepted only a conditional supervised trial, not unattended production. Gaps: uncertain launch/dispatch and shutdown regression coverage, recovery, global dispatch enable scope, and full acceptance. No general Dispatch live promotion from this record.
 
 ## Phạm vi và công việc
 

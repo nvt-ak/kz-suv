@@ -438,7 +438,11 @@ it("T34: IPC stop derives the Human principal from a separate credential and bin
     JSON.stringify({ principal: "human", token: password }),
     { mode: 0o600 },
   );
-  const gateway = new Gateway(socket, journal, limitsSchema.parse({}));
+  const provisioned: string[] = [];
+  const gateway = new Gateway(socket, journal, limitsSchema.parse({}), async (_payload, principal) => {
+    provisioned.push(principal);
+    return { status: "submitted" };
+  });
   recordAuthority(journal);
   journal.commands.prepare(command);
   const finalize = admit();
@@ -466,6 +470,13 @@ it("T34: IPC stop derives the Human principal from a separate credential and bin
       .toEqual({ code: "FORBIDDEN_FAMILY" });
     expect(journal.policy.stopStatus(request.scope, "human")).toBeNull();
     await operator.open({ operatorToken: password });
+    await local.open();
+    const denied = local.send("task.provision", {});
+    await expect.poll(() => requestMessages.find(m => m.correlationId === denied)?.payload).toEqual({ code: "PERMISSION_DENIED" });
+    expect(provisioned).toEqual([]);
+    const submitted = operator.send("task.provision", {});
+    await expect.poll(() => resultMessages.find(m => m.correlationId === submitted)?.payload).toEqual({ status: "submitted" });
+    expect(provisioned).toEqual(["human"]);
     correlation = operator.send("policy.stop", {
       ...request,
       scope: { ...request.scope, candidate: "wrong" },

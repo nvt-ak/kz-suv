@@ -26,6 +26,7 @@ export const envelopeSchema = z.strictObject({
     "snapshot.response",
     "event.publish",
     "command.submit",
+    "task.provision",
     "command.ack",
     "command.result",
     "heartbeat",

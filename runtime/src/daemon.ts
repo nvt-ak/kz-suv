@@ -20,6 +20,7 @@ import {
 import { createLogger, type RuntimeLogger } from "./logging/logger.js";
 import { Journal } from "./persistence/journal.js";
 import { Gateway } from "./ipc/gateway.js";
+import { OmpProvisioner } from "./provider/omp-provisioner.js";
 import type { DaemonFence } from "./persistence/ownership.js";
 import {
   OmpBridge,
@@ -183,6 +184,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
   let gateway: Gateway | undefined;
   let daemonFence: DaemonFence | undefined;
   const ompBridges = new Map<string, OmpBridge>();
+  let provisioner: OmpProvisioner | undefined;
   const ompStreams = new WeakSet<Readable | Writable>();
   let heartbeatSeq = 0;
   let phase: DaemonPhase = "starting";
@@ -251,6 +253,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
             } finally {
               try {
                 try {
+                  await provisioner?.drain();
                   await Promise.all(pendingOmpLaunches);
                   unresolvedOmp = unresolvedOwnedOmp;
                   await gateway?.close();
@@ -304,7 +307,13 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       journal = new Journal({ file: paths.db, busyTimeoutMs: 1000 });
       daemonFence = journal.ownership.acquireDaemon(record.bootId);
       journal.recoverAttempts();
-      gateway = new Gateway(paths.socket, journal, config.ipc);
+      provisioner = new OmpProvisioner(journal, () => handle);
+      gateway = new Gateway(
+        paths.socket,
+        journal,
+        config.ipc,
+        (payload, principal) => provisioner!.provision(payload, principal),
+      );
       await gateway.start();
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       phase = "ready";

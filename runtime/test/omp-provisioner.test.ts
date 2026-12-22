@@ -1,0 +1,46 @@
+import { afterAll, expect, it } from "vitest";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Journal } from "../src/persistence/journal.js";
+import { OmpProvisioner, provisionSchema } from "../src/provider/omp-provisioner.js";
+import type { DaemonHandle } from "../src/daemon.js";
+const dir = mkdtempSync(join(tmpdir(), "omp-provision-test-"));
+const journal = new Journal({ file: join(dir, "journal.db"), busyTimeoutMs: 100 });
+afterAll(() => { journal.close(); rmSync(dir, { recursive: true, force: true }); });
+it("rejects invalid workspace before task creation and launch; intake is atomic", async () => {
+  let launches = 0;
+  const service = new OmpProvisioner(journal, () => ({ launchOmp() { launches++; throw Error("unexpected launch"); } } as unknown as DaemonHandle));
+  const request = { idempotencyKey: "one", taskId: "task", revision: "r1", brief: "Implement task", repository: dir, cwd: dir, base: "HEAD", branch: "task/assigned", instructions: [join(dir, "instructions.md")], sourceTerminal: "source", model: "model", authorityEvidence: "Human grant" };
+  await expect(service.provision(request, "human")).rejects.toThrow();
+  expect(launches).toBe(0);
+  expect(() => journal.createDispatchTask("w", "task", "r", "v1", "lead")).not.toThrow();
+  expect(() => journal.createDispatchTask("w2", "task", "r2", "v1", "lead")).toThrow();
+  expect(() => journal.createDispatchTask("w2", "task2", "r2", "v1", "lead")).not.toThrow();
+  expect(provisionSchema.safeParse({ ...request, shell: "unsafe override" }).success).toBe(false);
+});
+it("replays durable uncertain receipts without launching and rejects changed briefs", async () => {
+  let launches = 0;
+  const service = new OmpProvisioner(journal, () => ({ launchOmp() { launches++; throw Error("unexpected launch"); } } as unknown as DaemonHandle));
+  const request = { idempotencyKey: "duplicate", taskId: "other-task", revision: "r1", brief: "Implement task", repository: dir, cwd: dir, base: "HEAD", branch: "task/assigned", instructions: [join(dir, "instructions.md")], sourceTerminal: "source", model: "model", authorityEvidence: "Human grant" };
+  const key = createHash("sha256").update(JSON.stringify(["human", request.idempotencyKey])).digest("hex");
+  const state = { contract: JSON.stringify(provisionSchema.parse(request)), status: "uncertain", taskId: request.taskId };
+  journal.ingest({ id: "uncertain-receipt", aggregateId: `omp-provision:${key}`, aggregateSequence: 1, sourceId: "human", connectionEpoch: "local", lifetime: "unknown", observedAt: new Date().toISOString(), payloadVersion: 1, payload: state }, { version: 1, state });
+  expect(await service.provision(request, "human")).toEqual(state);
+  await expect(service.provision({ ...request, brief: "Changed task" }, "human")).rejects.toThrow("idempotency conflict");
+  expect(launches).toBe(0);
+});
+it("marks interrupted intake uncertain and refuses new work after drain", async () => {
+  const service = new OmpProvisioner(journal, () => { throw Error("must not launch"); });
+  const request = { idempotencyKey: "interrupted", taskId: "interrupted-task", revision: "r1", brief: "Implement task", repository: dir, cwd: dir, base: "HEAD", branch: "task/assigned", instructions: [join(dir, "instructions.md")], sourceTerminal: "source", model: "model", authorityEvidence: "Human grant" };
+  const key = createHash("sha256").update(JSON.stringify(["human", request.idempotencyKey])).digest("hex");
+  const state = { contract: JSON.stringify(provisionSchema.parse(request)), status: "provisioning", taskId: request.taskId };
+  journal.ingest({ id: "interrupted-receipt", aggregateId: `omp-provision:${key}`, aggregateSequence: 1, sourceId: "human", connectionEpoch: "local", lifetime: "unknown", observedAt: new Date().toISOString(), payloadVersion: 1, payload: state }, { version: 1, state });
+  journal.recoverAttempts();
+  expect(journal.snapshot(`omp-provision:${key}`)?.state).toMatchObject({ status: "uncertain" });
+  expect(await service.provision(request, "human")).toMatchObject({ status: "uncertain" });
+  expect(journal.snapshot(`omp-provision:${key}`)?.version).toBe(2);
+  await service.drain();
+  await expect(service.provision(request, "human")).rejects.toThrow("shutting down");
+});

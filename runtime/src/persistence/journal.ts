@@ -1,5 +1,6 @@
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { realpathSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { types } from "node:util";
 import { Policy } from "./policy.js";
 import { migrate } from "./migrations.js";
@@ -289,6 +290,15 @@ export class Journal {
           )
           .run().changes,
       );
+      const interrupted = this.db.prepare("SELECT aggregate_id,version,state FROM state_snapshots WHERE aggregate_id LIKE 'omp-provision:%'").all();
+      for (const row of interrupted) {
+        const state = JSON.parse(String(row.state)) as Record<string, unknown>;
+        if (state.status !== "provisioning") continue;
+        const version = Number(row.version) + 1;
+        const aggregateId = String(row.aggregate_id);
+        const recovered = { ...state, status: "uncertain", error: "Daemon restarted during provisioning; reconciliation required" };
+        this.persist({ id: randomUUID(), aggregateId, aggregateSequence: version, sourceId: "daemon-recovery", connectionEpoch: "startup", lifetime: "unknown", observedAt: new Date().toISOString(), payloadVersion: 1, payload: recovered }, { version, state: recovered });
+      }
       this.db.exec("COMMIT");
       return count;
     } catch (error) {
@@ -412,6 +422,32 @@ export class Journal {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  registerDispatchTerminal(machine: string, machineName: string, core: string, coreExternal: string, terminal: string, external: string, incarnation: string): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("INSERT INTO machines(id,name) VALUES(?,?) ON CONFLICT(id) DO NOTHING").run(machine, machineName);
+      this.db.prepare("INSERT INTO core_instances(id,machine_id,external_id) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING").run(core, machine, coreExternal);
+      this.db.prepare("INSERT INTO terminal_sessions(id,core_instance_id,external_id,incarnation) VALUES(?,?,?,?)").run(terminal, core, external, incarnation);
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+  }
+
+  blockDispatchTask(task: string): void {
+    this.db.prepare("UPDATE tasks SET state='blocked' WHERE id=?").run(task);
+    this.db.prepare("UPDATE rooms SET lifecycle='blocked' WHERE task_id=?").run(task);
+  }
+
+  /** Authenticated provisioner intake; duplicate task IDs fail atomically. */
+  createDispatchTask(workflow: string, task: string, room: string, revision: string, lead: string): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.db.prepare("INSERT INTO workflows VALUES(?,?,?)").run(workflow, "active", revision);
+      this.db.prepare("INSERT INTO tasks VALUES(?,?,?,?,?)").run(task, workflow, "active", revision, lead);
+      this.db.prepare("INSERT INTO rooms(id,task_id,lifecycle) VALUES(?,?,?)").run(room, task, "active");
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   highWatermark(): number {

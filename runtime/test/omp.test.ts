@@ -777,6 +777,13 @@ it.each([
         bridge.dispatch(f.fence!, f.command, "synthetic task");
         await vi.waitFor(() => expect(input).toHaveBeenCalledOnce());
         expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        const checkDb = new DatabaseSync(f.paths.db);
+        try {
+          const prepared = checkDb.prepare("SELECT json_extract(contract,'$[14]') AS payload_hash FROM command_records WHERE command_id=?").get(f.command.id)!;
+          const attempts = checkDb.prepare("SELECT payload_hash FROM command_attempts WHERE command_id=?").all(f.command.id);
+          expect(attempts).toEqual([{ payload_hash: prepared.payload_hash }]);
+          expect(checkDb.prepare("SELECT count(*) AS n FROM commands WHERE room_id=? AND idempotency_key=?").get(f.command.roomId, f.command.idempotencyKey)?.n).toBe(1);
+        } finally { checkDb.close(); }
         handlers.get("message_start")?.();
         expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
         observedMessage = { role: "user", attribution: "user", content: [{ type: "text", text: "synthetic task" }] };
