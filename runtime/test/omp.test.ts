@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createConnection } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import extension from "../src/provider/omp-extension.js";
@@ -774,13 +774,20 @@ it.each([
     } else {
       const binding = await bridge.bound;
       if (mode === "accept") {
+        const writes = vi.spyOn(socket, "write");
         bridge.dispatch(f.fence!, f.command, "synthetic task");
         await vi.waitFor(() => expect(input).toHaveBeenCalledOnce());
+        expect(writes).toHaveBeenCalledOnce();
+        const frame = Buffer.from(writes.mock.calls[0]![0] as Uint8Array);
+        expect(JSON.parse(frame.toString())).toMatchObject({
+          type: "native_dispatch", payload: { attemptId: `omp:${f.command.id}`, text: "synthetic task" },
+        });
         expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
         const checkDb = new DatabaseSync(f.paths.db);
         try {
           const prepared = checkDb.prepare("SELECT json_extract(contract,'$[14]') AS payload_hash FROM command_records WHERE command_id=?").get(f.command.id)!;
           const attempts = checkDb.prepare("SELECT payload_hash FROM command_attempts WHERE command_id=?").all(f.command.id);
+          expect(prepared.payload_hash).toBe(createHash("sha256").update(frame).digest("hex"));
           expect(attempts).toEqual([{ payload_hash: prepared.payload_hash }]);
           expect(checkDb.prepare("SELECT count(*) AS n FROM commands WHERE room_id=? AND idempotency_key=?").get(f.command.roomId, f.command.idempotencyKey)?.n).toBe(1);
         } finally { checkDb.close(); }
