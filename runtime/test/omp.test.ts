@@ -4,7 +4,8 @@ import { createConnection } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import extension from "../src/provider/omp-extension.js";
 import type { HerdrControl } from "../src/provider/omp-herdr.js";
-import type { OwnedOmpLaunch } from "../src/provider/omp-herdr.js";
+import { UnboundOmpLaunchError, type OwnedOmpLaunch } from "../src/provider/omp-herdr.js";
+import * as ompHerdr from "../src/provider/omp-herdr.js";
 import { once } from "node:events";
 import {
   existsSync,
@@ -539,6 +540,56 @@ it.each(["explicit close", "daemon shutdown"])("retains daemon ownership when an
   } finally {
     shutdown?.();
     vi.unstubAllEnvs();
+    await f.cleanup();
+  }
+});
+
+it.each(["late close", "close before shutdown wait"])("releases ownership after verified %s", async (ordering) => {
+  const f = await fixture(false, true);
+  const launched = Promise.withResolvers<OwnedOmpLaunch>();
+  const close = vi.fn();
+  const spy = vi.spyOn(ompHerdr, "launchOwnedOmp").mockReturnValue(launched.promise);
+  try {
+    const launch = f.daemon!.launchOmp({ control: {} as HerdrControl, sourceTerminal: "main", cwd: process.cwd(),
+      ompBinary: "omp", extension: "extension.js", model: "offline", target: () => f.target });
+    const rejected = expect(launch).rejects.toThrow("Daemon stopped during OMP launch");
+    const binding = { bridge: {} as OwnedOmpLaunch["bridge"], paneId: "p", terminalId: "t", close };
+    if (ordering === "close before shutdown wait") launched.resolve(binding);
+    const stopping = f.daemon!.shutdown("in-flight launch");
+    if (ordering === "late close") launched.resolve(binding);
+    await rejected;
+    await stopping;
+    expect(close).toHaveBeenCalledOnce();
+    expect(await f.daemon!.stopped).toMatchObject({ failed: false });
+    const inspect = new Journal({ file: f.paths.db, busyTimeoutMs: 1000 });
+    try { expect(() => inspect.ownership.acquireDaemon("next owner")).not.toThrow(); }
+    finally { inspect.close(); }
+  } finally {
+    spy.mockRestore();
+    await f.cleanup();
+  }
+});
+
+it.each(["ambiguous split", "ambiguous close"])("retains ownership after %s during shutdown", async (failure) => {
+  const f = await fixture(false, true);
+  const launched = Promise.withResolvers<OwnedOmpLaunch>();
+  const spy = vi.spyOn(ompHerdr, "launchOwnedOmp").mockReturnValue(launched.promise);
+  try {
+    const launch = f.daemon!.launchOmp({ control: {} as HerdrControl, sourceTerminal: "main", cwd: process.cwd(),
+      ompBinary: "omp", extension: "extension.js", model: "offline", target: () => f.target });
+    const rejected = expect(launch).rejects.toThrow();
+    const stopping = f.daemon!.shutdown("in-flight launch");
+    if (failure === "ambiguous split") launched.reject(new UnboundOmpLaunchError("p", "t", new Error("split failed")));
+    else launched.resolve({ bridge: {} as OwnedOmpLaunch["bridge"], paneId: "p", terminalId: "t",
+      close() { throw new Error("close failed"); } });
+    await rejected;
+    await stopping;
+    expect(await f.daemon!.stopped).toMatchObject({ failed: true });
+    const inspect = new Journal({ file: f.paths.db, busyTimeoutMs: 1000 });
+    try { expect(() => inspect.ownership.acquireDaemon("next owner")).toThrow(/disposition/); }
+    finally { inspect.close(); }
+  } finally {
+    spy.mockRestore();
     await f.cleanup();
   }
 });

@@ -100,8 +100,15 @@ function location(
 }
 
 export class UnboundOmpLaunchError extends Error {
-  constructor(readonly paneId: string | undefined, readonly terminalId: string | undefined, cause: unknown) {
-    super(`OMP launch unbound: pane=${paneId ?? "unknown"} terminal=${terminalId ?? "unknown"}; reconcile pane manually`, { cause });
+  constructor(
+    readonly paneId: string | undefined,
+    readonly terminalId: string | undefined,
+    cause: unknown,
+  ) {
+    super(
+      `OMP launch unbound: pane=${paneId ?? "unknown"} terminal=${terminalId ?? "unknown"}; reconcile pane manually`,
+      { cause },
+    );
   }
 }
 
@@ -132,7 +139,9 @@ export async function launchOwnedOmp(options: {
 }): Promise<OwnedOmpLaunch> {
   const { control } = options;
   const source = location(control, options.sourceTerminal);
-  const before = listing.parse(control.list()).spaces.flatMap(space => space.tabs.flatMap(tab => tab.terminals));
+  const before = listing
+    .parse(control.list())
+    .spaces.flatMap((space) => space.tabs.flatMap((tab) => tab.terminals));
   const directory = mkdtempSync(join(tmpdir(), "kz16-owned-"));
   let receipt: z.infer<typeof pane> | undefined;
   let splitAttempted = false;
@@ -157,7 +166,13 @@ export async function launchOwnedOmp(options: {
     ];
     splitAttempted = true;
     receipt = pane.parse(control.split(source.pane, argv));
-    if (before.some(existing => existing.pane === receipt!.pane || existing.terminal === receipt!.terminal))
+    if (
+      before.some(
+        (existing) =>
+          existing.pane === receipt!.pane ||
+          existing.terminal === receipt!.terminal,
+      )
+    )
       throw new Error("Herdr split reused an existing pane or terminal");
     const expected = { ...source, pane: receipt.pane };
     const sourceNow = location(control, options.sourceTerminal);
@@ -213,17 +228,39 @@ export async function launchOwnedOmp(options: {
     });
     const canonicalPane = options.registry.entity(target.paneId);
     const canonicalTerminal = options.registry.entity(target.terminalId);
-    const mapping = options.registry.mappingHistory().findLast(m => m.relation === "pane-terminal" && m.from === target.paneId);
-    if (target.incarnation !== String(incarnation) || canonicalPane?.kind !== "pane" || canonicalPane.identity !== "verified" ||
-        canonicalPane.externalId !== receipt.pane || canonicalTerminal?.kind !== "terminal" || canonicalTerminal.identity !== "verified" ||
-        canonicalTerminal.externalId !== receipt.terminal || canonicalPane.scope !== canonicalTerminal.scope ||
-        canonicalTerminal.incarnation?.id !== target.incarnation || mapping?.to !== target.terminalId || mapping.freshness !== "fresh")
+    const mapping = options.registry
+      .mappingHistory()
+      .findLast(
+        (m) => m.relation === "pane-terminal" && m.from === target.paneId,
+      );
+    if (
+      target.incarnation !== String(incarnation) ||
+      canonicalPane?.kind !== "pane" ||
+      canonicalPane.identity !== "verified" ||
+      canonicalPane.externalId !== receipt.pane ||
+      canonicalTerminal?.kind !== "terminal" ||
+      canonicalTerminal.identity !== "verified" ||
+      canonicalTerminal.externalId !== receipt.terminal ||
+      canonicalPane.scope !== canonicalTerminal.scope ||
+      canonicalTerminal.incarnation?.id !== target.incarnation ||
+      mapping?.to !== target.terminalId ||
+      mapping.freshness !== "fresh"
+    )
       throw new Error("OMP canonical target disagrees with App/Core receipt");
     const socket = connect(join(directory, "omp.sock"));
     try {
       await new Promise<void>((resolve, reject) => {
-        socket.once("connect", resolve);
-        socket.once("error", reject);
+        const timeout = setTimeout(() => {
+          socket.destroy(new Error("OMP native socket connection timed out"));
+        }, 5000);
+        socket.once("connect", () => {
+          clearTimeout(timeout);
+          resolve();
+        });
+        socket.once("error", (error) => {
+          clearTimeout(timeout);
+          reject(error);
+        });
       });
       assertLive();
       const bridge = options.daemon.attachNativeOmp(target, socket, {
@@ -258,7 +295,8 @@ export async function launchOwnedOmp(options: {
       throw error;
     }
   } catch (error) {
-    if (splitAttempted) throw new UnboundOmpLaunchError(receipt?.pane, receipt?.terminal, error);
+    if (splitAttempted)
+      throw new UnboundOmpLaunchError(receipt?.pane, receipt?.terminal, error);
     throw error;
   } finally {
     if (!attached) rmSync(directory, { recursive: true, force: true });
