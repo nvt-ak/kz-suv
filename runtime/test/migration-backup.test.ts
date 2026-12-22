@@ -104,6 +104,8 @@ it("keeps a readable pre-migration backup when upgrading an existing journal", (
       schemaVersion: 4,
       journalPosition: 0,
       artifactsCoverage: { included: false },
+      format: 1,
+      databaseSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
       restoreRequiresRecovery: true,
     });
     const backup = new DatabaseSync(`${file}.before-v5.db`, { readOnly: true });

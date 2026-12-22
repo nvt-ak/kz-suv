@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
-import { chmodSync, existsSync, writeFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { randomUUID } from "node:crypto";
+import { backupDatabase } from "./backup.js";
 import { TOPOLOGY_SCHEMA } from "./topology-schema.js";
 import { WORKFLOW_SCHEMA } from "./workflow-schema.js";
 import { PROVENANCE_SCHEMA } from "./provenance-schema.js";
@@ -63,6 +64,10 @@ const MIGRATIONS = [
   RECOVERY_SCHEMA,
   ROOM_COORDINATION_SCHEMA,
   WORKFLOW_ENGINE_SCHEMA,
+  `CREATE TABLE IF NOT EXISTS restore_barrier (
+    singleton INTEGER PRIMARY KEY CHECK(singleton=1), snapshot_position INTEGER NOT NULL,
+    disposition TEXT NOT NULL, reconciled_at TEXT
+  ) STRICT;`,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */
@@ -96,36 +101,7 @@ export function migrate(db: DatabaseSync, file: string): void {
     const backup = existsSync(baseline)
       ? `${baseline}.${randomUUID()}`
       : baseline;
-    db.prepare("VACUUM INTO ?").run(backup);
-    chmodSync(backup, 0o600);
-    const snapshot = new DatabaseSync(backup, { readOnly: true });
-    try {
-      const version = snapshot
-        .prepare("SELECT max(version) AS version FROM schema_migrations")
-        .get()!.version;
-      const position = snapshot
-        .prepare(
-          "SELECT coalesce(max(journal_sequence),0) AS position FROM events",
-        )
-        .get()!.position;
-      writeFileSync(
-        `${backup}.manifest.json`,
-        JSON.stringify({
-          schemaVersion: version,
-          journalPosition: position,
-          createdAt: new Date().toISOString(),
-          artifactsCoverage: {
-            included: false,
-            reason:
-              "Database-only pre-migration snapshot; external artifacts not copied",
-          },
-          restoreRequiresRecovery: true,
-        }) + "\n",
-        { mode: 0o600, flag: "wx" },
-      );
-    } finally {
-      snapshot.close();
-    }
+    backupDatabase(db, backup);
   }
   db.exec("BEGIN IMMEDIATE");
   try {

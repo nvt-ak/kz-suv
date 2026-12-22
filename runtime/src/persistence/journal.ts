@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { types } from "node:util";
 import { Policy } from "./policy.js";
 import { migrate } from "./migrations.js";
+import { backupDatabase, type BackupManifest } from "./backup.js";
 import { Ownership, type DispatchFence } from "./ownership.js";
 import { CanonicalRegistry } from "./canonical.js";
 import { CommandLedger } from "./commands.js";
@@ -516,6 +517,10 @@ export class Journal {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  backup(destination: string): BackupManifest {
+    return backupDatabase(this.db, destination);
   }
 
   highWatermark(): number {
