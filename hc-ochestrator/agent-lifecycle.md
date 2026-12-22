@@ -2,7 +2,7 @@
 
 ## Boundaries, layout guidance and capability reuse
 
-Use only `herdr-app` for orchestration under the task grant in [delegation.md](delegation.md). No removed integration skill or environment marker is required. Missing markers do not prove the Human is outside the application. Local discovery is permitted without a worker-launch grant; live inspection and mutation have separate scopes.
+Use only `herdr-app` for orchestration under the task grant in [delegation.md](delegation.md). Do not apply the separate `herdr` CLI skill's `HERDR_ENV=1` gate to `herdr-app`: they are different interfaces. No removed integration skill or environment marker is required. Missing markers do not prove the Human is outside the application. Establish intended scope before live inspection, then resolve `$HC_TERMINAL_ID` as a terminal-address candidate against `herdr-app ls`; do not treat it as a pane ID or authority. Local discovery is permitted without a worker-launch grant; live inspection and mutation have separate scopes.
 
 Static capability reuse: link recorded successful commands and bounded read-only forms in [runtime-compatibility.md](runtime-compatibility.md) and rerun installed help/discovery only when evidence is missing or invalidated, not on each task or read.
 

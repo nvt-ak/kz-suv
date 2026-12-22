@@ -2,7 +2,8 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { realpathSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { types } from "node:util";
-import { Policy } from "./policy.js";
+import { Policy, type GrantScope } from "./policy.js";
+import { redactValue } from "../logging/redact.js";
 import { migrate } from "./migrations.js";
 import { backupDatabase, type BackupManifest } from "./backup.js";
 import { Ownership, type DispatchFence } from "./ownership.js";
@@ -523,6 +524,71 @@ export class Journal {
     return backupDatabase(this.db, destination);
   }
 
+  /** Atomic browser projection; never expose credentials, raw event payloads or provider channels. */
+  webSnapshot(): {
+    version: number;
+    cursor: number;
+    tasks: unknown;
+    rooms: unknown;
+    topology: unknown;
+    decisions: unknown;
+    coverage: object;
+  } {
+    this.db.exec("BEGIN");
+    try {
+      const cursor = this.highWatermark();
+      const tasks = this.db
+        .prepare(
+          "SELECT id,workflow_id,state,brief_revision,accepting_lead FROM tasks ORDER BY id LIMIT 256",
+        )
+        .all();
+      const rooms = this.db
+        .prepare(
+          "SELECT id,task_id,lifecycle,coordinator_id,coordinator_generation FROM rooms ORDER BY id LIMIT 256",
+        )
+        .all();
+      const topology = this.db
+        .prepare(
+          `SELECT p.id,p.external_id,p.kind,p.tab_id,t.workspace_id FROM panes p JOIN tabs t ON t.id=p.tab_id ORDER BY p.id LIMIT 256`,
+        )
+        .all();
+      const decisions = this.db
+        .prepare(
+          `SELECT g.id,g.revision,g.task_id,g.resource,g.action,g.candidate,g.plan_revision,g.task_revision,g.issuer,g.expires_at,g.revoked_at,a.actor AS approval_actor,a.expires_at AS approval_expires_at FROM policy_grants g LEFT JOIN policy_approvals a ON a.grant_sequence=g.sequence ORDER BY g.sequence DESC LIMIT 256`,
+        )
+        .all();
+      return {
+        version: 1,
+        cursor,
+        tasks: redactValue(tasks),
+        rooms: redactValue(rooms),
+        topology: redactValue(topology),
+        decisions: redactValue(decisions),
+        coverage: {
+          events: "journal",
+          topology: "partial",
+          usage: "unavailable",
+          qualityAudit: "unavailable",
+          freshness: "unknown",
+          truncated: [tasks, rooms, topology, decisions].some(
+            (rows) => rows.length === 256,
+          ),
+        },
+      };
+    } finally {
+      this.db.exec("COMMIT");
+    }
+  }
+
+  /** Deliberately narrow: web approvals must use the durable policy gate. */
+  webApprove(
+    scope: GrantScope,
+    actor: string,
+    evidence: string,
+    expiresAt: string,
+  ): void {
+    this.policy.recordApproval(scope, actor, evidence, expiresAt);
+  }
   highWatermark(): number {
     return Number(
       this.db

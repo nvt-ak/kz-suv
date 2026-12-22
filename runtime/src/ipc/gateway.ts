@@ -29,15 +29,26 @@ import {
 } from "./protocol.js";
 
 export const OPERATOR_CREDENTIAL_FILE = "policy.operator.json";
-const operatorSchema = z.strictObject({ principal: z.string().trim().min(1).max(128), token: z.string().regex(/^[a-f0-9]{64}$/) });
+const operatorSchema = z.strictObject({
+  principal: z.string().trim().min(1).max(128),
+  token: z.string().regex(/^[a-f0-9]{64}$/),
+});
 
 type OperatorCredential = z.infer<typeof operatorSchema>;
 
 function readPrivateFile(file: string): string {
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  const fd = openSync(
+    file,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  );
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o600 || stat.size > 4096)
+    if (
+      !stat.isFile() ||
+      stat.uid !== process.getuid?.() ||
+      (stat.mode & 0o777) !== 0o600 ||
+      stat.size > 4096
+    )
       throw new Error("PERMISSION_DENIED");
     return readFileSync(fd, "utf8");
   } finally {
@@ -51,13 +62,14 @@ export function readLocalToken(file: string): string {
   return token;
 }
 
-function readOperator(file: string): OperatorCredential | undefined {
+export function readOperator(file: string): OperatorCredential | undefined {
   try {
     const result = operatorSchema.safeParse(JSON.parse(readPrivateFile(file)));
     if (!result.success) throw new Error("Invalid policy operator credential");
     return result.data;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("Invalid policy operator credential");
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      throw new Error("Invalid policy operator credential");
   }
 }
 export class Gateway {
@@ -70,7 +82,10 @@ export class Gateway {
     private readonly socketPath: string,
     private readonly journal: Journal,
     private readonly limits: Limits,
-    private readonly provision?: (payload: unknown, principal: string) => Promise<unknown>,
+    private readonly provision?: (
+      payload: unknown,
+      principal: string,
+    ) => Promise<unknown>,
   ) {
     this.tokenFile = path.join(path.dirname(socketPath), "ipc.token");
   }
@@ -95,9 +110,14 @@ export class Gateway {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
     }
     const token = Buffer.from(readLocalToken(this.tokenFile));
-    const operator = readOperator(path.join(path.dirname(this.socketPath), OPERATOR_CREDENTIAL_FILE));
-    if (operator && timingSafeEqual(Buffer.from(operator.token), token)) throw new Error("Policy operator credential must differ from IPC token");
-    this.server = createServer((socket) => this.connect(socket, token, operator));
+    const operator = readOperator(
+      path.join(path.dirname(this.socketPath), OPERATOR_CREDENTIAL_FILE),
+    );
+    if (operator && timingSafeEqual(Buffer.from(operator.token), token))
+      throw new Error("Policy operator credential must differ from IPC token");
+    this.server = createServer((socket) =>
+      this.connect(socket, token, operator),
+    );
     // Node sets the socket mode from umask at bind: no world-accessible bind window.
     const mask = process.umask(0o177);
     try {
@@ -120,7 +140,11 @@ export class Gateway {
       for (const socket of this.peers) socket.destroy();
     });
   }
-  private connect(socket: Socket, token: Buffer, operator: OperatorCredential | undefined): void {
+  private connect(
+    socket: Socket,
+    token: Buffer,
+    operator: OperatorCredential | undefined,
+  ): void {
     if (this.peers.size >= this.limits.maxClients) {
       socket.destroy();
       return;
@@ -239,7 +263,11 @@ export class Gateway {
             }
             const presented = Buffer.from(hello.data.token);
             const local = timingSafeEqual(presented, token);
-            if (!local && operator && timingSafeEqual(presented, Buffer.from(operator.token)))
+            if (
+              !local &&
+              operator &&
+              timingSafeEqual(presented, Buffer.from(operator.token))
+            )
               operatorPrincipal = operator.principal;
             if (!local && !operatorPrincipal) {
               fail("AUTH_FAILED", msg.messageId);
@@ -256,7 +284,13 @@ export class Gateway {
                   "read.journal",
                   "record.intent",
                   "request.reconciliation",
-                  ...(operatorPrincipal ? ["policy.stop", "policy.stop.query", ...(this.provision ? ["task.provision"] : [])] : []),
+                  ...(operatorPrincipal
+                    ? [
+                        "policy.stop",
+                        "policy.stop.query",
+                        ...(this.provision ? ["task.provision"] : []),
+                      ]
+                    : []),
                 ],
                 dispatch: false,
               },
@@ -282,13 +316,25 @@ export class Gateway {
               try {
                 let scope;
                 if (msg.family === "policy.stop") {
-                  const request = payloadSchemas["policy.stop"].parse(msg.payload);
+                  const request = payloadSchemas["policy.stop"].parse(
+                    msg.payload,
+                  );
                   scope = request.scope;
-                  this.journal.policy.stop(scope, operatorPrincipal, request.reason);
+                  this.journal.policy.stop(
+                    scope,
+                    operatorPrincipal,
+                    request.reason,
+                  );
                 } else {
-                  scope = payloadSchemas["policy.stop.query"].parse(msg.payload).scope;
+                  scope = payloadSchemas["policy.stop.query"].parse(
+                    msg.payload,
+                  ).scope;
                 }
-                send("policy.stop.result", this.journal.policy.stopStatus(scope, operatorPrincipal), msg.messageId);
+                send(
+                  "policy.stop.result",
+                  this.journal.policy.stopStatus(scope, operatorPrincipal),
+                  msg.messageId,
+                );
               } catch {
                 fail("POLICY_REQUEST_REFUSED", msg.messageId);
               }
@@ -303,8 +349,13 @@ export class Gateway {
                 break;
               }
               void this.provision(msg.payload, operatorPrincipal).then(
-                result => send("command.result", result, msg.messageId),
-                error => send("error", { code: "PROVISION_FAILED", message: String(error) }, msg.messageId),
+                (result) => send("command.result", result, msg.messageId),
+                (error) =>
+                  send(
+                    "error",
+                    { code: "PROVISION_FAILED", message: String(error) },
+                    msg.messageId,
+                  ),
               );
               break;
             }

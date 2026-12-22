@@ -1,0 +1,284 @@
+import {
+  createServer,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { renameSync, writeFileSync, unlinkSync } from "node:fs";
+import { z } from "zod";
+import type { Journal } from "../persistence/journal.js";
+import { readOperator, OPERATOR_CREDENTIAL_FILE } from "../ipc/gateway.js";
+import path from "node:path";
+
+const host = "127.0.0.1";
+const scopeSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  revision: z.string().min(1).max(128),
+  taskId: z.string().min(1).max(128),
+  resource: z.string().min(1).max(2048),
+  action: z.enum([
+    "task.dispatch",
+    "task.dispatch.read",
+    "task.dispatch.docs",
+    "pane.adopt",
+    "resource.destroy",
+    "resource.overwrite",
+    "config.change",
+    "external.publish",
+    "external.merge",
+    "worker.interrupt",
+  ]),
+  candidate: z.string().min(1).max(128),
+  planRevision: z.string().min(1).max(128),
+});
+const approvalSchema = z.strictObject({
+  scope: scopeSchema,
+  evidence: z.string().trim().min(1).max(2048),
+  expiresAt: z.iso.datetime(),
+});
+type Session = { actor: string; csrf: string; expires: number };
+
+/** Dedicated browser transport. A session authenticates an operator, not an unverified Human grant. */
+export class WebGateway {
+  private server: Server | undefined;
+  private readonly sessions = new Map<string, Session>();
+  private readonly addressFile: string;
+  private published = false;
+  port: number;
+  private constructor(
+    private readonly journal: Journal,
+    private readonly runtimeDir: string,
+    port: number,
+  ) {
+    this.port = port;
+    this.addressFile = path.join(runtimeDir, "web.json");
+  }
+
+  static async start(
+    journal: Journal,
+    runtimeDir: string,
+    port = 0,
+  ): Promise<WebGateway> {
+    const gateway = new WebGateway(journal, runtimeDir, port);
+    gateway.server = createServer((req, res) => gateway.handle(req, res));
+    gateway.server.headersTimeout = 5000;
+    gateway.server.requestTimeout = 5000;
+    gateway.server.maxHeadersCount = 32;
+    try {
+      const listening = Promise.withResolvers<void>();
+      gateway.server.once("error", listening.reject);
+      gateway.server.listen(port, host, () => {
+        gateway.server!.off("error", listening.reject);
+        listening.resolve();
+      });
+      await listening.promise;
+      const address = gateway.server.address();
+      if (!address || typeof address === "string")
+        throw new Error("Web address unavailable");
+      gateway.port = address.port;
+      // The daemon owns the single-writer lock; replace a crashed owner's stale address atomically.
+      const temporary = path.join(runtimeDir, `web.json.${randomUUID()}.tmp`);
+      try {
+        writeFileSync(
+          temporary,
+          JSON.stringify({ host, port: address.port, version: 1 }),
+          { mode: 0o600, flag: "wx" },
+        );
+        renameSync(temporary, gateway.addressFile);
+      } catch (error) {
+        try {
+          unlinkSync(temporary);
+        } catch (cleanupError) {
+          if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT")
+            throw cleanupError;
+        }
+        throw error;
+      }
+      gateway.published = true;
+      return gateway;
+    } catch (error) {
+      await gateway.close();
+      throw error;
+    }
+  }
+
+  private send(res: ServerResponse, status: number, body: unknown): void {
+    res.writeHead(status, {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    });
+    res.end(JSON.stringify(body));
+  }
+
+  private async body(req: IncomingMessage): Promise<unknown> {
+    let content = "";
+    for await (const chunk of req) {
+      content += chunk.toString();
+      if (content.length > 8192) throw new Error("Oversized request");
+    }
+    return JSON.parse(content);
+  }
+
+  private async handle(
+    req: IncomingMessage,
+    res: ServerResponse,
+  ): Promise<void> {
+    try {
+      const origin = `http://${host}:${this.port}`;
+      if (
+        req.socket.remoteAddress !== host &&
+        req.socket.remoteAddress !== `::ffff:${host}`
+      )
+        return this.send(res, 403, { error: "FORBIDDEN" });
+      if (
+        req.headers.host !== `${host}:${this.port}` ||
+        (req.headers.origin !== undefined && req.headers.origin !== origin)
+      )
+        return this.send(res, 403, { error: "FORBIDDEN" });
+      if (!req.url || req.url.includes("?") || req.url.includes("#"))
+        return this.send(res, 400, { error: "INVALID_PATH" });
+      const method = req.method;
+      if (method === "POST" && req.url === "/v1/session") {
+        if (
+          req.headers.origin !== origin ||
+          req.headers["content-type"] !== "application/json"
+        )
+          return this.send(res, 403, { error: "FORBIDDEN" });
+        const operator = readOperator(
+          path.join(this.runtimeDir, OPERATOR_CREDENTIAL_FILE),
+        );
+        const credential = req.headers.authorization;
+        if (
+          !operator ||
+          typeof credential !== "string" ||
+          !/^Bearer [a-f0-9]{64}$/.test(credential) ||
+          !timingSafeEqual(
+            Buffer.from(credential.slice(7)),
+            Buffer.from(operator.token),
+          )
+        )
+          return this.send(res, 401, { error: "UNAUTHORIZED" });
+        const sessionId = randomBytes(32).toString("hex"),
+          csrf = randomBytes(32).toString("hex");
+        this.sessions.set(sessionId, {
+          actor: operator.principal,
+          csrf,
+          expires: Date.now() + 30 * 60_000,
+        });
+        res.setHeader(
+          "Set-Cookie",
+          `kz_session=${sessionId}; HttpOnly; SameSite=Strict; Path=/v1; Max-Age=1800`,
+        );
+        return this.send(res, 200, { csrf, actor: operator.principal });
+      }
+      const cookie = req.headers.cookie?.match(
+        /(?:^|; )kz_session=([a-f0-9]{64})(?:;|$)/,
+      )?.[1];
+      const session = cookie ? this.sessions.get(cookie) : undefined;
+      if (!session || session.expires <= Date.now()) {
+        if (cookie) this.sessions.delete(cookie);
+        return this.send(res, 401, { error: "UNAUTHORIZED" });
+      }
+      if (method === "POST" && req.url === "/v1/logout") {
+        if (
+          req.headers.origin !== origin ||
+          req.headers["x-csrf-token"] !== session.csrf
+        )
+          return this.send(res, 403, { error: "FORBIDDEN" });
+        this.sessions.delete(cookie!);
+        res.setHeader(
+          "Set-Cookie",
+          "kz_session=; HttpOnly; SameSite=Strict; Path=/v1; Max-Age=0",
+        );
+        return this.send(res, 200, { ok: true });
+      }
+      if (method === "GET" && req.url === "/v1/snapshot")
+        return this.send(res, 200, this.journal.webSnapshot());
+      if (method === "POST" && req.url === "/v1/updates") {
+        if (
+          req.headers.origin !== origin ||
+          req.headers["x-csrf-token"] !== session.csrf ||
+          req.headers["content-type"] !== "application/json"
+        )
+          return this.send(res, 403, { error: "FORBIDDEN" });
+        const parsed = z
+          .strictObject({
+            after: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
+          })
+          .safeParse(await this.body(req));
+        if (!parsed.success)
+          return this.send(res, 400, { error: "INVALID_INPUT" });
+        const snapshot = this.journal.webSnapshot();
+        if (
+          parsed.data.after > snapshot.cursor ||
+          snapshot.cursor - parsed.data.after > 128
+        )
+          return this.send(res, 409, { error: "SNAPSHOT_REQUIRED" });
+        const events = this.journal
+          .eventsAfter(parsed.data.after, 128)
+          .filter((e) => e.journalSequence <= snapshot.cursor)
+          .map((e) => ({
+            cursor: e.journalSequence,
+            aggregateId: e.aggregateId,
+            observedAt: e.observedAt,
+            kind: "changed",
+          }));
+        return this.send(res, 200, {
+          version: 1,
+          cursor: snapshot.cursor,
+          events,
+          snapshot,
+          freshness: "unknown",
+          reconnect: "snapshot",
+        });
+      }
+      if (method === "POST" && req.url === "/v1/approvals") {
+        if (
+          req.headers.origin !== origin ||
+          req.headers["x-csrf-token"] !== session.csrf ||
+          req.headers["content-type"] !== "application/json"
+        )
+          return this.send(res, 403, { error: "FORBIDDEN" });
+        const parsed = approvalSchema.safeParse(await this.body(req));
+        if (!parsed.success)
+          return this.send(res, 400, { error: "INVALID_INPUT" });
+        try {
+          this.journal.webApprove(
+            parsed.data.scope,
+            session.actor,
+            parsed.data.evidence,
+            parsed.data.expiresAt,
+          );
+        } catch {
+          return this.send(res, 403, { error: "POLICY_DENIED" });
+        }
+        return this.send(res, 200, { ok: true });
+      }
+      return this.send(res, 404, { error: "NOT_FOUND" });
+    } catch {
+      if (!res.headersSent) this.send(res, 400, { error: "INVALID_REQUEST" });
+      else res.end();
+    }
+  }
+
+  async close(): Promise<void> {
+    this.sessions.clear();
+    this.server?.closeAllConnections();
+    if (this.server?.listening) {
+      const closed = Promise.withResolvers<void>();
+      this.server.close(() => closed.resolve());
+      await closed.promise;
+    }
+    if (this.published) {
+      try {
+        unlinkSync(this.addressFile);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  }
+}

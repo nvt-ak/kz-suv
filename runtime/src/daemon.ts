@@ -20,6 +20,7 @@ import {
 import { createLogger, type RuntimeLogger } from "./logging/logger.js";
 import { Journal } from "./persistence/journal.js";
 import { Gateway } from "./ipc/gateway.js";
+import { WebGateway } from "./web/gateway.js";
 import { OmpProvisioner } from "./provider/omp-provisioner.js";
 import type { DaemonFence } from "./persistence/ownership.js";
 import {
@@ -182,6 +183,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
 
   let journal: Journal | undefined;
   let gateway: Gateway | undefined;
+  let webGateway: WebGateway | undefined;
   let daemonFence: DaemonFence | undefined;
   const ompBridges = new Map<string, OmpBridge>();
   let provisioner: OmpProvisioner | undefined;
@@ -257,6 +259,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
                   await Promise.all(pendingOmpLaunches);
                   unresolvedOmp = unresolvedOwnedOmp;
                   await gateway?.close();
+                  await webGateway?.close();
                   for (const binding of [...ownedOmp]) {
                     try {
                       binding.close();
@@ -315,6 +318,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         (payload, principal) => provisioner!.provision(payload, principal),
       );
       await gateway.start();
+      webGateway = await WebGateway.start(journal, paths.runtimeDir);
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       phase = "ready";
       const state = persist("ready");
