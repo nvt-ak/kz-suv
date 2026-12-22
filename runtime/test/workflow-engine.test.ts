@@ -187,9 +187,7 @@ it("invalidates accepted dependencies after an independent reviewer dissents", (
       j.workflow.adjudicate("base", "r1", "author", "reject", "finding"),
     ).toThrow("Lead");
     j.workflow.adjudicate("base", "r1", "lead", "request changes", "finding");
-    expect(() => j.workflow.retry("base", "r1", "failed", "attempt")).toThrow(
-      "budget",
-    );
+    expect(() => j.workflow.retry("base", "r1", "missing", "attempt")).toThrow("verified failed");
     for (const stage of [
       "turn_ended",
       "result_received",
@@ -214,6 +212,18 @@ it("invalidates accepted dependencies after an independent reviewer dissents", (
       "candidate",
     );
     expect(j.workflow.ready("child", "worker", ["execute"])).toBe(true);
+    for (const stage of ["turn_ended", "result_received", "artifact_verified"] as const)
+      j.workflow.record("child", "r1", stage, "author", stage, "candidate");
+    j.policy.recordReview("child", "r1", "candidate", "peer", "reviewer", "pass", "verified");
+    j.workflow.record("child", "r1", "technical_accepted", "lead", "verified", "candidate");
+    j.rooms.lifecycle("child-room", "active");
+    j.rooms.lifecycle("child-room", "completed");
+    j.rooms.lifecycle("child-room", "archived");
+    j.rooms.register({ task: "room-only", workflow: "workflow", room: "room-only-room", briefRevision: "r1" });
+    j.rooms.dependency("room-only-room", "child-room", "integration");
+    j.rooms.lifecycle("room-only-room", "active");
+    j.rooms.lifecycle("room-only-room", "completed");
+    j.rooms.lifecycle("base-room", "completed");
     j.policy.recordReview(
       "base",
       "r1",
@@ -223,13 +233,17 @@ it("invalidates accepted dependencies after an independent reviewer dissents", (
       "fail",
       "new finding",
     );
-    expect(() => j.rooms.lifecycle("base-room", "completed")).toThrow(
-      "acceptance",
-    );
+    expect(j.rooms.continuation("base-room").room.lifecycle).toBe("blocked");
+    expect(j.rooms.continuation("child-room").room.lifecycle).toBe("blocked");
+    expect(j.rooms.continuation("room-only-room").room.lifecycle).toBe("blocked");
+    expect(j.workflow.status("child").stages).not.toContain("technical_accepted");
     expect(j.workflow.ready("child", "worker", ["execute"])).toBe(false);
     expect(j.workflow.status("base").stages).not.toContain(
       "technical_accepted",
     );
+    j.policy.recordReview("base", "r1", "candidate", "peer", "reviewer", "pass", "rework verified");
+    j.workflow.record("base", "r1", "technical_accepted", "lead", "reaccepted", "candidate");
+    expect(j.workflow.ready("child", "worker", ["execute"])).toBe(true);
   } finally {
     j.close();
   }
@@ -299,13 +313,27 @@ it("bounds scoped facts by encoded bytes and priority, rejects oversized intent"
   ).toThrow("Intent");
 });
 
+it("records standalone acceptance without inventing Lead and rejects changed candidate", () => {
+  const { journal: j } = open();
+  try {
+    j.workflow.register(contract("solo"));
+    j.policy.recordPlan({ taskId: "solo", revision: "r1", candidate: "candidate", author: "author",
+      source: "standalone policy", reason: "no independent obligation", authorityEvidence: "Human", obligations: [] });
+    expect(() => j.workflow.record("solo", "r1", "turn_ended", "author", "done", "wrong")).toThrow("Candidate");
+    for (const stage of ["turn_ended", "result_received", "artifact_verified", "technical_accepted"] as const)
+      j.workflow.record("solo", "r1", stage, "author", stage, "candidate");
+    expect(j.workflow.status("solo").stages).toContain("technical_accepted");
+    expect(j.policy.currentPlan("solo", "r1")?.acceptingLead).toBeUndefined();
+  } finally { j.close(); }
+});
+
 it("bounds retries and rejects unresolved commands", () => {
   const { file, journal: j } = open();
   try {
     j.workflow.register({ ...contract("retry"), retryLimit: 1 });
     expect(() =>
-      j.workflow.retry("retry", "r1", "uncertain" as "failed", "guess"),
-    ).toThrow("Uncertain");
+      j.workflow.retry("retry", "r1", "missing", "guess"),
+    ).toThrow("verified failed");
     const db = new DatabaseSync(file);
     try {
       db.exec("PRAGMA foreign_keys=ON");
@@ -313,18 +341,19 @@ it("bounds retries and rejects unresolved commands", () => {
         "INSERT INTO commands(id,room_id,idempotency_key,state,authority_revision) VALUES(?,?,?,?,?)",
       ).run("cmd", "retry-room", "once", "queued", "r1");
       expect(() =>
-        j.workflow.retry("retry", "r1", "known_unsent", "inspected"),
-      ).toThrow("Unresolved");
+        j.workflow.retry("retry", "r1", "cmd", "inspected"),
+      ).toThrow("verified failed");
       db.prepare("UPDATE commands SET state='failed' WHERE id='cmd'").run();
+      db.prepare(`INSERT INTO command_records(command_id,contract,delivery,execution,updated_at) VALUES('cmd','["cmd","retry-room","once","machine","core","terminal","incarnation","provider","run","workflow","retry","r1"]','acknowledged','failed','now')`).run();
     } finally {
       db.close();
     }
-    expect(j.workflow.retry("retry", "r1", "failed", "bounded attempt")).toBe(
+    expect(j.workflow.retry("retry", "r1", "cmd", "bounded attempt")).toBe(
       1,
     );
     expect(() =>
-      j.workflow.retry("retry", "r1", "failed", "duplicate"),
-    ).toThrow("budget");
+      j.workflow.retry("retry", "r1", "cmd", "duplicate"),
+    ).toThrow("consumed");
   } finally {
     j.close();
   }

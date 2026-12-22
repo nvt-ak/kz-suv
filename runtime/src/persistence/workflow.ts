@@ -7,6 +7,30 @@ const required = (value: string): string => {
 };
 const stamp = () => new Date().toISOString();
 
+export function invalidateWorkflow(db: DatabaseSync, task: string): void {
+  const affected = db
+    .prepare(
+      `WITH RECURSIVE edges(task_id,depends_on) AS (
+    SELECT task_id,depends_on FROM task_edges UNION
+    SELECT child.task_id,parent.task_id FROM room_dependencies d
+      JOIN rooms child ON child.id=d.room_id JOIN rooms parent ON parent.id=d.depends_on_room_id
+  ), affected(id) AS (SELECT ? UNION
+    SELECT e.task_id FROM edges e JOIN affected a ON e.depends_on=a.id) SELECT id FROM affected`,
+    )
+    .all(task);
+  for (const row of affected) {
+    db.prepare(
+      "UPDATE task_acceptance SET invalidated=1 WHERE task_id=? AND stage IN ('technical_accepted','human_accepted')",
+    ).run(row.id!);
+    db.prepare(
+      "UPDATE rooms SET lifecycle='blocked' WHERE task_id=? AND lifecycle IN ('completed','archived')",
+    ).run(row.id!);
+    db.prepare(
+      "UPDATE tasks SET state='blocked' WHERE id=? AND state IN ('completed','archived')",
+    ).run(row.id!);
+  }
+}
+
 export interface TaskContract {
   task: string;
   workflow: string;
@@ -249,6 +273,7 @@ export class WorkflowEngine {
         throw new Error("Revision cannot change task identity or author");
       if (contract.dependencies.join("\0") !== current.dependencies.join("\0"))
         throw new Error("Dependencies require new DAG registration");
+      invalidateWorkflow(this.db, task);
       this.db
         .prepare("UPDATE tasks SET brief_revision=? WHERE id=?")
         .run(revision, task);
@@ -417,17 +442,34 @@ export class WorkflowEngine {
   retry(
     task: string,
     revision: string,
-    outcome: "known_unsent" | "failed",
+    commandId: string,
     evidence: string,
   ): number {
     required(evidence);
     return this.transaction(() => {
       const c = this.current(task);
+      if (c.revision !== revision)
+        throw new Error("Stale work cannot be retried");
+      const command = this.db
+        .prepare(
+          `SELECT c.state,r.delivery,r.execution FROM commands c
+        JOIN command_records r ON r.command_id=c.id WHERE c.id=? AND c.room_id=?
+        AND json_extract(r.contract,'$[11]')=? AND json_extract(r.contract,'$[10]')=?`,
+        )
+        .get(commandId, c.room, revision, task);
       if (
-        c.revision !== revision ||
-        !["known_unsent", "failed"].includes(outcome)
+        !command ||
+        command.state !== "failed" ||
+        command.delivery === "uncertain" ||
+        command.execution !== "failed"
       )
-        throw new Error("Uncertain or stale work cannot be retried");
+        throw new Error("Only verified failed commands may be retried");
+      if (
+        this.db
+          .prepare("SELECT 1 FROM workflow_retries WHERE command_id=?")
+          .get(commandId)
+      )
+        throw new Error("Failed command retry already consumed");
       const count = Number(
         this.db
           .prepare(
@@ -445,11 +487,16 @@ export class WorkflowEngine {
           .get(c.room)
       )
         throw new Error("Unresolved execution prevents retry");
+      this.db
+        .prepare(
+          "INSERT INTO workflow_retries(command_id,task_id,revision) VALUES(?,?,?)",
+        )
+        .run(commandId, task, revision);
       this.checkpoint(
         task,
         revision,
         "retry_authorized",
-        `${outcome}: ${evidence}`,
+        `${commandId}: ${evidence}`,
       );
       return count + 1;
     });
@@ -522,6 +569,7 @@ export class WorkflowEngine {
 }
 
 export const WORKFLOW_ENGINE_SCHEMA = `
+CREATE TABLE workflow_retries (command_id TEXT PRIMARY KEY REFERENCES commands(id), task_id TEXT NOT NULL REFERENCES tasks(id), revision TEXT NOT NULL) STRICT;
 CREATE TABLE task_contracts (task_id TEXT NOT NULL REFERENCES tasks(id), revision TEXT NOT NULL,
  contract TEXT NOT NULL CHECK(json_valid(contract)), created_at TEXT NOT NULL, PRIMARY KEY(task_id,revision)) STRICT;
 CREATE TABLE task_edges (task_id TEXT NOT NULL REFERENCES tasks(id), depends_on TEXT NOT NULL REFERENCES tasks(id),
@@ -537,5 +585,6 @@ CREATE TABLE task_acceptance (sequence INTEGER PRIMARY KEY AUTOINCREMENT, task_i
  actor TEXT NOT NULL, evidence TEXT NOT NULL, created_at TEXT NOT NULL,
  plan_sequence INTEGER REFERENCES policy_plans(sequence),
  invalidated INTEGER NOT NULL DEFAULT 0 CHECK(invalidated IN(0,1)),
- UNIQUE(task_id,revision,candidate,stage), FOREIGN KEY(task_id,revision) REFERENCES task_contracts(task_id,revision)) STRICT;
+ FOREIGN KEY(task_id,revision) REFERENCES task_contracts(task_id,revision)) STRICT;
+CREATE UNIQUE INDEX one_active_task_stage ON task_acceptance(task_id,revision,candidate,stage) WHERE invalidated=0;
 `;

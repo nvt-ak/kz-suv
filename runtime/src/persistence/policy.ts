@@ -9,6 +9,7 @@ import { dirname } from "node:path";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { CommandContract } from "./commands.js";
 import type { DispatchFence } from "./ownership.js";
+import { invalidateWorkflow } from "./workflow.js";
 
 export const ACTIONS = [
   "task.dispatch",
@@ -189,6 +190,16 @@ export class Policy {
         "SELECT json_extract(contract,'$.author') AS author FROM task_contracts WHERE task_id=? AND revision=?",
       )
       .get(plan.taskId, plan.revision);
+    if (
+      this.db
+        .prepare("SELECT 1 FROM task_contracts WHERE task_id=?")
+        .get(plan.taskId) &&
+      (!taskAuthor ||
+        this.db
+          .prepare("SELECT brief_revision FROM tasks WHERE id=?")
+          .get(plan.taskId)?.brief_revision !== plan.revision)
+    )
+      throw new Error("Review plan requires operative contract revision");
     if (taskAuthor && taskAuthor.author !== plan.author)
       throw new Error("Review plan author mismatch");
     const prior = this.plan(plan.taskId);
@@ -274,13 +285,9 @@ export class Policy {
         VALUES(?,?,?,?,?,?)`,
         )
         .run(plan.sequence!, obligationId, actor, verdict, evidence, now());
-      if (verdict === "fail")
-        this.db
-          .prepare(
-            `UPDATE task_acceptance SET invalidated=1
-        WHERE plan_sequence=? AND stage IN ('technical_accepted','human_accepted')`,
-          )
-          .run(plan.sequence!);
+      if (verdict === "fail") {
+        invalidateWorkflow(this.db, taskId);
+      }
     });
   }
 
