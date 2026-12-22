@@ -32,6 +32,7 @@ Options:
   --config <path>          Config file (default: <data-dir>/kz-suv.config.json)
   --log-level <level>      trace|debug|info|warn|error|fatal
   --log-file <path>        Log file (default: <data-dir>/logs/daemon.log)
+  --web-port <n>           Dashboard port (default: 4310, loopback only)
   --heartbeat-ms <n>       Heartbeat interval in ms
   --start-timeout-ms <n>   Ready timeout for start
   --stop-timeout-ms <n>    Exit timeout for stop
@@ -53,6 +54,7 @@ const VALUE_FLAGS: Record<string, true> = {
   "--config": true,
   "--log-level": true,
   "--log-file": true,
+  "--web-port": true,
   "--heartbeat-ms": true,
   "--start-timeout-ms": true,
   "--stop-timeout-ms": true,
@@ -336,6 +338,7 @@ async function main(argv: readonly string[]): Promise<number> {
         },
         lifecycle: context.config.lifecycle,
         runtime: context.config.runtime,
+        herdr: context.config.herdr,
         version: RUNTIME_VERSION,
         paths: context.paths,
       };

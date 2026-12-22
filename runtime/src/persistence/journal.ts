@@ -546,6 +546,7 @@ export class Journal {
     tasks: unknown;
     rooms: unknown;
     topology: unknown;
+    observations: unknown;
     decisions: unknown;
     details: unknown;
     usage: unknown;
@@ -714,6 +715,7 @@ export class Journal {
         tasks: redactValue(tasks),
         rooms: redactValue(rooms),
         topology: redactValue(topology),
+        observations: redactValue([...this.transports].map((transport) => transport.snapshot())),
         decisions: redactValue(decisions),
         usage,
         accountability: redactValue(accountability),

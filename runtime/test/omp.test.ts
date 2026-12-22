@@ -41,7 +41,9 @@ const emit = (output: PassThrough, data: object) =>
 async function fixture(dispatch = false, launcher = false) {
   const dir = mkdtempSync(join(tmpdir(), "kz-omp-"));
   const ctx = loadContext({ argv: ["--data-dir", dir], env: {}, home: dir });
-  const daemon = dispatch && !launcher ? undefined : startDaemon({ context: ctx });
+  const daemon = dispatch && !launcher ? undefined : startDaemon({
+    context: { ...ctx, config: { ...ctx.config, web: { port: 0 } } },
+  });
   await daemon?.ready;
   const journal = new Journal({ file: ctx.paths.db, busyTimeoutMs: 1000 });
   const at = new Date().toISOString();

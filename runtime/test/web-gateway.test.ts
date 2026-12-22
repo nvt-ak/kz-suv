@@ -32,6 +32,14 @@ afterEach(async () => {
   gateway = undefined;
 });
 
+it("rejects an occupied port without replacing the active address", async () => {
+  gateway = await WebGateway.start(journal, dir);
+  const address = readFileSync(path.join(dir, "web.json"), "utf8");
+  await expect(WebGateway.start(journal, dir, gateway.port)).rejects.toMatchObject({ code: "EADDRINUSE" });
+  expect(readFileSync(path.join(dir, "web.json"), "utf8")).toBe(address);
+  expect((await fetch(`http://127.0.0.1:${gateway.port}`)).status).toBe(200);
+});
+
 it("serves a read-only dashboard with unavailable accounting and detail projections", async () => {
   gateway = await WebGateway.start(journal, dir);
   const base = `http://127.0.0.1:${gateway.port}`;

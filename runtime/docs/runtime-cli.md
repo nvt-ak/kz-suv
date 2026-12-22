@@ -41,6 +41,7 @@ Default config file: `<data-dir>/kz-suv.config.json` (JSON, strict: unknown keys
 
 ```json
 {
+  "web": { "port": 4310 },
   "logging": { "level": "info", "file": "~/kz-suv-logs/daemon.log", "redactExtraKeys": ["tenantIdentifier"] },
   "lifecycle": { "heartbeatIntervalMs": 2000, "startTimeoutMs": 10000, "stopTimeoutMs": 10000 },
   "runtime": { "enforceExactNodeVersion": true, "expectedNodeVersion": "24.15.0" }
@@ -51,6 +52,7 @@ Default config file: `<data-dir>/kz-suv.config.json` (JSON, strict: unknown keys
 | --- | --- | --- |
 | `--data-dir` | `KZ_SUV_DATA_DIR` | Data root, default `~/.local/share/kz-suv` |
 | `--config` | `KZ_SUV_CONFIG` | Config file path |
+| `--web-port` | `KZ_SUV_WEB_PORT` | Dashboard port (1–65535), default `4310` |
 | `--log-level` | `KZ_SUV_LOG_LEVEL` | `trace`…`fatal` |
 | `--log-file` | `KZ_SUV_LOG_FILE` | Log file, default `<data-dir>/logs/daemon.log` |
 | `--heartbeat-ms` | `KZ_SUV_HEARTBEAT_MS` | Heartbeat interval (100–60000) |
@@ -60,6 +62,15 @@ Default config file: `<data-dir>/kz-suv.config.json` (JSON, strict: unknown keys
 
 A leading `~` is expanded. Paths are resolved before use. Invalid values fail with exit 2 and a
 per-field issue list; secret-looking values are never echoed.
+
+### Web dashboard
+
+After starting the daemon, open `http://127.0.0.1:4310`. The dashboard binds only to
+loopback. Change the port with `web.port`, `KZ_SUV_WEB_PORT`, or
+`node dist/cli.js start --web-port 4311`; restart the daemon to apply changes.
+Each concurrently running data directory needs a distinct port. If the port is occupied,
+startup fails with `EADDRINUSE` in the daemon log rather than choosing another port.
+The active address is published in `<data-dir>/runtime/web.json`.
 
 ## Data directory layout
 

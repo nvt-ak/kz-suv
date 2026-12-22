@@ -26,11 +26,12 @@ afterEach(() => {
 function context() {
   const root = fs.mkdtempSync(path.join(tmpdir(), "kz05-cleanup-"));
   roots.push(root);
-  return loadContext({
+  const ctx = loadContext({
     argv: ["--data-dir", root, "--heartbeat-ms", "100"],
     env: {},
     home: root,
   });
+  return { ...ctx, config: { ...ctx.config, web: { port: 0 } } };
 }
 
 describe("CLI logger cleanup ownership", () => {

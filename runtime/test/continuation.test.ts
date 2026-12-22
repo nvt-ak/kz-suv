@@ -1,6 +1,8 @@
 import * as fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
+import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadContext } from "../src/config/load.js";
@@ -45,11 +47,12 @@ afterEach(async () => {
 function context() {
   const root = fs.mkdtempSync(path.join(tmpdir(), "kz05-continuation-"));
   roots.push(root);
-  return loadContext({
+  const ctx = loadContext({
     argv: ["--data-dir", root, "--heartbeat-ms", "100"],
     env: {},
     home: root,
   });
+  return { ...ctx, config: { ...ctx.config, web: { port: 0 } } };
 }
 function owner(ctx: Context): LockRecord {
   ensureDataLayout([ctx.paths.runtimeDir]);
@@ -119,6 +122,15 @@ process.once('message', () => { fail = true; process.disconnect(); });
 syncBuiltinESMExports();
 `,
     );
+    const portProbe = createServer();
+    const listening = Promise.withResolvers<void>();
+    portProbe.once("error", listening.reject);
+    portProbe.listen(0, "127.0.0.1", listening.resolve);
+    await listening.promise;
+    const webPort = (portProbe.address() as AddressInfo).port;
+    const closed = Promise.withResolvers<void>();
+    portProbe.close((error) => error ? closed.reject(error) : closed.resolve());
+    await closed.promise;
     const child = spawn(
       process.execPath,
       [
@@ -130,6 +142,8 @@ syncBuiltinESMExports();
         ctx.paths.dataDir,
         "--heartbeat-ms",
         "100",
+        "--web-port",
+        String(webPort),
       ],
       { stdio: ["ignore", "pipe", "pipe", "ipc"] },
     );

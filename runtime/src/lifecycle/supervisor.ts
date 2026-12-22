@@ -91,6 +91,8 @@ export async function startProcess(options: StartOptions): Promise<StartResult> 
     config.logging.file,
     '--heartbeat-ms',
     String(config.lifecycle.heartbeatIntervalMs),
+    '--web-port',
+    String(config.web.port),
   ];
 
   const child = spawn(process.execPath, args, {

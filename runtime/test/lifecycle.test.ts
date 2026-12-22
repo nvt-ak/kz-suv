@@ -759,6 +759,7 @@ describe("CLI lifecycle", () => {
       localIpc: "ready",
       webGateway: "ready",
       ompProvisioning: "ready",
+      herdrObservation: "blocked",
       commandLedger: "ready",
     });
     const textStatus = await runCli(["status"], dataDir);

@@ -14,6 +14,13 @@ import {
 export interface ResolvedConfig {
   readonly dataDir: string;
   readonly ipc: Limits;
+  readonly web: { readonly port: number };
+  readonly herdr: {
+    readonly endpoint: string;
+    readonly machineId: string;
+    readonly appSchema: string;
+    readonly evidence: readonly string[];
+  } | undefined;
   readonly configFile: string;
   readonly configFileExists: boolean;
   readonly logging: { readonly level: LogLevel; readonly file: string; readonly redactExtraKeys: readonly string[] };
@@ -33,6 +40,7 @@ export interface LoadOptions {
 }
 
 const ENV_MAP = {
+  KZ_SUV_WEB_PORT: ['web', 'port'],
   KZ_SUV_LOG_LEVEL: ['logging', 'level'],
   KZ_SUV_LOG_FILE: ['logging', 'file'],
   KZ_SUV_HEARTBEAT_MS: ['lifecycle', 'heartbeatIntervalMs'],
@@ -43,6 +51,7 @@ const ENV_MAP = {
 } as const;
 
 const FLAG_MAP = {
+  '--web-port': ['web', 'port'],
   '--log-level': ['logging', 'level'],
   '--log-file': ['logging', 'file'],
   '--heartbeat-ms': ['lifecycle', 'heartbeatIntervalMs'],
@@ -93,6 +102,7 @@ function coerceScalar(raw: string, kind: 'string' | 'number' | 'boolean'): unkno
 }
 
 const ENV_KIND: Record<string, 'string' | 'number' | 'boolean'> = {
+  KZ_SUV_WEB_PORT: 'number',
   KZ_SUV_HEARTBEAT_MS: 'number',
   KZ_SUV_START_TIMEOUT_MS: 'number',
   KZ_SUV_STOP_TIMEOUT_MS: 'number',
@@ -100,6 +110,7 @@ const ENV_KIND: Record<string, 'string' | 'number' | 'boolean'> = {
 };
 
 const FLAG_KIND: Record<string, 'string' | 'number' | 'boolean'> = {
+  '--web-port': 'number',
   '--heartbeat-ms': 'number',
   '--start-timeout-ms': 'number',
   '--stop-timeout-ms': 'number',
@@ -196,6 +207,11 @@ export function loadConfig(options: LoadOptions = {}): { config: ResolvedConfig;
   const paths = resolvePaths(dataDir, logging.file === undefined ? undefined : resolveInput(logging.file));
 
   const config: ResolvedConfig = {
+    web: { port: value.web?.port ?? 4310 },
+    herdr: value.herdr === undefined ? undefined : {
+      ...value.herdr,
+      endpoint: resolveInput(value.herdr.endpoint),
+    },
     dataDir,
     ipc: limitsSchema.parse(value.ipc ?? {}),
     configFile,

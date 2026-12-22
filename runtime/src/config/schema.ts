@@ -14,6 +14,13 @@ export const EXPECTED_NODE_VERSION = '24.15.0';
 export const inputConfigSchema = z.strictObject({
   dataDir: z.string().min(1).optional(),
   ipc: limitsSchema.partial().optional(),
+  web: z.strictObject({ port: z.number().int().min(1).max(65535).optional() }).optional(),
+  herdr: z.strictObject({
+    endpoint: z.string().min(1),
+    machineId: z.string().min(1),
+    appSchema: z.string().min(1),
+    evidence: z.array(z.string().min(1)).min(1),
+  }).optional(),
   logging: z
     .strictObject({
       level: z.enum(LOG_LEVELS).optional(),
@@ -43,6 +50,7 @@ export type InputConfig = z.infer<typeof inputConfigSchema>;
 
 /** Values used when no layer provides them. `logging.file` is derived from paths. */
 export const DEFAULT_INPUT: InputConfig = {
+  web: { port: 4310 },
   logging: { level: 'info', redactExtraKeys: [] },
   lifecycle: {
     heartbeatIntervalMs: 2_000,

@@ -41,6 +41,7 @@ import type {
   PriorDisposition,
 } from "./persistence/ownership.js";
 import type { Readable, Writable } from "node:stream";
+import type { TransportRecovery } from "./observation/recovery.js";
 
 export const RUNTIME_VERSION = "0.1.0";
 
@@ -172,6 +173,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
   let daemonFence: DaemonFence | undefined;
   const ompBridges = new Map<string, OmpBridge>();
   let provisioner: OmpProvisioner | undefined;
+  let herdrObservation: TransportRecovery | undefined;
   const ompStreams = new WeakSet<Readable | Writable>();
   let heartbeatSeq = 0;
   let phase: DaemonPhase = "starting";
@@ -207,6 +209,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         localIpc: nextPhase === "ready" && gateway ? "ready" : "blocked",
         webGateway: nextPhase === "ready" && webGateway ? "ready" : "blocked",
         ompProvisioning: nextPhase === "ready" && provisioner ? "ready" : "blocked",
+        herdrObservation: nextPhase === "ready" && herdrObservation?.snapshot().state === "healthy" ? "ready" : "blocked",
         commandLedger: nextPhase === "ready" && journal?.commands ? "ready" : "blocked",
       },
       updatedAt: new Date().toISOString(),
@@ -294,6 +297,18 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       journal = new Journal({ file: paths.db, busyTimeoutMs: 1000 });
       daemonFence = journal.ownership.acquireDaemon(record.bootId);
       journal.recoverAttempts();
+      if (config.herdr) {
+        herdrObservation = journal.transportRecovery(config.herdr.endpoint, {
+          machineId: config.herdr.machineId,
+          appSchema: config.herdr.appSchema,
+          evidence: [...config.herdr.evidence],
+        });
+        try {
+          await herdrObservation.reconcile();
+        } catch (err) {
+          logger.warn({ event: "herdr.observation_failed", err }, "Herdr read-only observation unavailable");
+        }
+      }
       provisioner = new OmpProvisioner(journal, () => handle);
       gateway = new Gateway(
         paths.socket,
@@ -302,7 +317,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         (payload, principal) => provisioner!.provision(payload, principal),
       );
       await gateway.start();
-      webGateway = await WebGateway.start(journal, paths.runtimeDir);
+      webGateway = await WebGateway.start(journal, paths.runtimeDir, config.web.port);
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       phase = "ready";
       const state = persist("ready");

@@ -28,10 +28,11 @@ afterEach(async () => {
 function context() {
   const root = mkdtempSync(path.join(tmpdir(), "kz05-r3-"));
   roots.push(root);
-  return loadContext({
+  const ctx = loadContext({
     argv: ["--data-dir", root, "--heartbeat-ms", "100"],
     env: {},
   });
+  return { ...ctx, config: { ...ctx.config, web: { port: 0 } } };
 }
 function deferredLogger() {
   const gate = Promise.withResolvers<void>();
@@ -71,6 +72,24 @@ describe("fix-r3 lifecycle fencing", () => {
     const successor = startDaemon({ context: ctx });
     handles.push(successor);
     await successor.ready;
+    expect(readStatus(ctx).process).toBe("ready");
+  });
+
+  it("keeps the dashboard available but reports blocked observation when configured Core is unavailable", async () => {
+    const ctx = context();
+    const handle = startDaemon({ context: {
+      ...ctx,
+      config: { ...ctx.config, herdr: {
+        endpoint: path.join(ctx.paths.runtimeDir, "missing-core.sock"),
+        machineId: "test-local-machine",
+        appSchema: "unknown-schema",
+        evidence: ["explicit test source"],
+      } },
+    } });
+    handles.push(handle);
+    const state = await handle.ready;
+    expect(state.capabilities.herdrObservation).toBe("blocked");
+    expect(state.capabilities.webGateway).toBe("ready");
     expect(readStatus(ctx).process).toBe("ready");
   });
 

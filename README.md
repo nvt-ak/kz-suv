@@ -19,6 +19,23 @@ node dist/cli.js stop
 
 `start` khởi chạy daemon detached và đợi trạng thái process `ready`; trạng thái đó **không** xác nhận Core/provider dispatch hay workflow recovery. Browser đóng không dừng daemon. Nếu gặp stale lock/socket, **không** xóa hoặc ghi đè khi chưa xác minh chủ cũ đã ngừng và quyền sở hữu; xem [CLI lifecycle và recovery](runtime/docs/runtime-cli.md). Chưa có macOS service tự cài đặt hoặc bằng chứng supervision/restart lúc login được chấp nhận.
 
+## Read-only Herdr observation
+
+Để quan sát Core local đã chọn, thêm `herdr` vào JSON config của daemon (giữ các cấu hình khác). Không có endpoint mặc định:
+
+```json
+{
+  "herdr": {
+    "endpoint": "/absolute/path/to/active-core.sock",
+    "machineId": "local-machine-identity",
+    "appSchema": "herdr-app@11ca88ff7f968cf7bb6503b9707893ebb7b53bef",
+    "evidence": ["Operator selected this local Core; endpoint verified from running Core"]
+  }
+}
+```
+
+Restart daemon sau khi đổi config. Observer chỉ đọc inventory/topology; không attach provider hoặc gửi command. Dashboard Overview hiển thị coverage và lỗi nguồn; Core unavailable không ngăn mở dashboard. Schema App không khớp giữ topology unknown. Observation không tự tạo task, token/cost hoặc xác nhận dispatch readiness.
+
 ## Mở dashboard
 
 Khi daemon chạy, địa chỉ HTTP loopback được ghi tại `<data-dir>/runtime/web.json` (`host`, `port`); port được chọn động. Với data directory mặc định, từ thư mục `runtime` chạy:
