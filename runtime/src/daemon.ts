@@ -13,7 +13,6 @@ import {
   STATE_SCHEMA_VERSION,
   removeState,
   writeState,
-  type CapabilityReport,
   type DaemonPhase,
   type DaemonState,
 } from "./lifecycle/state.js";
@@ -44,20 +43,6 @@ import type {
 import type { Readable, Writable } from "node:stream";
 
 export const RUNTIME_VERSION = "0.1.0";
-
-/**
- * KZ-05 owns process lifecycle only. Everything later milestones must provide is
- * reported as `not_implemented` so no consumer can mistake process readiness for
- * dispatch readiness.
- */
-export const CAPABILITIES: CapabilityReport = {
-  persistence: "not_implemented",
-  singleWriterFencing: "not_implemented",
-  localIpc: "not_implemented",
-  providerAdapters: "not_implemented",
-  commandLedger: "not_implemented",
-  dispatch: "not_implemented",
-};
 
 export interface DaemonStopResult {
   readonly reason: string;
@@ -215,9 +200,14 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         phase: nextPhase,
       },
       heartbeat: { at: new Date().toISOString(), seq: heartbeatSeq },
+      // Service readiness is not authorization to dispatch to any target.
       capabilities: {
-        ...CAPABILITIES,
-        localIpc: gateway ? "ready" : "not_implemented",
+        persistence: nextPhase === "ready" && journal ? "ready" : "blocked",
+        singleWriterFencing: nextPhase === "ready" && daemonFence ? "ready" : "blocked",
+        localIpc: nextPhase === "ready" && gateway ? "ready" : "blocked",
+        webGateway: nextPhase === "ready" && webGateway ? "ready" : "blocked",
+        ompProvisioning: nextPhase === "ready" && provisioner ? "ready" : "blocked",
+        commandLedger: nextPhase === "ready" && journal?.commands ? "ready" : "blocked",
       },
       updatedAt: new Date().toISOString(),
     };

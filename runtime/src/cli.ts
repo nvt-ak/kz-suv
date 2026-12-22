@@ -5,7 +5,6 @@ import { createLogger } from "./logging/logger.js";
 import { redactValue } from "./logging/redact.js";
 import {
   startDaemon,
-  CAPABILITIES,
   RUNTIME_VERSION,
   type DaemonHandle,
 } from "./daemon.js";
@@ -303,7 +302,7 @@ async function main(argv: readonly string[]): Promise<number> {
         if (report.heartbeatAgeMs !== null)
           process.stdout.write(`heartbeat: ${report.heartbeatAgeMs}ms ago\n`);
         process.stdout.write(
-          `dispatch:  not_ready (KZ-06/KZ-07/KZ-08 dependencies are not implemented)\n`,
+          `dispatch:  ${report.process === "ready" ? "requires_target_check (provider binding, grant/policy and dispatch fence)" : "unavailable (daemon is not ready)"}\n`,
         );
         if (report.capabilities) {
           for (const [name, status] of Object.entries(report.capabilities)) {
@@ -337,7 +336,6 @@ async function main(argv: readonly string[]): Promise<number> {
         },
         lifecycle: context.config.lifecycle,
         runtime: context.config.runtime,
-        capabilities: CAPABILITIES,
         version: RUNTIME_VERSION,
         paths: context.paths,
       };

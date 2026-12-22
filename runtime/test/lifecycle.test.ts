@@ -753,8 +753,18 @@ describe("CLI lifecycle", () => {
       capabilities: Record<string, string>;
     };
     expect(report.process).toBe("ready");
-    expect(report.capabilities.dispatch).toBe("not_implemented");
-    expect(report.capabilities.localIpc).toBe("ready");
+    expect(report.capabilities).toEqual({
+      persistence: "ready",
+      singleWriterFencing: "ready",
+      localIpc: "ready",
+      webGateway: "ready",
+      ompProvisioning: "ready",
+      commandLedger: "ready",
+    });
+    const textStatus = await runCli(["status"], dataDir);
+    expect(textStatus.code).toBe(0);
+    expect(textStatus.stdout).toContain("dispatch:  requires_target_check");
+    expect(textStatus.stdout).not.toContain("dependencies are not implemented");
 
     const second = await runCli(["start"], dataDir);
     expect(second.code).toBe(3);
@@ -766,6 +776,7 @@ describe("CLI lifecycle", () => {
     const after = await runCli(["status"], dataDir);
     expect(after.code).toBe(4);
     expect(after.stdout).toContain("not_started");
+    expect(after.stdout).toContain("dispatch:  unavailable (daemon is not ready)");
 
     const stopAgain = await runCli(["stop"], dataDir);
     expect(stopAgain.code).toBe(4);

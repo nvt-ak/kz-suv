@@ -6,11 +6,7 @@ export const STATE_SCHEMA_VERSION = 1;
 export const daemonPhaseSchema = z.enum(['starting', 'ready', 'stopping']);
 export type DaemonPhase = z.infer<typeof daemonPhaseSchema>;
 
-/**
- * Capability readiness is explicit and defaults to `not_implemented`. KZ-05 owns
- * the process lifecycle only; it must never report a later milestone's
- * dependency as healthy.
- */
+/** Service readiness is separate from target-specific dispatch authorization. */
 export const capabilityStatusSchema = z.enum(['not_implemented', 'blocked', 'ready']);
 export type CapabilityStatus = z.infer<typeof capabilityStatusSchema>;
 
