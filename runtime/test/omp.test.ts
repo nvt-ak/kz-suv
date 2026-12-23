@@ -953,7 +953,22 @@ it.each([
         currentSessionId = id;
         handlers.get("agent_end")!();
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
+        usageMessage = { role: "assistant", usage: { input: 2, output: 1 } };
+        handlers.get("message_end")!();
+        await vi.waitFor(() => expect(f.journal.usage.rebuild().shared.samples).toBe(2));
         handlers.get("agent_start")!();
+        usageMessage = { role: "assistant", usage: { input: 11, output: 4 } };
+        handlers.get("message_end")!();
+        await vi.waitFor(() => expect(f.journal.usage.rebuild().total.samples).toBe(3));
+        expect(f.journal.usage.rebuild().shared.samples).toBe(2);
+        expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 11, output: 4 });
+        const usageDb = new DatabaseSync(f.paths.db);
+        try {
+          const samples = usageDb.prepare("SELECT record FROM usage_samples").all().map(row => JSON.parse(String(row.record)));
+          expect(samples.filter(sample => sample.attribution)).toHaveLength(1);
+          expect(samples.find(sample => sample.attribution)?.attribution).toMatchObject({ taskId: f.command.taskId, executionId: `omp:${f.command.id}`, briefRevision: f.command.revision });
+          expect(samples.find(sample => sample.attribution)?.cost).toBeUndefined();
+        } finally { usageDb.close(); }
         handlers.get("agent_end")!();
         await vi.waitFor(() =>
           expect(f.journal.commands.state(f.command.id)).toEqual({

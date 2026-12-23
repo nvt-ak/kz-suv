@@ -4,76 +4,92 @@
  * field name, log message or error string we control.
  */
 
-const REDACTED = '[REDACTED]';
+const REDACTED = "[REDACTED]";
 
 const SENSITIVE_SEGMENTS = new Set([
-  'password',
-  'passwd',
-  'passphrase',
-  'pwd',
-  'secret',
-  'token',
-  'apikey',
-  'authorization',
-  'auth',
-  'credential',
-  'credentials',
-  'cookie',
-  'cookies',
-  'sessiontoken',
-  'sessionid',
-  'privatekey',
-  'accesskey',
-  'clientsecret',
-  'bearer',
-  'signature',
+  "password",
+  "passwd",
+  "passphrase",
+  "pwd",
+  "secret",
+  "token",
+  "apikey",
+  "authorization",
+  "auth",
+  "credential",
+  "credentials",
+  "cookie",
+  "cookies",
+  "sessiontoken",
+  "sessionid",
+  "privatekey",
+  "accesskey",
+  "clientsecret",
+  "bearer",
+  "signature",
 ]);
 
 const SENSITIVE_JOINED = [
-  'password',
-  'passwd',
-  'passphrase',
-  'secret',
-  'token',
-  'apikey',
-  'accesskey',
-  'privatekey',
-  'credential',
-  'cookie',
-  'authorization',
-  'bearer',
-  'sessionid',
+  "password",
+  "passwd",
+  "passphrase",
+  "secret",
+  "token",
+  "apikey",
+  "accesskey",
+  "privatekey",
+  "credential",
+  "cookie",
+  "authorization",
+  "bearer",
+  "sessionid",
 ];
 
 export function normalizeKeySegments(key: string): string[] {
   return key
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
     .split(/[^A-Za-z0-9]+/)
     .filter(Boolean)
     .map((segment) => segment.toLowerCase());
 }
 
 /** True when a field name looks like secret material. */
-export function isSensitiveKey(key: string, extraKeys: readonly string[] = []): boolean {
+export function isSensitiveKey(
+  key: string,
+  extraKeys: readonly string[] = [],
+): boolean {
   const segments = normalizeKeySegments(key);
   if (segments.length === 0) return false;
-  const joined = segments.join('');
-  for (const segment of segments) if (SENSITIVE_SEGMENTS.has(segment)) return true;
+  const joined = segments.join("");
+  for (const segment of segments)
+    if (SENSITIVE_SEGMENTS.has(segment)) return true;
   if (SENSITIVE_JOINED.some((needle) => joined.includes(needle))) return true;
   for (const extra of extraKeys) {
-    const extraSegments = normalizeKeySegments(extra).join('');
+    const extraSegments = normalizeKeySegments(extra).join("");
     if (extraSegments.length > 0 && joined.includes(extraSegments)) return true;
   }
   return false;
 }
 
-const VALUE_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly replace: string }> = [
+const VALUE_RULES: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly replace: string;
+}> = [
   // scheme://user:pass@host -> scheme://[REDACTED]@host
-  { pattern: /([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]*)@/gi, replace: `$1${REDACTED}@` },
+  {
+    pattern: /([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+):([^/\s@]*)@/gi,
+    replace: `$1${REDACTED}@`,
+  },
   // scheme://token@host -> scheme://[REDACTED]@host
-  { pattern: /([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+)@/gi, replace: `$1${REDACTED}@` },
+  {
+    pattern: /([a-z][a-z0-9+.-]*:\/\/)([^/\s:@]+)@/gi,
+    replace: `$1${REDACTED}@`,
+  },
   // Authorization schemes: Bearer/Token/Basic <credential>
-  { pattern: /\b(Bearer|Token|Basic)\s+[A-Za-z0-9._~+/-]{4,}=*/gi, replace: `$1 ${REDACTED}` },
+  {
+    pattern: /\b(Bearer|Token|Basic)\s+[A-Za-z0-9._~+/-]{4,}=*/gi,
+    replace: `$1 ${REDACTED}`,
+  },
   // Known provider token prefixes.
   {
     pattern:
@@ -91,7 +107,8 @@ const VALUE_RULES: ReadonlyArray<{ readonly pattern: RegExp; readonly replace: s
 /** Redacts secret-looking values inside an arbitrary string. */
 export function redactText(input: string): string {
   let output = input;
-  for (const rule of VALUE_RULES) output = output.replace(rule.pattern, rule.replace);
+  for (const rule of VALUE_RULES)
+    output = output.replace(rule.pattern, rule.replace);
   return output;
 }
 
@@ -104,21 +121,30 @@ const MAX_DEPTH = 12;
  */
 export function redactValue(
   value: unknown,
-  options: { extraKeys?: readonly string[]; depth?: number; seen?: WeakSet<object> } = {},
+  options: {
+    extraKeys?: readonly string[];
+    depth?: number;
+    seen?: WeakSet<object>;
+  } = {},
 ): unknown {
   const extraKeys = options.extraKeys ?? [];
   const depth = options.depth ?? 0;
   if (value === null || value === undefined) return value;
-  if (typeof value === 'string') return redactText(value);
-  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') return value;
-  if (typeof value === 'symbol') return redactText(String(value));
-  if (typeof value === 'function') return '[Function]';
-  if (depth >= MAX_DEPTH) return '[Truncated]';
+  if (typeof value === "string") return redactText(value);
+  if (
+    typeof value === "number" ||
+    typeof value === "boolean" ||
+    typeof value === "bigint"
+  )
+    return value;
+  if (typeof value === "symbol") return redactText(String(value));
+  if (typeof value === "function") return "[Function]";
+  if (depth >= MAX_DEPTH) return "[Truncated]";
 
   // Ancestor-only cycle detection: a value reachable twice through different
   // branches is shared, not circular, and must be rendered at both positions.
   const seen = options.seen ?? new WeakSet<object>();
-  if (seen.has(value as object)) return '[Circular]';
+  if (seen.has(value as object)) return "[Circular]";
   seen.add(value as object);
   try {
     return redactNode(value, extraKeys, depth, seen);
@@ -145,12 +171,14 @@ function redactNode(
     return record;
   }
   if (Buffer.isBuffer(value)) return `[Buffer length=${value.length}]`;
-  if ('toJSON' in value && typeof value.toJSON === 'function') {
+  if ("toJSON" in value && typeof value.toJSON === "function") {
     const json: unknown = value.toJSON();
     return redactValue(json, { extraKeys, depth: depth + 1, seen });
   }
   if (Array.isArray(value)) {
-    return value.map((entry) => redactValue(entry, { extraKeys, depth: depth + 1, seen }));
+    return value.map((entry) =>
+      redactValue(entry, { extraKeys, depth: depth + 1, seen }),
+    );
   }
 
   const output: Record<string, unknown> = {};
@@ -168,13 +196,20 @@ function redactNode(
  * Redacts one serialized JSON log line (Pino wire format) and returns it with
  * the same envelope shape. Non-JSON input falls back to plain text redaction.
  */
-export function redactLogLine(line: string, extraKeys: readonly string[] = []): string {
+export function redactLogLine(
+  line: string,
+  extraKeys: readonly string[] = [],
+): string {
   const trimmed = line.trim();
   if (trimmed.length === 0) return line;
   try {
     const parsed: unknown = JSON.parse(trimmed);
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return `${redactText(typeof parsed === 'string' ? parsed : trimmed)}\n`;
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      Array.isArray(parsed)
+    ) {
+      return `${redactText(typeof parsed === "string" ? parsed : trimmed)}\n`;
     }
     return `${JSON.stringify(redactValue(parsed, { extraKeys }))}\n`;
   } catch {
