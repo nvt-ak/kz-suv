@@ -7,12 +7,12 @@
     <link rel="stylesheet" href="/dashboard.css" />
   </head>
   <body>
-    <header>
+    <header class="app-header">
       <div class="brand">
         <span class="mark">KZ</span>
-        <div><strong>kz-suv</strong><small>LOCAL OPERATIONS / M8</small></div>
+        <div class="brand-copy"><div class="brand-line"><strong>kz-suv</strong><small>LOCAL OPERATIONS / M8</small></div><span class="brand-caption">READ-ONLY OPERATIONS CONSOLE</span></div>
       </div>
-      <div id="connection" role="status">Not connected</div>
+      <div class="header-actions"><div id="connection" role="status">Not connected</div><button id="logout" class="secondary" type="button" hidden><span aria-hidden="true">⏻</span> Disconnect</button></div>
     </header>
     <main>
       <section id="login" class="login">
@@ -38,22 +38,20 @@
       <section id="workspace" hidden>
         <div class="heading">
           <div>
-            <p class="eyebrow">OPERATIONS / AVAILABLE READ MODELS</p>
             <h1>Mission control<span class="period">.</span></h1>
             <p class="subtitle">
               Observed state, not assumed authority. Missing evidence stays
               visible.
             </p>
           </div>
-          <button id="logout" class="secondary">Disconnect</button>
+          <div class="status-strip">
+            <span id="cursor">Journal cursor —</span>
+            <span id="freshness">Freshness unknown</span>
+            <span class="evidence-dependent">Usage &amp; audit evidence-dependent</span>
+            <span id="coverage" class="sr-only">Coverage partial</span>
+          </div>
         </div>
-        <div class="status-strip">
-          <span id="cursor">Journal cursor —</span
-          ><span id="freshness">Freshness unknown</span
-          ><span id="coverage">Coverage partial</span
-          ><span>Usage and audit evidence-dependent</span>
-        </div>
-        <nav aria-label="Dashboard sections">
+        <nav aria-label="Mission control views">
           <button data-view="overview" aria-current="page">Overview</button
           ><button data-view="tasks">Task detail</button
           ><button data-view="usage">Usage &amp; performance</button
@@ -63,8 +61,7 @@
         </nav>
         <div id="content" aria-live="polite"></div>
         <footer>
-          READ-ONLY · No room layout changes or command dispatch · Snapshot
-          refresh every 10s
+          <span>READ-ONLY · No room layout changes or command dispatch · Snapshot refresh every 10s</span><span class="live-snapshot">Snapshot polling · 10s</span>
         </footer>
       </section>
     </main>

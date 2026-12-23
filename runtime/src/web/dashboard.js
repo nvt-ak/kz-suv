@@ -31,44 +31,73 @@ const detail = (key) =>
   Array.isArray(snapshot?.details?.[key]) ? snapshot.details[key] : [];
 const badge = (label) => `<span class="chip">${text(label)}</span>`;
 function renderOverview() {
-  const tasks = available("tasks"),
-    rooms = available("rooms"),
-    decisions = available("decisions");
-  const blocked = tasks.filter((t) => t.state === "blocked");
-  const pending = decisions.filter(
-    (d) =>
-      !d.revoked_at &&
-      !d.approval_actor &&
-      Date.parse(d.expires_at) > Date.now(),
-  );
-  const usage = snapshot.usage;
-  const counters = usage?.total?.counters || {};
-  const hasUsage = Boolean(usage?.total?.samples);
-  const numbers = Object.entries(counters).map(([key, value]) =>
-    row(key, value === null ? "unknown" : value),
-  );
-  const costs = Object.entries(usage?.total?.billed || {}).map(
-    ([currency, value]) => row(`Billed ${currency}`, `${value} micros`),
-  );
-  const estimates = Object.entries(usage?.total?.estimate || {}).map(
-    ([currency, value]) => row(`Estimate ${currency}`, `${value} micros`),
-  );
-  const accountabilityTasks = Object.entries(
-    snapshot.accountability?.tasks || {},
-  );
-  const audits = snapshot.accountability?.audits || [];
-  const qualityPanel =
-    accountabilityTasks.length || audits.length
-      ? `<article class="card full"><h2>Quality &amp; audit</h2>${row("Tasks with quality/provenance data", accountabilityTasks.length)}${row("Audit cases", audits.length)}<p class="muted">See the Quality &amp; audit tab for findings, decisions and tool assessments.</p></article>`
-      : `<article class="card full"><h2>Not yet available</h2><p class="muted">Quality and audit projections are unavailable. No zero-valued estimates are shown.</p></article>`;
+  const tasks = available("tasks"), rooms = available("rooms");
+  const blocked = tasks.filter((task) => task.state === "blocked");
+  const pending = available("decisions").filter((decision) =>
+    !decision.revoked_at && !decision.approval_actor &&
+    Date.parse(decision.expires_at) > Date.now());
+  const coverage = snapshot.coverage || {};
   const observations = available("observations");
-  const observationPanel = observations.length
-    ? observations.map((source) => `<article class="card full"><h2>Herdr · read-only observation</h2>${row("State", source.state)}${row("Reconciliation", source.observation?.reconciliation || "unknown")}${row("Terminal coverage", source.observation?.terminalHealth || "unknown")}${row("Topology coverage", source.observation?.topologyHealth || "unknown")}${row("Observed terminal records", source.observation?.terminals?.length ?? "unknown")}${row("Observed panes", source.observation?.panes?.length ?? "unknown")}${row("Refresh generation", source.observation?.generation ?? "unknown")}${row("Terminal generation", source.observation?.terminalGeneration ?? "unknown")}${row("Document generation", source.observation?.documentGeneration ?? "unknown")}${row("Issue", source.issue || "none recorded; health may still be degraded")}<p class="muted">Inventory only. Stale records are not current connectivity or authorized mappings. Provider usage collection and dispatch authorization are separate.</p></article>`).join("")
-    : `<article class="card full"><h2>Herdr observation · unavailable</h2><p>No read-only Core source configured.</p></article>`;
-  const usagePanel = observationPanel + (hasUsage
-    ? `<article class="card full"><h2>Usage / cost · partial</h2><p class="muted">${text(usage.sourceRecords)} retained source records · coverage ${text(usage.total.coverage)}. OMP per-message samples are ingested when available; other providers and resumed-session dedup remain unverified. Totals are not exact invoices.</p>${numbers.join("")}${costs.join("")}${estimates.join("")}${row("Unallocated samples", usage.shared?.samples ? usage.shared.samples : "unknown")}${row("Gaps", usage.total.gaps?.join(", ") || "none recorded; completeness unverified")}</article>`
-    : `<article class="card full"><h2>Usage / cost unavailable</h2><p class="muted">No normalized provider observations. Legacy source records, if any, are not projected as zero usage.</p>${usage?.total?.gaps?.length ? row("Gaps", usage.total.gaps.join(", ")) : ""}</article>`);
-  return `<div class="grid"><article class="card"><span class="label">Tracked tasks</span><div class="metric">${tasks.length}</div><span class="muted">Visible, capped projection</span></article><article class="card"><span class="label">Registered rooms</span><div class="metric">${rooms.length}</div><span class="muted">Not a pane layout</span></article><article class="card"><span class="label">Blocked tasks</span><div class="metric ${blocked.length ? "warning" : ""}">${blocked.length}</div><span class="muted">Only recorded state</span></article><article class="card wide"><h2>Attention queue</h2>${blocked.map((t) => row(t.id, t.state, `Brief ${t.brief_revision || "unknown"}`)).join("") || empty("No blocked task recorded in the visible projection.")}${row("Pending policy approvals", pending.length, "Not an authorization to approve or dispatch")}</article><article class="card"><h2>Evidence health</h2>${row("Freshness", snapshot.coverage?.freshness)}${row("Topology", snapshot.coverage?.topology)}${row("Journal", snapshot.coverage?.events)}${row("Observation gaps", detail("gaps").length)}${snapshot.coverage?.truncated ? row("Projection", "truncated") : ""}</article>${usagePanel}${qualityPanel}</div>`;
+  const usage = snapshot.usage;
+  const total = usage?.total;
+  const hasUsage = Boolean(total?.samples);
+  const tone = (state) => ["healthy", "reconciled"].includes(state)
+    ? "healthy" : ["unknown", "unavailable", undefined, null].includes(state)
+      ? "unknown" : "partial";
+  const pill = (state) => `<span class="pill ${tone(state)}">${text(state)}</span>`;
+  const heading = (title, status = "") => `<header class="panel-heading"><h2>${escape(title)}</h2>${status}</header>`;
+  const metric = (label, value, hint, target) => {
+    const tag = target ? "button" : "article";
+    return `<${tag} class="card kpi"${target ? ` type="button" data-open-view="${target}"` : ""}><span class="label">${label}</span><strong class="metric">${value}</strong><span class="hint">${hint}</span></${tag}>`;
+  };
+  const tokenEntries = Object.entries(total?.counters || {}).filter(([, value]) =>
+    typeof value === "number" && Number.isFinite(value) && value > 0);
+  const tokenVolume = tokenEntries.reduce((sum, [, value]) => sum + value, 0);
+  let tokenOffset = 0;
+  const tokenBar = tokenVolume > 0 ? `<div class="token-volume"><span class="label">Token volume breakdown (${text(tokenVolume.toLocaleString("en-US"))} observed)</span><svg class="token-bar" viewBox="0 0 1000 12" preserveAspectRatio="none" role="img" aria-label="Token volume proportions: ${tokenEntries.map(([key, value]) => `${text(key)} ${text(value)}`).join(", ")}">${tokenEntries.map(([key, value], index) => {
+    const width = value / tokenVolume * 1000;
+    const segment = `<rect class="token-segment token-segment-${index % 5}" x="${tokenOffset}" y="0" width="${width}" height="12"><title>${text(key)}: ${text(value)}</title></rect>`;
+    tokenOffset += width;
+    return segment;
+  }).join("")}</svg><p class="note">Observed counters only; unknown values are excluded. Totals are not exact invoices.</p></div>` : "";
+  const cell = (label, value) => `<div class="status-cell"><span>${label}</span><span class="${tone(value)}">${text(value)}</span></div>`;
+  const signals = [
+    ["Herdr", observations.length ? observations.every((source) => source.state === "healthy") ? "healthy" : observations[0].state : "unavailable"],
+    ["Topology", coverage.topology], ["Usage", coverage.usage], ["Audit", coverage.qualityAudit],
+  ];
+  const observationPanel = observations.length ? observations.map((source) => {
+    const observation = source.observation;
+    return `<article class="card observation">${heading("Herdr · read-only observation", pill(source.state))}
+      <div class="observation-status">${cell("State", source.state)}${cell("Reconciliation", observation?.reconciliation)}${cell("Terminal coverage", observation?.terminalHealth)}${cell("Topology coverage", observation?.topologyHealth)}</div>
+      ${row("Observed terminal records", observation?.terminals?.length ?? "unknown")}${row("Observed panes", observation?.panes?.length ?? "unknown")}
+      <div class="generation-grid">${[["Refresh gen", observation?.generation], ["Terminal gen", observation?.terminalGeneration], ["Document gen", observation?.documentGeneration]].map(([label, value]) => `<div class="generation"><span>${label}</span><strong>${text(value)}</strong></div>`).join("")}</div>
+      <p class="note">Issue: ${text(source.issue || "none recorded; health may still be degraded")}</p>
+      <p class="note">Inventory only. Stale records are not current connectivity or authorized mappings. Provider usage collection and dispatch authorization are separate.</p></article>`;
+  }).join("") : `<article class="card observation">${heading("Herdr · read-only observation", pill("unavailable"))}<div class="inset-empty">No read-only Core source configured.</div><p class="note">Inventory is unavailable, not proof of absence.</p></article>`;
+  const money = (label, amounts) => `<div class="cost-item"><span class="label">${label}</span>${Object.entries(amounts || {}).map(([currency, value]) => `<strong>${text(value)} <small>${text(currency)} micros</small></strong>`).join("") || `<strong class="unknown">unknown</strong>`}</div>`;
+  const usagePanel = `<article class="card usage-card">${heading("Usage / cost", pill(hasUsage ? "partial" : "unavailable"))}${hasUsage ? `
+    ${tokenBar}<div class="token-grid">${Object.entries(total.counters || {}).map(([key, value]) => `<div class="token-cell"><span>${text(key)}</span><strong>${text(value)}</strong></div>`).join("")}</div>
+    <div class="cost-grid">${money("Billed cost", total.billed)}${money("Estimated cost", total.estimate)}</div>
+    <p class="note">${text(usage.sourceRecords)} retained source records · coverage ${text(total.coverage)}. OMP per-message samples are ingested when available; other providers and resumed-session dedup remain unverified. Totals are not exact invoices.</p>
+    ${row("Unallocated samples", usage.shared?.samples ?? "unknown")}` : `<div class="inset-empty">No normalized provider observations. Legacy source records, if any, are not projected as zero usage.</div>`}
+    ${total?.gaps?.length ? row("Gaps", total.gaps.join(", ")) : ""}</article>`;
+  const qualityTasks = Object.keys(snapshot.accountability?.tasks || {}).length;
+  const audits = snapshot.accountability?.audits?.length || 0;
+  const qualityPanel = `<article class="card quality-card">${heading("Quality & audit", pill(coverage.qualityAudit || "unknown"))}${qualityTasks || audits
+    ? `${row("Tasks with quality/provenance data", qualityTasks)}${row("Audit cases", audits)}<button class="panel-link" type="button" data-open-view="quality">View findings, decisions &amp; tool provenance →</button>`
+    : `<div class="inset-empty">No collected quality or audit findings. Absence of records is not a pass result.</div>`}</article>`;
+  return `<div class="overview-grid">
+    <section class="triage" aria-label="Task summary and attention">
+      <div class="kpi-grid">${metric("Tracked tasks", tasks.length, "Visible, capped projection", "tasks")}${metric("Registered rooms", rooms.length, "Not a pane layout", "topology")}${metric("Blocked tasks", blocked.length, "Only recorded state")}</div>
+      <article class="card attention">${heading("Attention queue", `<span class="signal ${blocked.length ? "partial" : "healthy"}">${blocked.length ? "Needs attention" : "No blockers"}</span>`)}
+        ${blocked.length ? blocked.map((task) => row(task.id, task.state, `Brief ${task.brief_revision || "unknown"}`)).join("") : `<div class="inset-empty">No blocked task recorded in the visible projection.</div>`}
+        ${row("Pending policy approvals", pending.length, "Not an authorization to approve or dispatch")}</article>
+    </section>
+    <article class="card evidence">${heading("Evidence health", `<span class="signal partial">Evidence-dependent</span>`)}
+      <div class="signal-matrix"><div class="signal-summary"><span class="label">Signal availability</span><span class="note">Not proof of absence</span></div><div class="signal-grid">${signals.map(([label, state]) => `<div class="signal-item ${tone(state)}"><div class="signal-bar" role="img" aria-label="${label}: ${text(state)}"></div><span>${label}</span></div>`).join("")}</div></div>
+      ${row("Freshness", coverage.freshness)}${row("Topology", coverage.topology)}${row("Journal", coverage.events)}${row("Observation gaps", detail("gaps").length)}${coverage.truncated ? row("Projection", "truncated") : ""}</article>
+    ${observationPanel}<section class="insights" aria-label="Usage and quality">${usagePanel}${qualityPanel}</section>
+  </div>`;
 }
 function renderTasks() {
   const tasks = available("tasks");
@@ -272,6 +301,7 @@ function disconnect() {
   csrf = undefined;
   snapshot = undefined;
   $("workspace").hidden = true;
+  $("logout").hidden = true;
   $("login").hidden = false;
   $("connection").textContent = "Not connected";
 }
@@ -279,6 +309,7 @@ async function connect(response) {
   csrf = (await response.json()).csrf;
   $("login").hidden = true;
   $("workspace").hidden = false;
+  $("logout").hidden = false;
   clearInterval(timer);
   timer = undefined;
   await refresh();
@@ -314,6 +345,10 @@ $("login-form").addEventListener("submit", async (e) => {
   } catch (error) {
     $("login-error").textContent = error.message;
   }
+});
+$("content").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-open-view]");
+  if (button) document.querySelector(`nav [data-view="${button.dataset.openView}"]`)?.click();
 });
 void restoreSession();
 $("logout").addEventListener("click", async () => {
