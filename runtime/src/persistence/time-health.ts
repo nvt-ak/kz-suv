@@ -159,7 +159,7 @@ export class TimeHealthLedger {
     if (revision !== null) {
       const contract = this.db.prepare("SELECT created_at FROM task_contracts WHERE task_id=? AND revision=?").get(task, revision);
       if (contract) {
-        const plan = this.db.prepare("SELECT sequence,created_at,candidate FROM policy_plans WHERE task_id=? AND revision=? ORDER BY sequence DESC LIMIT 1").get(task, revision);
+        const plan = this.db.prepare("SELECT sequence,candidate FROM policy_plans WHERE task_id=? AND revision=? ORDER BY sequence DESC LIMIT 1").get(task, revision);
         const gates: string[] = [];
         if (!plan) gates.push("review plan missing");
         else {
@@ -168,7 +168,7 @@ export class TimeHealthLedger {
           if (!stages.has("technical_accepted")) gates.push("technical acceptance pending");
           if (!stages.has("human_accepted")) gates.push("Human acceptance pending");
         }
-        const observedAt = String(plan?.created_at ?? contract.created_at);
+        const observedAt = String(contract.created_at);
         if (!health.gates || instant(health.gates.observedAt) < instant(observedAt)) health.gates = { value: gates, source: "task_contracts/policy_plans/task_acceptance", evidence: `revision:${revision}`, observedAt };
         stamps.add(observedAt);
       }

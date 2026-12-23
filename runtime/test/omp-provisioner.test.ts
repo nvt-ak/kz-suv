@@ -1,6 +1,7 @@
 import { afterAll, expect, it } from "vitest";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Journal } from "../src/persistence/journal.js";
@@ -9,6 +10,46 @@ import type { DaemonHandle } from "../src/daemon.js";
 const dir = mkdtempSync(join(tmpdir(), "omp-provision-test-"));
 const journal = new Journal({ file: join(dir, "journal.db"), busyTimeoutMs: 100 });
 afterAll(() => { journal.close(); rmSync(dir, { recursive: true, force: true }); });
+it("projects the provisioned brief and admits only a bound native coordinator", () => {
+  const file = join(dir, "intake.db");
+  const j = new Journal({ file, busyTimeoutMs: 100 });
+  const db = new DatabaseSync(file);
+  try {
+    const task = "demo-task", room = "demo-room", workflow = "demo-workflow", revision = "r1";
+    const contract = {
+      task, room, workflow, revision, objective: "Inspect dashboard task detail",
+      scope: "Dedicated worktree", constraints: "Read only", dependencies: [],
+      artifacts: [], acceptance: "Explicit review", completion: "Report result",
+      capabilities: ["omp"], retryLimit: 0, author: "operator", source: "Authenticated provision request",
+    };
+    expect(() => j.createDispatchTask("wrong-workflow", "wrong-task", "wrong-room", revision, "operator", contract)).toThrow("Provision contract does not match task");
+    expect(db.prepare("SELECT count(*) AS n FROM tasks").get()?.n).toBe(0);
+    j.createDispatchTask(workflow, task, room, revision, "operator", contract);
+    const initial = j.webSnapshot();
+    expect(initial.tasks).toEqual(expect.arrayContaining([expect.objectContaining({ id: task, state: "active" })]));
+    expect(initial.details.contracts).toEqual(expect.arrayContaining([expect.objectContaining({ task_id: task, revision, contract })]));
+    expect(initial.details.progress).toEqual(expect.arrayContaining([expect.objectContaining({ task_id: task, state: "registered" })]));
+    const plan = { taskId: task, revision, candidate: "candidate:demo", obligations: [], author: "operator", acceptingLead: "operator", source: "authenticated operator", reason: "Assignment requires separate review", authorityEvidence: "Human grant" };
+    expect(() => j.policy.recordPlan({ ...plan, revision: "plan:other" })).toThrow("Review plan requires operative contract revision");
+    j.policy.recordPlan(plan);
+    expect(j.policy.currentPlan(task, revision)).toMatchObject({ revision, candidate: plan.candidate });
+    const daemon = j.ownership.acquireDaemon("demo-owner");
+    j.ownership.enableDispatch(daemon, "Bound native OMP session verified");
+    expect(() => j.rooms.handover(daemon, room, "coordinator:demo")).toThrow("Active coordinator member required");
+    db.exec("INSERT INTO machines(id,name) VALUES('machine','demo'); INSERT INTO core_instances(id,machine_id,external_id) VALUES('core','machine','core');");
+    j.registerDispatchTerminal("machine", "demo", "core", "core", "terminal", "terminal-external", "1");
+    const identity = { sessionId: "native-session", terminal: "terminal-external", pid: process.pid, cwd: dir };
+    expect(() => j.registerDispatchCoordinator({ room, member: "coordinator:demo", session: "native:demo", terminal: "missing", machine: "machine", identity })).toThrow();
+    expect(() => j.registerDispatchCoordinator({ room, member: "coordinator:demo", session: "native:demo", terminal: "terminal", machine: "machine", identity: { ...identity, terminal: "another-terminal" } })).toThrow();
+    expect(db.prepare("SELECT count(*) AS n FROM room_members").get()?.n).toBe(0);
+    j.registerDispatchCoordinator({ room, member: "coordinator:demo", session: "native:demo", terminal: "terminal", machine: "machine", identity });
+    const fence = j.rooms.handover(daemon, room, "coordinator:demo");
+    expect(() => j.ownership.assertDispatch(fence)).not.toThrow();
+    expect(db.prepare("SELECT role,provider_session_id FROM room_members WHERE room_id=?").get(room)).toMatchObject({ role: "coordinator", provider_session_id: "native:demo" });
+    expect(j.webSnapshot().details.members).toEqual(expect.arrayContaining([expect.objectContaining({ room_id: room, role: "coordinator", provider_session_id: "[REDACTED]" })]));
+  } finally { db.close(); j.close(); }
+});
+
 it("rejects invalid workspace before task creation and launch; intake is atomic", async () => {
   let launches = 0;
   const service = new OmpProvisioner(journal, () => ({ launchOmp() { launches++; throw Error("unexpected launch"); } } as unknown as DaemonHandle));

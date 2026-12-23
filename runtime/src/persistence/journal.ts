@@ -11,7 +11,7 @@ import { CanonicalRegistry } from "./canonical.js";
 import { CommandLedger } from "./commands.js";
 import { ResourceRegistry } from "./resources.js";
 import { RoomRegistry } from "./rooms.js";
-import { WorkflowEngine } from "./workflow.js";
+import { WorkflowEngine, type TaskContract } from "./workflow.js";
 import { UsageLedger } from "./usage.js";
 import { TimeHealthLedger } from "./time-health.js";
 import { QualityLedger } from "./quality.js";
@@ -20,6 +20,7 @@ import { AuditLedger } from "./audit.js";
 import { WorkflowRecovery } from "./recovery.js";
 import { TransportRecovery } from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
+import type { NativeIdentity } from "../provider/omp-native.js";
 
 export interface Observation {
   readonly id: string;
@@ -504,6 +505,40 @@ export class Journal {
     }
   }
 
+  /** Persist only the native identity already verified against the owned App/Core terminal. */
+  registerDispatchCoordinator(input: {
+    room: string; member: string; session: string; terminal: string; machine: string;
+    identity: NativeIdentity;
+  }): void {
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const room = this.db.prepare("SELECT lifecycle FROM rooms WHERE id=?").get(input.room);
+      const terminal = this.db.prepare("SELECT external_id FROM terminal_sessions WHERE id=?").get(input.terminal);
+      if (room?.lifecycle !== "active" || terminal?.external_id !== input.identity.terminal ||
+          !input.identity.sessionId.trim() || !Number.isInteger(input.identity.pid) || input.identity.pid <= 0 ||
+          !input.identity.cwd.trim() || !input.member.trim())
+        throw new Error("Verified active OMP room and terminal required");
+      const evidence = JSON.stringify(input.identity);
+      this.db.prepare(`INSERT INTO provider_sessions(id,terminal_session_id,provider,native_id,machine_id,identity_evidence)
+        VALUES(?,?,'omp',?,?,?)`).run(input.session, input.terminal, input.identity.sessionId, input.machine, evidence);
+      this.db.prepare(`INSERT INTO room_members(id,room_id,provider_session_id,actual_identity,role,attached_at)
+        VALUES(?,?,?,?, 'coordinator',?)`).run(input.member, input.room, input.session, input.identity.sessionId, new Date().toISOString());
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  /** A provider turn is evidence of execution, not candidate acceptance or task completion. */
+  recordDispatchTurnEnd(task: string, revision: string, attemptId: string, evidence: string): void {
+    this.db.prepare(`INSERT INTO task_progress(task_id,revision,state,evidence,created_at)
+      SELECT id,brief_revision,'turn_ended',?,? FROM tasks
+      WHERE id=? AND brief_revision=? AND NOT EXISTS (
+        SELECT 1 FROM task_progress WHERE task_id=? AND revision=? AND state='turn_ended' AND evidence=?
+      )`).run(`${attemptId}: ${evidence}`, new Date().toISOString(), task, revision, task, revision, `${attemptId}: ${evidence}`);
+  }
+
   blockDispatchTask(task: string): void {
     this.db.prepare("UPDATE tasks SET state='blocked' WHERE id=?").run(task);
     this.db
@@ -518,6 +553,7 @@ export class Journal {
     room: string,
     revision: string,
     lead: string,
+    contract?: TaskContract,
   ): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
@@ -530,6 +566,14 @@ export class Journal {
       this.db
         .prepare("INSERT INTO rooms(id,task_id,lifecycle) VALUES(?,?,?)")
         .run(room, task, "active");
+      if (contract) {
+        if (contract.task !== task || contract.workflow !== workflow || contract.room !== room || contract.revision !== revision)
+          throw new Error("Provision contract does not match task");
+        this.db.prepare("INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)")
+          .run(task, revision, JSON.stringify(contract), new Date().toISOString());
+        this.db.prepare("INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)")
+          .run(task, revision, "registered", contract.source, new Date().toISOString());
+      }
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -579,11 +623,28 @@ export class Journal {
           `SELECT g.id,g.revision,g.task_id,g.resource,g.action,g.candidate,g.plan_revision,g.task_revision,g.issuer,g.expires_at,g.revoked_at,a.actor AS approval_actor,a.expires_at AS approval_expires_at FROM policy_grants g LEFT JOIN policy_approvals a ON a.grant_sequence=g.sequence ORDER BY g.sequence DESC LIMIT 256`,
         )
         .all();
+      const contractHistoryOmitted = Boolean(this.db.prepare(
+        `SELECT 1 FROM (
+          SELECT ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY
+            CASE WHEN c.revision=t.brief_revision THEN 0 ELSE 1 END,
+            c.created_at DESC,c.revision DESC) AS position
+          FROM (SELECT id,brief_revision FROM tasks ORDER BY id LIMIT 256) t
+          JOIN task_contracts c ON c.task_id=t.id
+        ) WHERE position>2 LIMIT 1`,
+      ).get());
       const details = this.db
         .prepare(
-          `SELECT t.id AS task_id, c.revision, c.contract, c.created_at
-        FROM tasks t LEFT JOIN task_contracts c ON c.task_id=t.id
-        ORDER BY t.id,c.created_at DESC LIMIT 512`,
+          `WITH visible_tasks AS (
+          SELECT id,brief_revision FROM tasks ORDER BY id LIMIT 256
+        ), ranked AS (
+          SELECT t.id AS task_id,c.revision,c.contract,c.created_at,
+            ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY
+              CASE WHEN c.revision=t.brief_revision THEN 0 ELSE 1 END,
+              c.created_at DESC,c.revision DESC) AS position
+          FROM visible_tasks t JOIN task_contracts c ON c.task_id=t.id
+        )
+        SELECT task_id,revision,contract,created_at FROM ranked
+        WHERE position<=2 ORDER BY task_id,position`,
         )
         .all();
       const progress = this.db
@@ -767,7 +828,7 @@ export class Journal {
               members,
               links,
             ].some((rows) => rows.length === 256) ||
-            details.length === 512 ||
+            contractHistoryOmitted ||
             gaps.length === 128 ||
             accountability.limits.tasks ||
             accountability.limits.audits ||

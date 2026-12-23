@@ -9,6 +9,8 @@ import { CoreReadConnection } from "../observation/core.js";
 import { cliHerdrControl, UnboundOmpLaunchError, type OwnedOmpLaunch } from "./omp-herdr.js";
 import { inspectRepository, instructionPins, pinRepositories } from "../persistence/workspaces.js";
 import { resourceIdentity } from "../persistence/resources.js";
+import type { NativeIdentity } from "./omp-native.js";
+import type { OmpTarget } from "./omp.js";
 
 const text = z.string().trim().min(1).max(2048);
 export const provisionSchema = z.strictObject({
@@ -74,7 +76,15 @@ export class OmpProvisioner {
       if (!pin.dedicated) throw new Error("Dedicated code worktree required");
       record({ status: "provisioning", taskId: request.taskId });
       const workflow = `workflow:${key}`, room = `room:${key}`;
-      j.createDispatchTask(workflow, request.taskId, room, request.revision, principal);
+      j.createDispatchTask(workflow, request.taskId, room, request.revision, principal, {
+        task: request.taskId, workflow, room, revision: request.revision,
+        objective: request.brief, scope: request.cwd,
+        constraints: request.authorityEvidence, dependencies: [], artifacts: [],
+        acceptance: "Not specified by this provision request; requires separate acceptance",
+        completion: "Not specified by this provision request; dispatch is not completion",
+        capabilities: [request.model], retryLimit: 0, author: principal,
+        source: "Authenticated provision request",
+      });
       createdTask = true;
       const core = new CoreReadConnection(join(homedir(), ".local/state/herdr-core/default/default.sock"), 1500);
       let coreIdentity: string;
@@ -86,9 +96,10 @@ export class OmpProvisioner {
       const machine = j.canonical.identify({ kind: "machine", scope: null, externalId: hostname(), identityEvidence: proof.evidence }, proof);
       const coreEntity = j.canonical.identify({ kind: "core", scope: machine.id, externalId: coreIdentity, identityEvidence: proof.evidence }, proof);
       let sessionId = "";
-      let target: import("./omp.js").OmpTarget | undefined;
+      let nativeIdentity: NativeIdentity | undefined;
+      let target: OmpTarget | undefined;
       const candidate = pinRepositories([pin]);
-      const planRevision = `plan:${key}`;
+      const planRevision = request.revision;
       if (this.stopping) throw new Error("Provisioner shutting down");
       owned = await this.getDaemon().launchOmp({ control: cliHerdrControl, sourceTerminal: request.sourceTerminal, cwd: request.cwd,
         ompBinary: "omp", model: request.model,
@@ -109,6 +120,7 @@ export class OmpProvisioner {
           j.canonical.map("pane-terminal", pane.id, terminal.id, bindingProof);
           j.registerDispatchTerminal(machine.id, hostname(), coreEntity.id, coreIdentity, terminal.id, binding.terminal, binding.incarnation);
           sessionId = binding.identity.sessionId;
+          nativeIdentity = binding.identity;
           const runEvidence = JSON.stringify(binding.identity);
           j.policy.recordPlan({ taskId: request.taskId, revision: planRevision, candidate, obligations: [], author: principal, acceptingLead: principal, source: "authenticated operator", reason: "Implementation assignment only; independent review before acceptance", authorityEvidence: request.authorityEvidence });
           const grant = { id: `activate:${key}`, revision: request.revision, taskId: request.taskId, resource, action: "pane.adopt" as const, candidate, planRevision };
@@ -124,7 +136,13 @@ export class OmpProvisioner {
       // Ownership API requires daemon dispatch before coordinator/workspace preparation.
       // Global readiness is not task authority: command admission still checks exact grants and fences.
       this.getDaemon().enableOmpDispatch(`Authenticated operator ${principal}; fresh App/Core binding ${key}`);
-      const fence = this.getDaemon().acquireOmpCoordinator(room, `operator:${principal}`);
+      if (!nativeIdentity) throw new Error("Native OMP identity missing");
+      const coordinator = `coordinator:${key}`;
+      j.registerDispatchCoordinator({
+        room, member: coordinator, session: `provider-session:${key}`,
+        terminal: target.terminalId, machine: machine.id, identity: nativeIdentity,
+      });
+      const fence = this.getDaemon().acquireOmpCoordinator(room, coordinator);
       const prepared = j.resources.prepare(fence, { id: `workspace:${key}`, taskRevision: request.revision, kind: "code",
         setupEvidence: request.authorityEvidence, acknowledgment: sessionId, worker: { writer: sessionId, terminal: target.terminalId, incarnation: target.incarnation, runEvidence: target.runEvidence },
         repositories: [repository], resources: [], instructions: request.instructions, artifacts: join(tmpdir(), "kz-suv-task-artifacts", key) });

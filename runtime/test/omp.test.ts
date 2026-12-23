@@ -798,8 +798,9 @@ it.each([
   let observedMessage: { role: string; attribution: string; content: { type: string; text: string }[] } | undefined;
   let usageMessage: unknown;
   const input = vi.fn();
+  let currentSessionId = id;
   const ctx = {
-    sessionManager: { getSessionId: () => id },
+    sessionManager: { getSessionId: () => currentSessionId },
     ui: { notify() {} },
     isIdle: () => true,
     hasPendingMessages: () => false,
@@ -931,6 +932,8 @@ it.each([
         observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: "synthetic task" }] };
         handlers.get("message_start")!();
         expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        handlers.get("agent_end")!();
+        expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
         const deliveredText = input.mock.calls[0]?.[0] as string;
         expect(deliveredText).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
         observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: deliveredText }] };
@@ -944,6 +947,29 @@ it.each([
             execution: "unknown",
           }),
         );
+        currentSessionId = "other-session";
+        handlers.get("agent_end")!();
+        expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
+        currentSessionId = id;
+        handlers.get("agent_end")!();
+        expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
+        handlers.get("agent_start")!();
+        handlers.get("agent_end")!();
+        await vi.waitFor(() =>
+          expect(f.journal.commands.state(f.command.id)).toEqual({
+            delivery: "acknowledged",
+            execution: "execution_observed",
+          }),
+        );
+        expect(f.journal.webSnapshot().tasks).toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: f.command.taskId, state: "active" }),
+        ]));
+        const progressDb = new DatabaseSync(f.paths.db);
+        try {
+          expect(progressDb.prepare("SELECT state FROM task_progress WHERE task_id=? AND state='turn_ended'").all(f.command.taskId)).toHaveLength(1);
+        } finally { progressDb.close(); }
+        handlers.get("agent_end")!();
+        expect(f.journal.commands.state(f.command.id)?.execution).toBe("execution_observed");
         expect(input.mock.calls).toEqual([
           [deliveredText, { attribution: "agent" }],
         ]);

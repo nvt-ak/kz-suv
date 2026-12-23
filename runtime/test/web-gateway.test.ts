@@ -109,6 +109,68 @@ it("serves a read-only dashboard with unavailable accounting and detail projecti
   });
 });
 
+it("serves registered task contracts and progress to Task detail", async () => {
+  const contract = {
+    task: "task-a", workflow: "workflow", room: "room-a", revision: "r1",
+    objective: "Review the task", scope: "dashboard", constraints: "read-only",
+    dependencies: [], artifacts: ["report"], acceptance: "verified",
+    completion: "accepted", capabilities: ["execute"], retryLimit: 0,
+    author: "operator", source: "Human instruction",
+  };
+  journal.workflow.register(contract);
+  gateway = await WebGateway.start(journal, dir);
+  const base = `http://127.0.0.1:${gateway.port}`;
+  const session = await fetch(`${base}/v1/session`, {
+    method: "POST",
+    headers: { origin: base, "content-type": "application/json", authorization: `Bearer ${token}` },
+    body: "{}",
+  });
+  expect(session.status).toBe(200);
+  const response = await fetch(`${base}/v1/snapshot`, {
+    headers: { cookie: session.headers.get("set-cookie")!.split(";")[0]! },
+  });
+  expect(response.status).toBe(200);
+  const snapshot = await response.json() as {
+    tasks: { id: string }[];
+    details: { contracts: { task_id: string; revision: string; contract: { objective: string } }[]; progress: { task_id: string; state: string }[] };
+  };
+  expect(snapshot.tasks).toEqual([expect.objectContaining({ id: "task-a" })]);
+  expect(snapshot.details.contracts).toEqual([expect.objectContaining({
+    task_id: "task-a", revision: "r1", contract: expect.objectContaining({ objective: "Review the task" }),
+  })]);
+  expect(snapshot.details.progress).toEqual([expect.objectContaining({ task_id: "task-a", state: "registered" })]);
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const html = runInNewContext(`${script}\nsnapshot = input; renderTasks()`, { document, input: snapshot }) as string;
+  expect(html).toContain("Review the task");
+  expect(html).toContain("registered");
+  expect(html).toContain("verified");
+});
+
+it("keeps current and one historical contract per visible task", () => {
+  journal.createDispatchTask("workflow", "a-task", "a-room", "r0", "lead");
+  const db = new DatabaseSync(path.join(dir, "db"));
+  db.exec("INSERT INTO tasks(id,workflow_id,state,brief_revision) VALUES('z-task','workflow','active','r0')");
+  const insert = db.prepare("INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)");
+  insert.run("z-task", "r0", JSON.stringify({ objective: "Z current" }), "2026-01-01T00:00:00.000Z");
+  db.exec("BEGIN");
+  for (let i = 0; i < 513; i++) {
+    const revision = `r${i}`;
+    insert.run("a-task", revision, JSON.stringify({ objective: revision }), new Date(Date.UTC(2026, 0, 1, 0, 0, i)).toISOString());
+  }
+  db.exec("COMMIT");
+  db.close();
+  const snapshot = journal.webSnapshot() as {
+    details: { contracts: { task_id: string; revision: string; contract: { objective: string } }[] };
+    coverage: { truncated: boolean };
+  };
+  expect(snapshot.details.contracts.filter((c) => c.task_id === "a-task").map((c) => c.revision)).toEqual(["r0", "r512"]);
+  expect(snapshot.details.contracts).toContainEqual(expect.objectContaining({
+    task_id: "z-task", revision: "r0", contract: { objective: "Z current" },
+  }));
+  expect(snapshot.coverage.truncated).toBe(true);
+});
+
 it("serves attributed and shared usage with separate billed and estimated costs", async () => {
   const db = new DatabaseSync(path.join(dir, "db"));
   db.exec(

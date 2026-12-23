@@ -264,6 +264,16 @@ export class OmpBridge {
         evidence: `OMP native extension accepted ${this.contract!.sessionId} on ${this.epoch}`, observedAt: new Date().toISOString() });
       return;
     }
+    if (this.phase === "bound" && this.sentAttempt && f.type === "native_turn_end" && f.attemptId === this.sentAttempt &&
+        verifyNativeProof(this.proof("turn_end", { attemptId: this.sentAttempt }), f.proof)) {
+      this.assertTarget();
+      const attemptId = this.sentAttempt;
+      const evidence = `OMP native turn ended ${this.contract!.sessionId} on ${this.epoch}; attempt ${attemptId}`;
+      this.journal.commands.reconcile({ id: `${attemptId}:turn_end`, attemptId,
+        execution: "execution_observed", evidence, observedAt: new Date().toISOString() });
+      this.journal.recordDispatchTurnEnd(this.target.grant.taskId, this.target.taskRevision, attemptId, evidence);
+      return;
+    }
     throw new Error("Invalid OMP native frame or proof");
   }
 

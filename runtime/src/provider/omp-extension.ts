@@ -28,6 +28,8 @@ type Extension = {
     event:
       | "message_start"
       | "message_end"
+      | "agent_start"
+      | "agent_end"
       | "session_start"
       | "session_before_switch"
       | "session_switch"
@@ -64,6 +66,9 @@ function native(pi: Extension, path: string, key: string): void {
   let owner: Socket | undefined;
   let pending: { attemptId: string; text: string; socket: Socket; sessionId: string; acknowledge(): void } | undefined;
   let reportUsage: ((message: unknown) => void) | undefined;
+  let reportTurnEnd: ((attemptId: string) => void) | undefined;
+  let acceptedAttempt: string | undefined;
+  let runningAttempt: string | undefined;
   let nativeSessionId: string | undefined;
   let usageOrdinal = 0;
   const messageIds = new WeakMap<object, string>();
@@ -72,6 +77,8 @@ function native(pi: Extension, path: string, key: string): void {
     if (!active) return;
     active = false;
     pending = undefined;
+    acceptedAttempt = undefined;
+    runningAttempt = undefined;
     for (const socket of sockets) socket.destroy();
     server?.close();
   };
@@ -84,6 +91,19 @@ function native(pi: Extension, path: string, key: string): void {
     "session_shutdown",
   ] as const)
     pi.on(event, invalidate);
+
+  pi.on("agent_start", (_, ctx) => {
+    if (active && ctx.sessionManager.getSessionId() === nativeSessionId && acceptedAttempt) {
+      runningAttempt = acceptedAttempt;
+      acceptedAttempt = undefined;
+    }
+  });
+  pi.on("agent_end", (_, ctx) => {
+    if (!active || ctx.sessionManager.getSessionId() !== nativeSessionId || !runningAttempt) return;
+    const attemptId = runningAttempt;
+    runningAttempt = undefined;
+    reportTurnEnd?.(attemptId);
+  });
 
   pi.on("message_end", (event, ctx) => {
     if (ctx.sessionManager.getSessionId() !== nativeSessionId) return;
@@ -206,6 +226,10 @@ function native(pi: Extension, path: string, key: string): void {
                 const frame = { type: "native_usage", message };
                 send({ ...frame, proof: proof("usage", frame) });
               };
+              reportTurnEnd = (attemptId) => {
+                if (!current() || owner !== socket || socket.destroyed) return;
+                send({ type: "native_turn_end", attemptId, proof: proof("turn_end", { attemptId }) });
+              };
               clearTimeout(timer);
               for (const other of sockets)
                 if (other !== socket) other.destroy();
@@ -242,8 +266,10 @@ function native(pi: Extension, path: string, key: string): void {
             // unguessable marker so an independently queued identical task cannot ack it.
             const deliveredText = `${text}\n\n[kz-suv delivery ${randomUUID()}]`;
             pending = { attemptId, text: deliveredText, socket, sessionId: identity.sessionId, acknowledge: () => {
-              if (current() && !socket.destroyed)
+              if (current() && !socket.destroyed) {
+                acceptedAttempt = attemptId;
                 send({ type: "native_accepted", attemptId, proof: proof("accepted", { attemptId }) });
+              }
             } };
             try {
               void Promise.resolve(pi.sendUserMessage(deliveredText, { attribution: "agent" }))

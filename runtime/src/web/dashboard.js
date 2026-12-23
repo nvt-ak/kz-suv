@@ -78,9 +78,9 @@ function renderTasks() {
     contracts = detail("contracts").filter(
       (c) => c.task_id === selectedTask && c.contract,
     );
-  const contract =
-    contracts.find((c) => c.revision === task.brief_revision)?.contract ||
-    contracts[0]?.contract;
+  const contract = contracts.find(
+    (c) => c.revision === task.brief_revision,
+  )?.contract;
   const rooms = available("rooms").filter((r) => r.task_id === selectedTask);
   const usage = snapshot.usage?.tasks?.[selectedTask];
   const usagePanel = usage
