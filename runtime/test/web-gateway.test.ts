@@ -275,6 +275,34 @@ it("labels first-prompt intake as unverified on the task detail surface", () => 
   expect(html).toContain("Unverified OMP input");
   expect(html).toContain("no coordinator, dispatch grant or owned terminal");
 });
+it("renders selected task detail from its current contract and escapes observed evidence", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8").replace("void restoreSession();", "");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const html = runInNewContext(
+    `${script}\nsnapshot = input; selectedTask = "missing"; renderTasks()`,
+    { ...browserSession, document, input: {
+      tasks: [{ id: "task-a", state: "active", brief_revision: "r2", accepting_lead: "lead" }],
+      rooms: [{ id: "room-a", task_id: "task-a", lifecycle: "registered", coordinator_id: "coordinator" }],
+      details: {
+        contracts: [
+          { task_id: "task-a", revision: "r1", contract: { objective: "Old objective" } },
+          { task_id: "task-a", revision: "r2", contract: { objective: "Review <deployment>", artifacts: ["report.md"] } },
+        ],
+        members: [{ room_id: "room-a", actual_identity: "agent-a", role: "Peer" }],
+        dependencies: [{ task_id: "task-a", depends_on: "task-b" }],
+        progress: [{ task_id: "task-a", created_at: "2026-12-23T10:00:00Z", state: "reviewing", evidence: "Found <script>alert(1)</script>" }],
+      },
+    } },
+  ) as string;
+  expect(html).toContain("Review &lt;deployment&gt;");
+  expect(html).not.toContain("Old objective");
+  expect(html).toContain("report.md");
+  expect(html).toContain("task-b");
+  expect(html).toContain("agent-a");
+  expect(html).toContain("Found &lt;script&gt;alert(1)&lt;/script&gt;");
+  expect(html).toContain('value="task-a" selected');
+});
+
 it("serves registered task contracts and progress to Task detail", async () => {
   const contract = {
     task: "task-a", workflow: "workflow", room: "room-a", revision: "r1",

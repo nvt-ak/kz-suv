@@ -102,67 +102,62 @@ function renderOverview() {
 function renderTasks() {
   const tasks = available("tasks");
   if (!tasks.length) return empty("No task records in this snapshot.");
-  if (!tasks.some((t) => t.id === selectedTask)) selectedTask = tasks[0].id;
-  const task = tasks.find((t) => t.id === selectedTask),
-    contracts = detail("contracts").filter(
-      (c) => c.task_id === selectedTask && c.contract,
-    );
-  const contract = contracts.find(
-    (c) => c.revision === task.brief_revision,
+  if (!tasks.some((task) => task.id === selectedTask)) selectedTask = tasks[0].id;
+  const task = tasks.find((item) => item.id === selectedTask);
+  const contract = detail("contracts").find(
+    (item) => item.task_id === selectedTask && item.revision === task.brief_revision,
   )?.contract;
-  const intakeNotice = task.state === "intake"
-    ? `<p class="muted">Unverified OMP input · awaiting scoped brief and authority. This task has no coordinator, dispatch grant or owned terminal.</p>`
-    : "";
-  const rooms = available("rooms").filter((r) => r.task_id === selectedTask);
+  const rooms = available("rooms").filter((room) => room.task_id === selectedTask);
+  const members = detail("members").filter((member) => rooms.some((room) => room.id === member.room_id));
+  const dependencies = detail("dependencies").filter((item) => item.task_id === selectedTask);
+  const progress = detail("progress").filter((item) => item.task_id === selectedTask);
+  const acceptance = detail("acceptance").filter((item) => item.task_id === selectedTask);
   const usage = snapshot.usage?.tasks?.[selectedTask];
-  const usagePanel = usage
-    ? `<article class="card full"><h2>Attributed usage · partial</h2>${Object.entries(
-        usage.counters,
-      )
-        .map(([field, value]) => row(field, value === null ? "unknown" : value))
-        .join(
-          "",
-        )}${row("Coverage", usage.coverage)}${row("Gaps", usage.gaps.join(", ") || "completeness unverified")}</article>`
-    : `<article class="card full"><h2>Attributed usage</h2>${empty("No evidence-backed attribution for this task. Shared usage is not allocated equally.")}</article>`;
-  const dependencies = detail("dependencies").filter(
-    (d) => d.task_id === selectedTask,
-  );
-  const progress = detail("progress").filter((p) => p.task_id === selectedTask);
-  const acceptance = detail("acceptance").filter(
-    (a) => a.task_id === selectedTask,
-  );
-  const options = tasks
-    .map(
-      (t) =>
-        `<option value="${escape(t.id)}" ${t.id === selectedTask ? "selected" : ""}>${escape(t.id)}</option>`,
-    )
-    .join("");
-  return `<label class="label" for="task-picker">Selected task</label><p><select id="task-picker">${options}</select></p>${intakeNotice}<div class="grid"><article class="card wide"><h2>Intent &amp; brief</h2>${row("Objective", contract?.objective)}${row("Scope", contract?.scope)}${row("Constraints", contract?.constraints)}${row("Acceptance criteria", contract?.acceptance)}${row("Completion", contract?.completion)}${row("Current revision", task.brief_revision)}${row("Accepting lead", task.accepting_lead)}${row("State", task.state)}</article><article class="card"><h2>Assignments &amp; dependencies</h2>${rooms.map((r) => row(r.id, r.lifecycle, `Coordinator: ${r.coordinator_id || "unknown"}`)).join("") || empty("No room projection.")}${dependencies.map((d) => row("Depends on", d.depends_on)).join("")}${detail(
-    "members",
-  )
-    .filter((m) => rooms.some((r) => r.id === m.room_id))
-    .map((m) =>
-      row(m.actual_identity, m.role, m.detached_at ? "detached" : "attached"),
-    )
-    .join(
-      "",
-    )}</article><article class="card full"><h2>Declared artifacts</h2>${Array.isArray(contract?.artifacts) && contract.artifacts.length ? contract.artifacts.map((a) => row(a, "declared · not verified here")).join("") : empty("No declared artifact in the available contract.")}</article><article class="card wide"><h2>Timeline &amp; acceptance</h2>${
-    [
-      ...progress.map((p) => ({
-        at: p.created_at,
-        kind: `Progress · ${p.state}`,
-        evidence: p.evidence,
-      })),
-      ...acceptance.map((a) => ({
-        at: a.created_at,
-        kind: `${a.stage} · ${a.invalidated ? "invalidated" : "recorded"}`,
-        evidence: `${a.actor} / ${a.candidate}: ${a.evidence}`,
-      })),
-    ]
-      .sort((a, b) => b.at.localeCompare(a.at))
-      .map((e) => row(e.kind, e.at, e.evidence))
-      .join("") || empty("No recorded progress or acceptance.")
-  }</article>${usagePanel}<article class="card full"><h2>Tools &amp; instruction provenance</h2>${renderProvenance(selectedTask)}</article></div>`;
+  const events = [
+    ...progress.map((item) => ({ at: item.created_at, kind: `Progress · ${item.state}`, evidence: item.evidence })),
+    ...acceptance.map((item) => ({
+      at: item.created_at,
+      kind: `${item.stage} · ${item.invalidated ? "invalidated" : "recorded"}`,
+      evidence: `${item.actor} / ${item.candidate}: ${item.evidence}`,
+    })),
+  ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  const field = (label, value, className = "") =>
+    `<div class="task-field ${className}"><span class="label">${escape(label)}</span><div>${text(value)}</div></div>`;
+  const options = tasks.map((item) =>
+    `<option value="${escape(item.id)}" ${item.id === selectedTask ? "selected" : ""}>${escape(item.id)}</option>`,
+  ).join("");
+  const intakeNotice = task.state === "intake"
+    ? `<p class="task-notice">Unverified OMP input · awaiting scoped brief and authority. This task has no coordinator, dispatch grant or owned terminal.</p>`
+    : "";
+  return `<div class="task-detail">
+    <section class="task-context" aria-label="Selected task">
+      <div class="task-picker"><label class="label" for="task-picker">Selected task</label><select id="task-picker">${options}</select></div>
+      <div class="task-meta"><span class="pill ${task.state === "active" ? "healthy" : "partial"}">${text(task.state)}</span><span class="task-revision">Revision ${text(task.brief_revision)}</span></div>
+    </section>
+    ${intakeNotice}
+    <div class="task-grid">
+      <article class="card task-intent"><header class="task-card-heading"><h2>Intent &amp; brief</h2><span class="label">Current contract</span></header>
+        ${field("Objective", contract?.objective, "task-objective")}
+        <div class="task-field-grid">${field("Scope", contract?.scope)}${field("Constraints", contract?.constraints)}${field("Acceptance criteria", contract?.acceptance)}${field("Completion", contract?.completion)}</div>
+        <div class="task-facts">${row("Current revision", task.brief_revision)}${row("Accepting lead", task.accepting_lead)}${row("State", task.state)}</div>
+      </article>
+      <article class="card task-assignment"><header class="task-card-heading"><h2>Assignments &amp; dependencies</h2><span class="label">${rooms.length} room · ${members.length} agent${members.length === 1 ? "" : "s"}</span></header>
+        <div class="task-list">${rooms.map((room) => `<div class="task-inset"><span class="label">Registered room</span>${row(room.id, room.lifecycle, `Coordinator: ${room.coordinator_id || "unknown"}`)}</div>`).join("") || empty("No room projection.")}
+        ${members.map((member) => `<div class="task-inset"><span class="label">Assigned agent</span>${row(member.actual_identity, member.role, member.detached_at ? "detached" : "attached")}</div>`).join("")}
+        ${dependencies.map((item) => `<div class="task-inset"><span class="label">Depends on</span><div class="task-identifier">${text(item.depends_on)}</div></div>`).join("")}</div>
+      </article>
+      <article class="card task-artifacts"><header class="task-card-heading"><h2>Declared artifacts</h2><span class="label">${Array.isArray(contract?.artifacts) ? contract.artifacts.length : 0}</span></header>
+        ${Array.isArray(contract?.artifacts) && contract.artifacts.length ? contract.artifacts.map((artifact) => row(artifact, "declared · not verified here")).join("") : empty("No declared artifact in the available contract.")}
+      </article>
+      <article class="card task-timeline"><header class="task-card-heading"><h2>Timeline &amp; acceptance</h2><span class="label">${events.length} recorded</span></header>
+        ${events.length ? `<ol class="task-events">${events.map((event) => `<li><span class="task-event-dot" aria-hidden="true"></span><div><strong>${text(event.kind)}</strong><p>${text(event.evidence)}</p><time>${text(event.at)}</time></div></li>`).join("")}</ol>` : empty("No recorded progress or acceptance.")}
+      </article>
+      <article class="card task-usage"><header class="task-card-heading"><h2>Attributed usage${usage ? " · partial" : ""}</h2></header>
+        ${usage ? `${Object.entries(usage.counters).map(([name, value]) => row(name, value === null ? "unknown" : value)).join("")}${row("Coverage", usage.coverage)}${row("Gaps", usage.gaps.join(", ") || "completeness unverified")}` : empty("No evidence-backed attribution for this task. Shared usage is not allocated equally.")}
+      </article>
+      <article class="card task-provenance"><header class="task-card-heading"><h2>Tools &amp; instruction provenance</h2></header>${renderProvenance(selectedTask)}</article>
+    </div>
+  </div>`;
 }
 const account = (task) => snapshot.accountability?.tasks?.[task];
 const evidence = (record) => `${record.source || "source unknown"} · ${record.evidence || "evidence unknown"} · ${record.observed_at || record.observedAt || "time unknown"} · ${record.coverage || "coverage unknown"}`;
