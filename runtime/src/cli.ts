@@ -19,6 +19,8 @@ Usage: kz-suv <command> [options]
 
 Commands:
   start     Start the daemon and wait until it reports ready
+  restart   Stop a running daemon, or start if absent; never bypass retained ownership
+  recover   Explicit operator recovery; starts only after retained-owner checks
   status    Report process lifecycle state (never implies dispatch readiness)
   stop      Stop the daemon owned by this data directory
   config    Print the effective, redacted configuration
@@ -26,6 +28,7 @@ Commands:
 
 Options:
   --data-dir <path>        Data root (default: $KZ_SUV_DATA_DIR or ~/.local/share/kz-suv)
+  --recovery-file <path>   recover: owner-only reconciliation manifest (never for start)
   --config <path>          Config file (default: <data-dir>/kz-suv.config.json)
   --log-level <level>      trace|debug|info|warn|error|fatal
   --log-file <path>        Log file (default: <data-dir>/logs/daemon.log)
@@ -56,12 +59,14 @@ const VALUE_FLAGS: Record<string, true> = {
   "--start-timeout-ms": true,
   "--stop-timeout-ms": true,
   "--lines": true,
+  "--recovery-file": true,
 };
 
 /** Flags that stand alone. Anything else is rejected, so removed options fail loudly. */
 const BOOLEAN_FLAGS: Record<string, true> = {
   "--follow": true,
   "--json": true,
+  "--automatic-restart": true,
   "--help": true,
   "-h": true,
   "--enforce-node-version": true,
@@ -119,7 +124,7 @@ function nodeVersionMismatch(context: Context): string | null {
   );
 }
 
-async function runDaemonChild(context: Context): Promise<number> {
+async function runDaemonChild(context: Context, recoveryFile?: string, automaticRestart = false): Promise<number> {
   ensureDataLayout([
     context.paths.dataDir,
     context.paths.logsDir,
@@ -136,7 +141,7 @@ async function runDaemonChild(context: Context): Promise<number> {
 
   let handle: DaemonHandle;
   try {
-    handle = startDaemon({ context, logger, loggerOwnership: "daemon" });
+    handle = startDaemon({ context, logger, loggerOwnership: "daemon", recoveryFile, automaticRestart });
   } catch (error) {
     if (error instanceof OwnershipError) {
       logger.error(
@@ -221,6 +226,8 @@ async function main(argv: readonly string[]): Promise<number> {
 
   const known = new Set([
     "start",
+    "restart",
+    "recover",
     "status",
     "stop",
     "config",
@@ -268,13 +275,29 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 
   const json = flags.has("--json");
+  const recoveryFile = flags.get("--recovery-file");
+  if ((command === "recover" && !recoveryFile) || (command !== "recover" && command !== "__daemon" && recoveryFile !== undefined) ||
+      (flags.has("--automatic-restart") && command !== "__daemon")) {
+    process.stderr.write("invalid recovery flags: --recovery-file is for recover; --automatic-restart is internal\n");
+    return EXIT.config;
+  }
 
   switch (command) {
     case "__daemon":
-      return runDaemonChild(context);
+      return runDaemonChild(context, recoveryFile, flags.has("--automatic-restart"));
 
-    case "start": {
-      const result = await startProcess({ context });
+    case "start":
+    case "restart":
+    case "recover": {
+      if (command === "restart") {
+        const stopped = await stopProcess({ context });
+        if (stopped.kind !== "stopped" && stopped.kind !== "not_running") {
+          process.stderr.write(`${stopped.message}\n`);
+          return exitCodeForStop(stopped);
+        }
+      }
+      const result = await startProcess({ context, ...(command === "recover" ? { recoveryFile } : {}),
+        ...(command === "restart" ? { automaticRestart: true } : {}) });
       if (result.kind === "started") {
         if (json)
           printJson({ status: "ready", pid: result.pid, state: result.state });

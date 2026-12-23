@@ -1,7 +1,10 @@
 import { DatabaseSync } from "node:sqlite";
 import {
   mkdtempSync,
+  mkdirSync,
+  renameSync,
   readFileSync,
+  statSync,
   rmSync,
   unlinkSync,
   writeFileSync,
@@ -9,13 +12,17 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runInNewContext } from "node:vm";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Journal } from "../src/persistence/journal.js";
 import { WebGateway } from "../src/web/gateway.js";
 import { OPERATOR_CREDENTIAL_FILE } from "../src/ipc/gateway.js";
 
 let dir: string, journal: Journal;
 const token = "a".repeat(64);
+const browserSession = {
+  fetch: async () => ({ status: 401 }),
+  clearInterval() {},
+};
 let gateway: WebGateway | undefined;
 beforeEach(() => {
   dir = mkdtempSync(path.join(tmpdir(), "kz-web-"));
@@ -31,6 +38,154 @@ afterEach(async () => {
   journal.close();
   rmSync(dir, { recursive: true, force: true });
   gateway = undefined;
+});
+
+it("restores a private persisted session across restart and persists logout", async () => {
+  gateway = await WebGateway.start(journal, dir);
+  const login = await fetch(`http://127.0.0.1:${gateway.port}/v1/session`, {
+    method: "POST",
+    headers: { origin: `http://127.0.0.1:${gateway.port}`, authorization: `Bearer ${token}`, "content-type": "application/json" },
+  });
+  expect(login.status).toBe(200);
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const session = await login.json();
+  expect(statSync(path.join(dir, "web.sessions.json")).mode & 0o777).toBe(0o600);
+  await gateway.close();
+  gateway = await WebGateway.start(journal, dir);
+  const base = `http://127.0.0.1:${gateway.port}`;
+  const restored = await fetch(`${base}/v1/session`, { headers: { cookie } });
+  expect(restored.status).toBe(200);
+  expect(await restored.json()).toEqual(session);
+  expect((await fetch(`${base}/v1/snapshot`, { headers: { cookie } })).status).toBe(200);
+  expect((await fetch(`${base}/v1/logout`, { method: "POST", headers: { cookie, origin: base } })).status).toBe(403);
+  expect((await fetch(`${base}/v1/logout`, {
+    method: "POST", headers: { cookie, origin: base, "x-csrf-token": session.csrf },
+  })).status).toBe(200);
+  await gateway.close();
+  gateway = await WebGateway.start(journal, dir);
+  expect((await fetch(`http://127.0.0.1:${gateway.port}/v1/session`, { headers: { cookie } })).status).toBe(401);
+});
+
+it("keeps logout retryable after a failed save and commits revocation across restart", async () => {
+  gateway = await WebGateway.start(journal, dir);
+  let base = `http://127.0.0.1:${gateway.port}`;
+  const login = await fetch(`${base}/v1/session`, {
+    method: "POST", headers: { origin: base, authorization: `Bearer ${token}`, "content-type": "application/json" },
+  });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  const { csrf } = await login.json() as { csrf: string };
+  const logout = () => fetch(`${base}/v1/logout`, {
+    method: "POST", headers: { origin: base, cookie, "x-csrf-token": csrf },
+  });
+  const saved = readFileSync(path.join(dir, "web.sessions.json"), "utf8");
+  const sessionFile = path.join(dir, "web.sessions.json");
+  const backup = `${sessionFile}.backup`;
+  renameSync(sessionFile, backup);
+  mkdirSync(sessionFile);
+  try {
+    const failed = await logout();
+    expect(failed.status).toBe(400);
+    expect(failed.headers.get("set-cookie")).toBeNull();
+  } finally {
+    rmSync(sessionFile, { recursive: true });
+    renameSync(backup, sessionFile);
+  }
+  expect(readFileSync(path.join(dir, "web.sessions.json"), "utf8")).toBe(saved);
+  expect((await fetch(`${base}/v1/session`, { headers: { cookie } })).status).toBe(200);
+  await gateway.close();
+  gateway = await WebGateway.start(journal, dir);
+  base = `http://127.0.0.1:${gateway.port}`;
+  expect((await fetch(`${base}/v1/session`, { headers: { cookie } })).status).toBe(200);
+  expect((await logout()).status).toBe(200);
+  await gateway.close();
+  gateway = await WebGateway.start(journal, dir);
+  expect((await fetch(`http://127.0.0.1:${gateway.port}/v1/session`, { headers: { cookie } })).status).toBe(401);
+});
+
+it.each([400, "network", 200, 401] as const)("only hides the dashboard after confirmed logout: %s", async (result) => {
+  type Element = { hidden: boolean; textContent: string; addEventListener(event: string, handler: () => Promise<void>): void };
+  const elements = new Map<string, Element>();
+  let logout: (() => Promise<void>) | undefined;
+  const document = {
+    getElementById(id: string) {
+      if (!elements.has(id)) elements.set(id, {
+        hidden: id === "workspace", textContent: "",
+        addEventListener(_event, handler) { if (id === "logout") logout = handler; },
+      });
+      return elements.get(id)!;
+    },
+    querySelectorAll: () => [],
+  };
+  const fetch = vi.fn(async (_url: string, _options?: RequestInit) => ({
+    ok: true, status: 200, json: async () => ({ csrf: "restored" }),
+  }));
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  await runInNewContext(`${script}\nrestoreSession()`, {
+    document, fetch, clearInterval() {}, setInterval() { return 1; },
+  });
+  if (result === "network") fetch.mockRejectedValueOnce(new Error("offline"));
+  else fetch.mockResolvedValueOnce({ ok: result === 200, status: result, json: async () => ({ csrf: "restored" }) });
+  await logout!();
+  const confirmed = result === 200 || result === 401;
+  expect(document.getElementById("workspace").hidden).toBe(confirmed);
+  expect(document.getElementById("login").hidden).toBe(!confirmed);
+  if (!confirmed) {
+    expect(document.getElementById("connection").textContent).toContain("Logout not confirmed");
+    await logout!();
+    expect(document.getElementById("workspace").hidden).toBe(true);
+    expect(fetch.mock.calls.at(-1)?.[1]?.headers).toEqual({ "X-CSRF-Token": "restored" });
+  }
+});
+
+it.each(["expired", "rotated", "removed"])("rejects a persisted session when %s", async (reason) => {
+  gateway = await WebGateway.start(journal, dir);
+  const base = `http://127.0.0.1:${gateway.port}`;
+  const login = await fetch(`${base}/v1/session`, {
+    method: "POST", headers: { origin: base, authorization: `Bearer ${token}`, "content-type": "application/json" },
+  });
+  const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+  await gateway.close();
+  if (reason === "expired") {
+    const file = path.join(dir, "web.sessions.json");
+    const sessions = JSON.parse(readFileSync(file, "utf8"));
+    sessions[0][1].expires = Date.now() - 1;
+    writeFileSync(file, JSON.stringify(sessions));
+  } else if (reason === "removed") {
+    unlinkSync(path.join(dir, OPERATOR_CREDENTIAL_FILE));
+  } else {
+    writeFileSync(path.join(dir, OPERATOR_CREDENTIAL_FILE), JSON.stringify({ principal: "operator", token: "b".repeat(64) }));
+  }
+  gateway = await WebGateway.start(journal, dir);
+  for (const endpoint of ["/v1/session", "/v1/snapshot"]) {
+    expect((await fetch(`http://127.0.0.1:${gateway.port}${endpoint}`, { headers: { cookie } })).status).toBe(401);
+  }
+});
+
+it("restores the dashboard after reload without submitting credentials", async () => {
+  const elements = new Map<string, { hidden: boolean; textContent: string; addEventListener(): void }>();
+  const getElementById = (id: string) => {
+    if (!elements.has(id)) elements.set(id, { hidden: id === "workspace", textContent: "", addEventListener() {} });
+    return elements.get(id)!;
+  };
+  let poll: (() => Promise<void>) | undefined;
+  const fetch = vi.fn(async (url: string, _options?: RequestInit) => url === "/v1/session"
+    ? { ok: true, status: 200, json: async () => ({ csrf: "restored" }) }
+    : { ok: true, status: 200, json: async () => ({}) });
+  const context = {
+    document: { getElementById, querySelectorAll: () => [] }, fetch,
+    clearInterval() {}, setInterval(callback: () => Promise<void>) { poll = callback; return 1; },
+  };
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  await runInNewContext(`${script}\nrestoreSession()`, context);
+  expect(getElementById("login").hidden).toBe(true);
+  expect(getElementById("workspace").hidden).toBe(false);
+  expect(getElementById("connection").textContent).toBe("Connected · freshness unknown");
+  fetch.mockRejectedValueOnce(new Error("daemon restarting"));
+  await poll!();
+  expect(getElementById("workspace").hidden).toBe(false);
+  await poll!();
+  expect(getElementById("connection").textContent).toBe("Connected · freshness unknown");
+  expect(fetch.mock.calls.every(([, options]) => !new Headers(options?.headers).has("Authorization"))).toBe(true);
 });
 
 it("rejects an occupied port without replacing the active address", async () => {
@@ -49,7 +204,7 @@ it("shows stale Herdr inventory separately from absent workflow mappings", () =>
   };
   const render = (observations: unknown[]) => runInNewContext(
     `${script}\nsnapshot = input; renderTopology()`,
-    { document, input: { topology: [], details: { links: [], gaps: [] }, observations } },
+    { ...browserSession, document, input: { topology: [], details: { links: [], gaps: [] }, observations } },
   ) as string;
   const stale = render([{ state: "degraded", observation: {
     machineId: "machine-a", coreId: "core-a", terminalHealth: "stale",
@@ -109,6 +264,17 @@ it("serves a read-only dashboard with unavailable accounting and detail projecti
   });
 });
 
+it("labels first-prompt intake as unverified on the task detail surface", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const html = runInNewContext(
+    `${script}\nsnapshot = input; renderTasks()`,
+    { ...browserSession, document, input: { tasks: [{ id: "omp:example", state: "intake", brief_revision: "r1" }], rooms: [], details: { contracts: [{ task_id: "omp:example", revision: "r1", contract: { objective: "Review deployment" } }] } } },
+  );
+  expect(html).toContain("Review deployment");
+  expect(html).toContain("Unverified OMP input");
+  expect(html).toContain("no coordinator, dispatch grant or owned terminal");
+});
 it("serves registered task contracts and progress to Task detail", async () => {
   const contract = {
     task: "task-a", workflow: "workflow", room: "room-a", revision: "r1",
@@ -141,7 +307,7 @@ it("serves registered task contracts and progress to Task detail", async () => {
   expect(snapshot.details.progress).toEqual([expect.objectContaining({ task_id: "task-a", state: "registered" })]);
   const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
   const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
-  const html = runInNewContext(`${script}\nsnapshot = input; renderTasks()`, { document, input: snapshot }) as string;
+  const html = runInNewContext(`${script}\nsnapshot = input; renderTasks()`, { ...browserSession, document, input: snapshot }) as string;
   expect(html).toContain("Review the task");
   expect(html).toContain("registered");
   expect(html).toContain("verified");

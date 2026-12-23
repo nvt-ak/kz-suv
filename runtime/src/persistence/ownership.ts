@@ -38,7 +38,7 @@ export class Ownership {
     }
   }
 
-  acquireDaemon(owner: string, prior?: PriorDisposition): DaemonFence {
+  acquireDaemon(owner: string, prior?: PriorDisposition, identity?: { pid: number; startedAt: string }): DaemonFence {
     if (!owner.trim()) throw new Error("Owner identity required");
     return this.transaction(() => {
       const row = this.db
@@ -71,7 +71,7 @@ export class Ownership {
         .run(
           generation,
           owner,
-          prior?.evidence ?? "initial or released ownership",
+          prior?.evidence ?? (identity ? JSON.stringify({ kind: "daemon-process", owner, pid: identity.pid, startedAt: identity.startedAt }) : "initial or released ownership"),
         );
       return { owner, generation, token };
     });

@@ -27,6 +27,7 @@ export const envelopeSchema = z.strictObject({
     "event.publish",
     "command.submit",
     "task.provision",
+    "task.intake",
     "command.ack",
     "command.result",
     "heartbeat",
@@ -51,6 +52,11 @@ export const payloadSchemas = {
   }),
   subscribe: z.strictObject({ after: z.number().int().nonnegative().safe() }),
   "snapshot.request": z.strictObject({ aggregateId: id }),
+  "task.intake": z.strictObject({
+    sessionId: id,
+    prompt: z.string().trim().min(1).max(32768),
+    terminalId: id.optional(),
+  }),
   "command.submit": z.strictObject({
     idempotencyKey: id,
     action: z.enum(["record.intent"]),

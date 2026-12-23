@@ -40,6 +40,12 @@ Sau khi build, có thể cài CLI bằng `npm install -g .` trong `runtime`, r�
 
 Restart daemon sau khi đổi config. Observer chỉ đọc inventory/topology; không attach provider hoặc gửi command. Dashboard Overview hiển thị coverage, các thế hệ refresh và lỗi nguồn; trang Topology hiển thị **observed Core/App inventory** riêng với **recorded workflow mappings**. Inventory stale/degraded vẫn có thể còn bản ghi cũ và không xác nhận kết nối hiện tại, mapping hay dispatch readiness. Core unavailable không ngăn mở dashboard. Schema App không khớp giữ topology unknown. Observation không tự tạo task, room, token/cost hoặc quality/audit evidence; những bảng này chỉ có dữ liệu khi workflow/provider ghi evidence tương ứng.
 
+## Ghi nhận task tự động từ OMP
+
+Khi daemon kz-suv đang chạy với **operator credential** đã provision (xem [operator setup](runtime/docs/policy-gateway.md)), build runtime (`cd runtime && npm run build`) rồi link package ở user scope bằng `omp plugin link /đường/dẫn/tuyệt/đối/đến/runtime --scope user`. Các phiên OMP **mới** tải extension sẽ ghi nhận prompt đầu tiên từ nguồn interactive hoặc RPC thành một task `intake` trong dashboard (sau khi gửi prompt, không phải lúc mở terminal). Extension dùng operator token cục bộ để gọi `task.intake`; IPC token thường không có quyền này. Data directory mặc định là `~/.local/share/kz-suv`; nếu dùng data directory khác, đặt `KZ_SUV_DATA_DIR` trong môi trường tiến trình OMP. Kiểm tra `omp plugin list` để xác nhận link; phiên đang chạy cần reload extension hoặc mở phiên mới. Phiên native do provisioner chạy (`KZ16_NATIVE_SOCKET`) không tự tạo task `intake`.
+
+Task này chỉ là **bản ghi ý định chưa xác minh**, không phải task đã phân công: không tự nhận quyền sở hữu pane/session, không tạo grant, không dispatch, không khẳng định Human approval. Prompt được áp dụng `redactText` **trước khi lưu** vào journal; bộ lọc chỉ nhận diện một số mẫu secret, không bảo đảm loại bỏ mọi thông tin nhạy cảm (ví dụ dữ liệu cá nhân hoặc secret không theo mẫu). Chỉ bật cơ chế khi chấp nhận lưu nội dung prompt đã lọc. Phiên chạy với `--no-tools`, không tải extension, hoặc daemon không sẵn sàng sẽ không ghi nhận cho tới lần gửi prompt tiếp theo khi kết nối phục hồi. Phiên cũ không tự backfill.
+
 ## Mở dashboard
 
 Khi daemon chạy, địa chỉ HTTP loopback được ghi tại `<data-dir>/runtime/web.json` (`host`, `port`); port được chọn động. Với data directory mặc định, từ thư mục `runtime` chạy:

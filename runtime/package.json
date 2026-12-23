@@ -10,13 +10,16 @@
   "bin": {
     "kz-suv": "./dist/cli.js"
   },
+  "omp": {
+    "extensions": ["./dist/provider/omp-intake-extension.js"]
+  },
   "files": [
     "dist"
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json && cp src/web/dashboard.html src/web/dashboard.css src/web/dashboard.js dist/web/",
     "start": "node dist/cli.js start",
-    "restart": "npm run stop && npm run start",
+    "restart": "node dist/cli.js restart",
     "stop": "node dist/cli.js stop",
     "status": "node dist/cli.js status",
     "logs": "node dist/cli.js logs",

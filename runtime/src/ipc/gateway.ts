@@ -286,6 +286,7 @@ export class Gateway {
                   "request.reconciliation",
                   ...(operatorPrincipal
                     ? [
+                        "task.intake",
                         "policy.stop",
                         "policy.stop.query",
                         ...(this.provision ? ["task.provision"] : []),
@@ -307,6 +308,15 @@ export class Gateway {
           }
           lastSeen = Date.now();
           switch (msg.family) {
+            case "task.intake": {
+              if (!operatorPrincipal) {
+                fail("FORBIDDEN_FAMILY", msg.messageId);
+                break;
+              }
+              const request = payloadSchemas["task.intake"].parse(msg.payload);
+              send("command.result", this.journal.intakeOmpTask(request.sessionId, request.prompt, request.terminalId), msg.messageId);
+              break;
+            }
             case "policy.stop":
             case "policy.stop.query": {
               if (!operatorPrincipal) {

@@ -9,6 +9,7 @@ import {
   type LockRecord,
 } from "./lifecycle/lock.js";
 import { ownIdentity } from "./lifecycle/identity.js";
+import { verifyRecovery, verifySafeRestart } from "./lifecycle/recovery.js";
 import {
   STATE_SCHEMA_VERSION,
   removeState,
@@ -95,6 +96,8 @@ export interface DaemonHandle {
 
 export interface DaemonOptions {
   readonly context: Context;
+  readonly recoveryFile?: string;
+  readonly automaticRestart?: boolean;
   readonly logger?: RuntimeLogger;
   /** Injected loggers remain caller-owned unless transferred after lock acquisition. */
   readonly loggerOwnership?: "caller" | "daemon";
@@ -295,7 +298,9 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       await logger.flush();
       if (shuttingDown) throw new Error("daemon startup cancelled by shutdown");
       journal = new Journal({ file: paths.db, busyTimeoutMs: 1000 });
-      daemonFence = journal.ownership.acquireDaemon(record.bootId);
+      daemonFence = journal.ownership.acquireDaemon(record.bootId,
+        options.recoveryFile ? verifyRecovery(context, options.recoveryFile) : options.automaticRestart ? verifySafeRestart(context) : undefined,
+        identity);
       journal.recoverAttempts();
       if (config.herdr) {
         herdrObservation = journal.transportRecovery(config.herdr.endpoint, {
@@ -343,6 +348,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       options.onReady?.(state);
       return state;
     } catch (error) {
+      logger.error({ event: "daemon.start_failed", err: error }, "daemon failed to start");
       try {
         await shutdown("startup_failed");
       } catch {

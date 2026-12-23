@@ -81,6 +81,9 @@ function renderTasks() {
   const contract = contracts.find(
     (c) => c.revision === task.brief_revision,
   )?.contract;
+  const intakeNotice = task.state === "intake"
+    ? `<p class="muted">Unverified OMP input · awaiting scoped brief and authority. This task has no coordinator, dispatch grant or owned terminal.</p>`
+    : "";
   const rooms = available("rooms").filter((r) => r.task_id === selectedTask);
   const usage = snapshot.usage?.tasks?.[selectedTask];
   const usagePanel = usage
@@ -105,7 +108,7 @@ function renderTasks() {
         `<option value="${escape(t.id)}" ${t.id === selectedTask ? "selected" : ""}>${escape(t.id)}</option>`,
     )
     .join("");
-  return `<label class="label" for="task-picker">Selected task</label><p><select id="task-picker">${options}</select></p><div class="grid"><article class="card wide"><h2>Intent &amp; brief</h2>${row("Objective", contract?.objective)}${row("Scope", contract?.scope)}${row("Constraints", contract?.constraints)}${row("Acceptance criteria", contract?.acceptance)}${row("Completion", contract?.completion)}${row("Current revision", task.brief_revision)}${row("Accepting lead", task.accepting_lead)}${row("State", task.state)}</article><article class="card"><h2>Assignments &amp; dependencies</h2>${rooms.map((r) => row(r.id, r.lifecycle, `Coordinator: ${r.coordinator_id || "unknown"}`)).join("") || empty("No room projection.")}${dependencies.map((d) => row("Depends on", d.depends_on)).join("")}${detail(
+  return `<label class="label" for="task-picker">Selected task</label><p><select id="task-picker">${options}</select></p>${intakeNotice}<div class="grid"><article class="card wide"><h2>Intent &amp; brief</h2>${row("Objective", contract?.objective)}${row("Scope", contract?.scope)}${row("Constraints", contract?.constraints)}${row("Acceptance criteria", contract?.acceptance)}${row("Completion", contract?.completion)}${row("Current revision", task.brief_revision)}${row("Accepting lead", task.accepting_lead)}${row("State", task.state)}</article><article class="card"><h2>Assignments &amp; dependencies</h2>${rooms.map((r) => row(r.id, r.lifecycle, `Coordinator: ${r.coordinator_id || "unknown"}`)).join("") || empty("No room projection.")}${dependencies.map((d) => row("Depends on", d.depends_on)).join("")}${detail(
     "members",
   )
     .filter((m) => rooms.some((r) => r.id === m.room_id))
@@ -272,6 +275,26 @@ function disconnect() {
   $("login").hidden = false;
   $("connection").textContent = "Not connected";
 }
+async function connect(response) {
+  csrf = (await response.json()).csrf;
+  $("login").hidden = true;
+  $("workspace").hidden = false;
+  clearInterval(timer);
+  timer = undefined;
+  await refresh();
+  if (csrf && !timer) timer = setInterval(refresh, 10000);
+}
+async function restoreSession() {
+  try {
+    const response = await fetch("/v1/session", { cache: "no-store" });
+    if (response.status === 401) return disconnect();
+    if (!response.ok) throw Error("Gateway unavailable");
+    await connect(response);
+  } catch {
+    $("connection").textContent = "Disconnected · retrying session";
+    if (!timer) timer = setInterval(restoreSession, 10000);
+  }
+}
 $("login-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("login-error").textContent = "";
@@ -287,23 +310,23 @@ $("login-form").addEventListener("submit", async (e) => {
     });
     $("token").value = "";
     if (!response.ok) throw Error("Credential rejected or gateway unavailable");
-    csrf = (await response.json()).csrf;
-    $("login").hidden = true;
-    $("workspace").hidden = false;
-    await refresh();
-    if (!timer) timer = setInterval(refresh, 10000);
+    await connect(response);
   } catch (error) {
     $("login-error").textContent = error.message;
   }
 });
+void restoreSession();
 $("logout").addEventListener("click", async () => {
   try {
-    await fetch("/v1/logout", {
+    const response = await fetch("/v1/logout", {
       method: "POST",
       headers: { "X-CSRF-Token": csrf },
     });
-  } finally {
+    if (!response.ok && response.status !== 401)
+      throw Error("Logout not confirmed");
     disconnect();
+  } catch {
+    $("connection").textContent = "Logout not confirmed · retry logout";
   }
 });
 document.querySelectorAll("nav button").forEach((button) =>

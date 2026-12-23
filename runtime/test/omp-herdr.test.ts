@@ -32,7 +32,7 @@ it.each(["throws after split", "invalid receipt"]) ("quarantines %s as an unreso
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-it.each(["bound", "moved", "foreground", "incarnation", "source moved", "wrong canonical", "close retry"])(
+it.each(["bound", "finished", "finished moved", "moved", "foreground", "incarnation", "source moved", "wrong canonical", "close retry"])(
   "validates owned launcher %s",
   async (scenario) => {
     const temp = mkdtempSync(join(tmpdir(), "kz16-launch-test-"));
@@ -64,13 +64,15 @@ it.each(["bound", "moved", "foreground", "incarnation", "source moved", "wrong c
           },
         ],
       }),
-      terminal: () => ({
-        address: "worker-terminal",
-        pid: foreground,
-        created_ms: created,
-        state: "live",
-        foreground: { pid: foreground, name: "omp", cwd },
-      }),
+      terminal: () => scenario.startsWith("finished") && foreground === -1
+        ? { address: "worker-terminal", pid: process.pid, created_ms: created, state: "finished", foreground: null }
+        : ({
+          address: "worker-terminal",
+          pid: foreground,
+          created_ms: created,
+          state: "live",
+          foreground: { pid: foreground, name: "omp", cwd },
+        }),
       split: (_source, argv) => {
         expect(_source).toBe("main");
         expect(argv).not.toContain(expect.stringMatching(/^[0-9a-f]{64}$/));
@@ -171,14 +173,16 @@ it.each(["bound", "moved", "foreground", "incarnation", "source moved", "wrong c
         if (scenario === "moved") pane = "elsewhere";
         if (scenario === "foreground") foreground++;
         if (scenario === "incarnation") created++;
-        if (scenario !== "bound" && scenario !== "close retry") {
+        if (scenario.startsWith("finished")) foreground = -1;
+        if (scenario === "finished moved") pane = "elsewhere";
+        if (scenario !== "bound" && scenario !== "close retry" && scenario !== "finished") {
           expect(assertLive).toThrow();
           expect(() => result.close()).toThrow();
           expect(control.close).not.toHaveBeenCalled();
           expect(bridge.close).toHaveBeenCalledOnce();
           expect(existsSync(launchKeyFile!)).toBe(false);
         } else {
-          expect(assertLive).not.toThrow();
+          if (scenario !== "finished") expect(assertLive).not.toThrow();
           if (scenario === "close retry") {
             vi.mocked(control.close).mockImplementationOnce(() => { throw new Error("App unavailable"); });
             expect(() => result.close()).toThrow("App unavailable");

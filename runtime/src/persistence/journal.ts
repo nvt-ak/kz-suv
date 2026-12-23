@@ -1,9 +1,9 @@
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { realpathSync } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { types } from "node:util";
 import { Policy, type GrantScope } from "./policy.js";
-import { redactValue } from "../logging/redact.js";
+import { redactText, redactValue } from "../logging/redact.js";
 import { migrate } from "./migrations.js";
 import { backupDatabase, type BackupManifest } from "./backup.js";
 import { Ownership, type DispatchFence } from "./ownership.js";
@@ -544,6 +544,41 @@ export class Journal {
     this.db
       .prepare("UPDATE rooms SET lifecycle='blocked' WHERE task_id=?")
       .run(task);
+  }
+
+  /** First OMP input creates an unassigned task, never a dispatch grant or owned session. */
+  intakeOmpTask(sessionId: string, prompt: string, terminalId?: string): { taskId: string } {
+    const key = createHash("sha256").update(sessionId).digest("hex");
+    const taskId = `omp:${key}`;
+    const workflow = `workflow:omp:${key}`;
+    const room = `room:omp:${key}`;
+    const revision = "r1";
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const existing = this.db.prepare("SELECT id FROM tasks WHERE id=?").get(taskId);
+      if (!existing) {
+        const contract: TaskContract = {
+          task: taskId, workflow, room, revision, objective: redactText(prompt),
+          scope: "Unverified OMP user input; scope not reviewed",
+          constraints: "No coordinator, ownership, dispatch grant or Human approval inferred",
+          dependencies: [], artifacts: [], acceptance: "Not specified",
+          completion: "Not specified", capabilities: [], retryLimit: 0,
+          author: "unverified OMP input", source: `omp-input:${key}${terminalId ? ";terminal observed" : ""}`,
+        };
+        this.db.prepare("INSERT INTO workflows VALUES(?,?,?)").run(workflow, "intake", revision);
+        this.db.prepare("INSERT INTO tasks VALUES(?,?,?,?,?)").run(taskId, workflow, "intake", revision, null);
+        this.db.prepare("INSERT INTO rooms(id,task_id,lifecycle) VALUES(?,?,?)").run(room, taskId, "created");
+        this.db.prepare("INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)")
+          .run(taskId, revision, JSON.stringify(contract), new Date().toISOString());
+        this.db.prepare("INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)")
+          .run(taskId, revision, "intake", "First OMP input; identity and authority unverified", new Date().toISOString());
+      }
+      this.db.exec("COMMIT");
+      return { taskId };
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   /** Authenticated provisioner intake; duplicate task IDs fail atomically. */

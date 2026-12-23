@@ -278,7 +278,18 @@ export async function launchOwnedOmp(options: {
         close() {
           if (closed) return;
           try {
-            assertLive();
+            // The worker may have exited before shutdown; only close its still-bound pane.
+            const current = location(control, receipt!.terminal);
+            if (current.space !== expected.space || current.tab !== expected.tab || current.pane !== expected.pane)
+              throw new Error("Herdr pane mapping changed");
+            const observed = control.terminal(receipt!.terminal);
+            if (core.safeParse(observed).success) {
+              assertLive();
+            } else {
+              const finished = z.object({ address: z.literal(receipt!.terminal), pid: z.literal(identity!.pid),
+                created_ms: z.literal(incarnation!), state: z.literal("finished"), foreground: z.null() }).safeParse(observed);
+              if (!finished.success) throw new Error("Herdr foreground incarnation changed");
+            }
             control.close(receipt!.pane);
             closed = true;
           } finally {

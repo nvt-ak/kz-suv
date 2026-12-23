@@ -1,4 +1,6 @@
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Context } from '../config/load.js';
@@ -11,9 +13,12 @@ import {
 } from './identity.js';
 import { readLock } from './lock.js';
 import { ownerMismatches, readState, stateMatchesOwner, type DaemonState } from './state.js';
+import { verifySafeRestart } from './recovery.js';
 
 export interface StartOptions {
   readonly context: Context;
+  readonly recoveryFile?: string;
+  readonly automaticRestart?: boolean;
   /** Test seam: injected child entrypoint instead of this CLI. */
   readonly entrypoint?: string;
   /** Test seam: process start-time lookup. Defaults to `ps`. */
@@ -27,6 +32,7 @@ export type StartResult =
   | { readonly kind: 'stale_lock'; readonly pid: number; readonly message: string }
   /** Live owner whose identity cannot be read: not reclaimable, not startable. */
   | { readonly kind: 'ownership_unverified'; readonly pid: number; readonly message: string }
+  | { readonly kind: 'prior_disposition_required'; readonly message: string }
   | { readonly kind: 'timeout'; readonly pid: number; readonly message: string }
   | { readonly kind: 'child_failed'; readonly code: number | null; readonly message: string };
 
@@ -77,6 +83,27 @@ export async function startProcess(options: StartOptions): Promise<StartResult> 
     };
   }
 
+  if (options.automaticRestart && existsSync(paths.db)) {
+    try {
+      verifySafeRestart(context, false); // Diagnostic only; child repeats under its exclusive lock.
+    } catch (error) {
+      return { kind: 'prior_disposition_required', message: (error as Error).message };
+    }
+  }
+
+  // Diagnostic only: the child still enforces the generation and disposition under its own lock.
+  if (!options.recoveryFile && !options.automaticRestart && existsSync(paths.db)) {
+    const db = new DatabaseSync(paths.db, { readOnly: true });
+    try {
+      const owner = db.prepare('SELECT generation FROM daemon_ownership WHERE singleton=1 AND owner_identity<>\'\'')
+        .get() as { generation: number } | undefined;
+      if (owner) return { kind: 'prior_disposition_required', message:
+        `daemon ownership generation ${owner.generation} is retained; ordinary start/restart cannot reclaim it. ` +
+        'Reconcile the prior daemon, command, resources and App/Core pane, then use the authorized recover command; do not edit the database or retry dispatch.' };
+    } catch (error) {
+      if (!(error instanceof Error && /no such table/.test(error.message))) throw error;
+    } finally { db.close(); }
+  }
   const entry = options.entrypoint ?? fileURLToPath(new URL('../cli.js', import.meta.url));
   const args = [
     entry,
@@ -93,6 +120,8 @@ export async function startProcess(options: StartOptions): Promise<StartResult> 
     String(config.lifecycle.heartbeatIntervalMs),
     '--web-port',
     String(config.web.port),
+    ...(options.recoveryFile ? ['--recovery-file', options.recoveryFile] : []),
+    ...(options.automaticRestart ? ['--automatic-restart'] : []),
   ];
 
   const child = spawn(process.execPath, args, {
@@ -182,6 +211,7 @@ export function exitCodeForStart(result: StartResult): number {
     case 'stale_lock':
       return EXIT.stale;
     case 'ownership_unverified':
+    case 'prior_disposition_required':
       return EXIT.refused;
     case 'timeout':
       return EXIT.timeout;

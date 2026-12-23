@@ -72,6 +72,11 @@ Each concurrently running data directory needs a distinct port. If the port is o
 startup fails with `EADDRINUSE` in the daemon log rather than choosing another port.
 The active address is published in `<data-dir>/runtime/web.json`.
 
+Dashboard login survives daemon restarts and page reloads for the remainder of its
+30-minute session. Sessions are stored in `runtime/web.sessions.json` with `0600`
+permissions; the browser keeps only an HttpOnly cookie, not the operator credential.
+Logout, expiry, or changing/removing the operator credential requires login again.
+
 ## Data directory layout
 
 ```text
@@ -94,6 +99,28 @@ permissions). A managed directory that is a symlink, is not a directory, is owne
 grants any group/other permission bit makes every command exit 6 with the offending mode. Nothing is
 chmodded — tightening a shared path silently is not this command's decision. Intermediate directories
 created by the tool get `0755`; only the managed leaf gets `0700`.
+
+## Retained daemon ownership recovery
+
+`stop` returning `not running` does not release a retained SQLite owner. A failed or uncertain owned OMP pane close deliberately retains that fence. `restart` stops the current owned daemon and starts another; for a retained generation from a prior daemon with recorded process identity, it automatically takes over **only** if that process is proven gone and there are no uncertain commands, held writer resources or unresolved OMP provisions. Older generations without recorded process identity and any ambiguous work still require operator recovery. The new generation starts with dispatch disabled. `start` never reclaims a retained owner. Do not edit `daemon_ownership`, remove an unverified lock, or retry a prepared command.
+
+After independently confirming the previous daemon has stopped, inspect every unresolved command/attempt, retained writer resource, OMP process and pane via Herdr App/Core. Preserve task/worktree evidence. Recovery requires an existing operator credential (`runtime/policy.operator.json`, principal and token) and an owner-only (`0600`) JSON manifest prepared by that operator, for example:
+
+```json
+{
+  "generation": 10,
+  "principal": "operator-principal",
+  "token": "<existing 64-hex operator token>",
+  "evidence": "Verified prior daemon stopped and reconciled all owned targets; incident reference",
+  "commands": [{ "id": "command:...", "evidence": "Verified command disposition; no retry authorized" }],
+  "resources": [{ "id": "resource-ownership-id", "evidence": "Verified writer disposition; preserve workspace" }],
+  "provisions": [{ "id": "omp-provision:...", "evidence": "Verified provision pane and receipt disposition" }]
+}
+```
+
+The IDs must exactly cover all nonterminal command records, held writer resources and nonterminal provision receipts in that data directory. The command's recorded OMP terminal must be absent from App and its recorded PID dead; failures or an ambiguous listing refuse recovery. An absent pane/PID is a safety check, **not** evidence of task completion: the operator must reconcile outcome separately. The manifest token is a secret: do not put it on the command line, into logs or into version control. Protect and remove the manifest using the operator's approved retention procedure.
+
+Use `node dist/cli.js recover --recovery-file /absolute/path/to/manifest.json` only after the required checks and authorization. The child revalidates the current generation under its own lock and passes the explicit prior disposition to `acquireDaemon`, which records it in ownership history with dispatch disabled. A successful process-ready report does not authorize dispatch or resolve the command. A mismatched generation, live pane/process or missing evidence refuses without replacing the retained owner. Do not run this command as a trial against a live data directory.
 
 ## Lifecycle semantics
 

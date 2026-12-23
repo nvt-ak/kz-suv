@@ -4,8 +4,8 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { renameSync, writeFileSync, unlinkSync, readFileSync } from "node:fs";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { closeSync, constants, fstatSync, openSync, renameSync, writeFileSync, unlinkSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import type { Journal } from "../persistence/journal.js";
 import { readOperator, OPERATOR_CREDENTIAL_FILE } from "../ipc/gateway.js";
@@ -37,7 +37,13 @@ const approvalSchema = z.strictObject({
   evidence: z.string().trim().min(1).max(2048),
   expiresAt: z.iso.datetime(),
 });
-type Session = { actor: string; csrf: string; expires: number };
+const sessionSchema = z.strictObject({
+  actor: z.string().min(1).max(128),
+  csrf: z.string().regex(/^[a-f0-9]{64}$/),
+  expires: z.number().int().nonnegative(),
+  credential: z.string().regex(/^[a-f0-9]{64}$/),
+});
+type Session = z.infer<typeof sessionSchema>;
 
 /** Dedicated browser transport. A session authenticates an operator, not an unverified Human grant. */
 export class WebGateway {
@@ -53,6 +59,41 @@ export class WebGateway {
   ) {
     this.port = port;
     this.addressFile = path.join(runtimeDir, "web.json");
+    const file = path.join(runtimeDir, "web.sessions.json");
+    let fd: number | undefined;
+    try {
+      fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.uid !== process.getuid?.() ||
+          (stat.mode & 0o777) !== 0o600 || stat.size > 1024 * 1024)
+        throw new Error("Invalid dashboard session file");
+      const sessions = z.array(z.tuple([
+        z.string().regex(/^[a-f0-9]{64}$/), sessionSchema,
+      ])).parse(JSON.parse(readFileSync(fd, "utf8")));
+      for (const [id, session] of sessions) {
+        if (session.expires > Date.now()) this.sessions.set(id, session);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    } finally {
+      if (fd !== undefined) closeSync(fd);
+    }
+  }
+
+  private saveSessions(): void {
+    for (const [id, session] of this.sessions) {
+      if (session.expires <= Date.now()) this.sessions.delete(id);
+    }
+    const file = path.join(this.runtimeDir, "web.sessions.json");
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, JSON.stringify([...this.sessions]), { mode: 0o600, flag: "wx" });
+      renameSync(temporary, file);
+    } finally {
+      try { unlinkSync(temporary); } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
   }
 
   static async start(
@@ -191,7 +232,9 @@ export class WebGateway {
           actor: operator.principal,
           csrf,
           expires: Date.now() + 30 * 60_000,
+          credential: createHash("sha256").update(operator.token).digest("hex"),
         });
+        this.saveSessions();
         res.setHeader(
           "Set-Cookie",
           `kz_session=${sessionId}; HttpOnly; SameSite=Strict; Path=/v1; Max-Age=1800`,
@@ -203,7 +246,14 @@ export class WebGateway {
       )?.[1];
       const session = cookie ? this.sessions.get(cookie) : undefined;
       if (!session || session.expires <= Date.now()) {
-        if (cookie) this.sessions.delete(cookie);
+        if (cookie && this.sessions.delete(cookie)) this.saveSessions();
+        return this.send(res, 401, { error: "UNAUTHORIZED" });
+      }
+      const operator = readOperator(path.join(this.runtimeDir, OPERATOR_CREDENTIAL_FILE));
+      if (!operator || operator.principal !== session.actor ||
+          createHash("sha256").update(operator.token).digest("hex") !== session.credential) {
+        this.sessions.delete(cookie!);
+        this.saveSessions();
         return this.send(res, 401, { error: "UNAUTHORIZED" });
       }
       if (method === "GET" && req.url.startsWith("/v1/tasks/") && req.url.endsWith("/time-health")) {
@@ -218,6 +268,8 @@ export class WebGateway {
           throw error;
         }
       }
+      if (method === "GET" && req.url === "/v1/session")
+        return this.send(res, 200, { csrf: session.csrf, actor: session.actor });
       if (method === "POST" && req.url === "/v1/logout") {
         if (
           req.headers.origin !== origin ||
@@ -225,6 +277,12 @@ export class WebGateway {
         )
           return this.send(res, 403, { error: "FORBIDDEN" });
         this.sessions.delete(cookie!);
+        try {
+          this.saveSessions();
+        } catch (error) {
+          this.sessions.set(cookie!, session);
+          throw error;
+        }
         res.setHeader(
           "Set-Cookie",
           "kz_session=; HttpOnly; SameSite=Strict; Path=/v1; Max-Age=0",
