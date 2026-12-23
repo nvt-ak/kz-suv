@@ -19,7 +19,7 @@ export type NativeIdentity = z.infer<typeof nativeIdentity>;
 
 export function nativeProof(
   key: string,
-  role: "receiver" | "sender" | "bound" | "dispatch" | "accepted",
+  role: "receiver" | "sender" | "bound" | "dispatch" | "accepted" | "usage",
   challenge: string,
   nonce: string,
   identity: NativeIdentity,

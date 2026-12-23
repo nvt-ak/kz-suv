@@ -153,6 +153,7 @@ export class Journal {
     snapshot: Snapshot,
     acknowledge?: () => void,
     publish?: (event: StoredEvent) => void,
+    onInsert?: () => void,
   ): { inserted: boolean } {
     this.assertDurability();
     this.db.exec("BEGIN IMMEDIATE");
@@ -163,6 +164,7 @@ export class Journal {
         .get(event.id);
       if (!existing) {
         this.persist(event, snapshot);
+        onInsert?.();
         inserted = true;
       }
       this.db.exec("COMMIT");

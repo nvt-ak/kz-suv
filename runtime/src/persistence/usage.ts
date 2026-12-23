@@ -205,6 +205,15 @@ export class UsageLedger {
         if (!s.attribution) globalGaps.add("unallocated");
       }
     }
+    if (samples.some(s => s.provider === "omp")) globalGaps.add("omp:resume-dedup-unverified");
+    if (this.db.prepare(`SELECT 1 FROM events WHERE source_id IN ('omp-rpc-v1','omp-native-v1')
+      AND json_extract(payload,'$.kind')='message_end'
+      AND (json_extract(payload,'$.semantics') IN ('unverified','unverified-missing-message-id')
+        OR json_extract(payload,'$.gap') IS NOT NULL) LIMIT 1`).get())
+      globalGaps.add("omp:unnormalized-message-usage");
+    if (samples.some(s => s.provider === "omp" && s.sourceSample.includes(':native-event:')))
+      globalGaps.add("omp:native-message-id-unverified");
+
     finish(shared,new Set());
     for (const bucket of Object.values(tasks)) finish(bucket,new Set());
     finish(total,new Set([...globalGaps,...shared.gaps,...Object.values(tasks).flatMap(bucket => bucket.gaps)]));

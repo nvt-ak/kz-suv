@@ -27,6 +27,7 @@ type Extension = {
   on(
     event:
       | "message_start"
+      | "message_end"
       | "session_start"
       | "session_before_switch"
       | "session_switch"
@@ -62,6 +63,10 @@ function native(pi: Extension, path: string, key: string): void {
   let server: ReturnType<typeof createServer> | undefined;
   let owner: Socket | undefined;
   let pending: { attemptId: string; text: string; socket: Socket; sessionId: string; acknowledge(): void } | undefined;
+  let reportUsage: ((message: unknown) => void) | undefined;
+  let nativeSessionId: string | undefined;
+  let usageOrdinal = 0;
+  const messageIds = new WeakMap<object, string>();
   const sockets = new Set<Socket>();
   const invalidate = () => {
     if (!active) return;
@@ -79,6 +84,34 @@ function native(pi: Extension, path: string, key: string): void {
     "session_shutdown",
   ] as const)
     pi.on(event, invalidate);
+
+  pi.on("message_end", (event, ctx) => {
+    if (ctx.sessionManager.getSessionId() !== nativeSessionId) return;
+    if (!event || typeof event !== "object" || !("message" in event)) return;
+    const message = event.message;
+    if (!message || typeof message !== "object" || !("role" in message) || message.role !== "assistant") return;
+    if (!("usage" in message) || !message.usage || typeof message.usage !== "object") return;
+    const usage = message.usage;
+    if (typeof usage !== "object" || usage === null) return;
+    reportUsage?.({
+      role: "assistant",
+      messageId: messageIds.get(message) ?? (() => {
+        const id = `native-event:${++usageOrdinal}`;
+        messageIds.set(message, id);
+        return id;
+      })(),
+      ...( "responseId" in message && typeof message.responseId === "string" ? { responseId: message.responseId } : {}),
+      usage: {
+        ...( "input" in usage ? { input: usage.input } : {}),
+        ...( "output" in usage ? { output: usage.output } : {}),
+        ...( "cacheRead" in usage ? { cacheRead: usage.cacheRead } : {}),
+        ...( "cacheWrite" in usage ? { cacheWrite: usage.cacheWrite } : {}),
+        ...( "totalTokens" in usage ? { totalTokens: usage.totalTokens } : {}),
+        ...( "reasoningTokens" in usage ? { reasoningTokens: usage.reasoningTokens } : {}),
+        ...( "tokensMissing" in usage ? { tokensMissing: usage.tokensMissing } : {}),
+      },
+    });
+  });
 
   pi.on("message_start", (event, ctx) => {
     if (!pending || !owner || !active || pending.socket !== owner || owner.destroyed) return;
@@ -101,6 +134,7 @@ function native(pi: Extension, path: string, key: string): void {
       pid: process.pid,
       cwd: process.cwd(),
     });
+    nativeSessionId = identity.sessionId;
     const current = () =>
       active && identity.sessionId === ctx.sessionManager.getSessionId();
     server = createServer((socket) => {
@@ -112,12 +146,13 @@ function native(pi: Extension, path: string, key: string): void {
       const challenge = randomUUID();
       const frames = new Frames(OMP_FRAME_BYTES);
       let nonce: string | undefined;
+      let contractNonce: string | undefined;
       let binding: string | undefined;
       let consumed = false;
       const proof = (
         role: Parameters<typeof nativeProof>[1],
         payload?: object,
-      ) => nativeProof(key, role, challenge, nonce!, identity, payload);
+      ) => nativeProof(key, role, challenge, contractNonce ?? nonce!, identity, payload);
       const send = (frame: object) => {
         socket.write(JSON.stringify(frame) + "\n");
       };
@@ -165,6 +200,12 @@ function native(pi: Extension, path: string, key: string): void {
               )
                 throw new Error("OMP native sender rejected");
               owner = socket;
+              contractNonce = contract.nonce;
+              reportUsage = (message) => {
+                if (!current() || owner !== socket || socket.destroyed) return;
+                const frame = { type: "native_usage", message };
+                send({ ...frame, proof: proof("usage", frame) });
+              };
               clearTimeout(timer);
               for (const other of sockets)
                 if (other !== socket) other.destroy();

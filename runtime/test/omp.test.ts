@@ -37,6 +37,11 @@ import {
 const id = "01a2943f-7e16-745c-b8b0-33cea1d14b6f";
 const emit = (output: PassThrough, data: object) =>
   output.write(JSON.stringify(data) + "\n");
+const nextTick = () => {
+  const { promise, resolve } = Promise.withResolvers<void>();
+  setImmediate(resolve);
+  return promise;
+};
 
 async function fixture(dispatch = false, launcher = false) {
   const dir = mkdtempSync(join(tmpdir(), "kz-omp-"));
@@ -229,6 +234,111 @@ function wire(f: Awaited<ReturnType<typeof fixture>>) {
   }
   return { bridge, sent, begin, echo, admit, output, input };
 }
+
+it("records OMP response usage once with partial resume coverage and no invented attribution", async () => {
+  const f = await fixture();
+  try {
+    const { bridge, begin, echo, admit, output } = wire(f);
+    echo(begin());
+    admit();
+    emit(output, { type: "response", id: "verify", success: true,
+      data: { sessionId: id } });
+    await bridge.bound;
+    emit(output, { type: "agent_start" });
+    const response = { type: "message_end", messageId: "msg-1", message: {
+      role: "assistant", responseId: "chatcmpl-keepalive",
+      usage: { input: 3, output: 5, cacheRead: 7, cacheWrite: 11, totalTokens: 26, reasoningTokens: 2 },
+    } };
+    emit(output, response);
+    emit(output, response);
+    emit(output, { type: "turn_end", message: response.message });
+    emit(output, { ...response, messageId: "msg-2" });
+    await nextTick();
+    const usage = f.journal.usage.rebuild();
+    expect(usage.total).toMatchObject({ samples: 2, counters: {
+      input: 6, output: 10, cacheRead: 14, cacheWrite: 22, reasoning: 4,
+    } });
+    expect(usage.shared.samples).toBe(2);
+    expect(usage.tasks).toEqual({});
+    expect(usage.total.gaps).toContain("omp:resume-dedup-unverified");
+    const db = new DatabaseSync(f.paths.db);
+    const records = db.prepare("SELECT record FROM usage_samples ORDER BY rowid").all();
+    db.close();
+    expect(records).toHaveLength(2);
+    const recorded: unknown = JSON.parse(String(records[0]!.record));
+    expect(recorded).toMatchObject({
+      sourceSample: `${bridge.epoch}:msg-1`, sequence: 0, semantics: "delta",
+      tokenContract: { cache: "disjoint", reasoning: "included-in-output" },
+      coverage: "partial",
+    });
+    expect(recorded).not.toHaveProperty("cost");
+    expect(recorded).not.toHaveProperty("attribution");
+  } finally { await f.cleanup(); }
+});
+
+it("preserves unknown token counts when OMP reports tokens missing", async () => {
+  const f = await fixture();
+  try {
+    const { bridge, begin, echo, admit, output } = wire(f);
+    echo(begin());
+    admit();
+    emit(output, { type: "response", id: "verify", success: true,
+      data: { sessionId: id } });
+    await bridge.bound;
+    emit(output, { type: "agent_start" });
+    emit(output, { type: "message_end", message: {
+      role: "assistant", usage: { input: 99, output: 99 },
+    } });
+    emit(output, { type: "message_end", messageId: "msg-1", message: {
+      role: "assistant", usage: { tokensMissing: true, input: 0, output: 0 },
+    } });
+    await nextTick();
+    const usage = f.journal.usage.rebuild();
+    expect(usage.total.counters.input).toBeNull();
+    expect(usage.total.samples).toBe(1);
+    expect(usage.total.gaps).toContain("omp:unnormalized-message-usage");
+  } finally { await f.cleanup(); }
+});
+
+it("flags historical OMP usage absent from the normalized ledger", async () => {
+  const f = await fixture();
+  try {
+    f.journal.ingest({
+      id: "old-omp-message", aggregateId: "old-omp-message", aggregateSequence: 1,
+      sourceId: "omp-rpc-v1", connectionEpoch: "old", lifetime: id,
+      observedAt: new Date().toISOString(), payloadVersion: 1,
+      payload: { kind: "message_end", semantics: "unverified", usage: { input: 10 } },
+    }, { version: 1, state: { kind: "message_end" } });
+    const usage = f.journal.usage.rebuild();
+    expect(usage.total.samples).toBe(0);
+    expect(usage.total.counters.input).toBeNull();
+    expect(usage.total.gaps).toContain("omp:unnormalized-message-usage");
+  } finally { await f.cleanup(); }
+});
+
+it("commits journal event and usage sample atomically", async () => {
+  const f = await fixture();
+  try {
+    const before = f.journal.highWatermark();
+    expect(() => f.journal.ingest({
+      id: "atomic-failure", aggregateId: "atomic-failure", aggregateSequence: 1,
+      sourceId: "fixture", connectionEpoch: "epoch", lifetime: "session",
+      observedAt: new Date().toISOString(), payloadVersion: 1, payload: { kind: "fixture" },
+    }, { version: 1, state: { kind: "fixture" } }, undefined, undefined,
+    () => {
+      f.journal.usage.record({
+        schemaVersion: 1, provider: "omp", nativeSession: id,
+        sourceSample: "atomic-failure:msg-1", epoch: "atomic-failure", sequence: 0,
+        observedAt: new Date().toISOString(), semantics: "delta",
+        counters: { input: 1, output: 2, cacheRead: null, cacheWrite: null, reasoning: null },
+        evidence: "atomic-failure", coverage: "partial",
+      });
+      throw Error("sample failed");
+    })).toThrow("sample failed");
+    expect(f.journal.highWatermark()).toBe(before);
+    expect(f.journal.usage.rebuild().total.samples).toBe(0);
+  } finally { await f.cleanup(); }
+});
 
 it("rejects mismatched pane and acknowledges only the exact task revision", async () => {
   const f = await fixture();
@@ -686,6 +796,7 @@ it.each([
   };
   const handlers = new Map<string, () => void>();
   let observedMessage: { role: string; attribution: string; content: { type: string; text: string }[] } | undefined;
+  let usageMessage: unknown;
   const input = vi.fn();
   const ctx = {
     sessionManager: { getSessionId: () => id },
@@ -695,12 +806,13 @@ it.each([
   };
   let socket: ReturnType<typeof createConnection> | undefined;
   let bridge: OmpBridge | undefined;
+  let bridgeError: unknown;
   try {
     extension({
       sendUserMessage: input,
       registerCommand() {},
       on(event, handler) {
-        handlers.set(event, () => handler(event === "message_start" ? { message: observedMessage } : {}, ctx));
+        handlers.set(event, () => handler(event === "message_start" ? { message: observedMessage } : event === "message_end" ? { message: usageMessage } : {}, ctx));
       },
     });
     handlers.get("session_start")!();
@@ -770,7 +882,7 @@ it.each([
       socket,
       socket,
       () => {},
-      () => socket!.destroy(),
+      (error) => { bridgeError = error; socket!.destroy(); },
       5000,
       channel,
     );
@@ -783,6 +895,19 @@ it.each([
         bridge.dispatch(f.fence!, f.command, "synthetic task");
         await vi.waitFor(() => expect(input).toHaveBeenCalledOnce());
         expect(writes).toHaveBeenCalledOnce();
+        usageMessage = { role: "assistant", responseId: "native-response-1", usage: { input: 4, output: 9, reasoningTokens: 3 }, content: [{ type: "text", text: "must not be sent" }] };
+        expect(handlers.has("message_end")).toBe(true);
+        handlers.get("message_end")!();
+        await nextTick();
+        await vi.waitFor(() => { if (bridgeError) throw bridgeError; expect(f.journal.usage.rebuild().total.samples).toBe(1); });
+        handlers.get("message_end")!();
+        await nextTick();
+        expect(f.journal.usage.rebuild().total).toMatchObject({ samples: 1, counters: { input: 4, output: 9, reasoning: 3 } });
+        expect(f.journal.usage.rebuild().total.gaps).toContain("omp:native-message-id-unverified");
+        usageMessage = { role: "assistant", usage: { input: "unsupported", output: 2 } };
+        handlers.get("message_end")!();
+        await vi.waitFor(() => expect(f.journal.usage.rebuild().total.gaps).toContain("omp:unnormalized-message-usage"));
+        expect(f.journal.usage.rebuild().total.samples).toBe(1);
         const frame = Buffer.from(writes.mock.calls[0]![0] as Uint8Array);
         expect(JSON.parse(frame.toString())).toMatchObject({
           type: "native_dispatch", payload: { attemptId: `omp:${f.command.id}`, text: "synthetic task" },

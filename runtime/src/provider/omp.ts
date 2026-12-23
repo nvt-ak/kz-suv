@@ -3,6 +3,7 @@ import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
 import { Frames } from "../ipc/protocol.js";
 import type { Journal, Observation } from "../persistence/journal.js";
+import type { UsageSample } from "../persistence/usage.js";
 import { payloadHash, type CommandContract } from "../persistence/commands.js";
 import type { DispatchFence } from "../persistence/ownership.js";
 import type { GrantScope } from "../persistence/policy.js";
@@ -26,7 +27,15 @@ export interface OmpNativeChannel {
   /** Synchronously reverify the owned pane, terminal incarnation and foreground process. */
   assertLive(): void;
 }
-const usageFields = z.looseObject({ input: z.number().nonnegative().optional(), output: z.number().nonnegative().optional(), cacheRead: z.number().nonnegative().optional(), cacheWrite: z.number().nonnegative().optional(), totalTokens: z.number().nonnegative().optional() });
+const usageFields = z.looseObject({
+  input: z.number().int().nonnegative().safe().optional(),
+  output: z.number().int().nonnegative().safe().optional(),
+  cacheRead: z.number().int().nonnegative().safe().optional(),
+  cacheWrite: z.number().int().nonnegative().safe().optional(),
+  totalTokens: z.number().int().nonnegative().safe().optional(),
+  reasoningTokens: z.number().int().nonnegative().safe().optional(),
+  tokensMissing: z.boolean().optional(),
+});
 
 const dispatchActions: Partial<Record<CommandContract["action"], true>> = {
   "task.dispatch": true, "task.dispatch.read": true, "task.dispatch.docs": true,
@@ -48,6 +57,8 @@ export class OmpBridge {
   private readonly native?: OmpNativeChannel;
   private challenge?: string;
   private run?: number;
+  private usageSequence = 0;
+  private readonly seenMessages = new Set<string>();
   private dispatchAvailable = false;
   private sentAttempt?: string;
 
@@ -206,7 +217,7 @@ export class OmpBridge {
   private get sourceId(): string { return this.native ? "omp-native-v1" : "omp-rpc-v1"; }
 
   private proof(role: Parameters<typeof nativeProof>[1], payload?: object): string {
-    return nativeProof(this.native!.key, role, this.challenge!, this.epoch, this.native!.identity, payload);
+    return nativeProof(this.native!.key, role, this.challenge!, this.contract?.nonce ?? this.epoch, this.native!.identity, payload);
   }
 
   private onNativeFrame(f: z.infer<typeof frame>): void {
@@ -232,6 +243,20 @@ export class OmpBridge {
       this.result.resolve({ sessionId: this.contract!.sessionId, aggregateId: this.aggregateId });
       return;
     }
+    if (this.phase === "bound" && f.type === "native_usage") {
+      const nativeMessage = z.strictObject({ type: z.literal("native_usage"), message: z.unknown(), proof: z.string() }).safeParse(f);
+      if (!nativeMessage.success) throw new Error("Invalid OMP native usage envelope");
+      const payload = { type: "native_usage", message: nativeMessage.data.message };
+      if (!verifyNativeProof(this.proof("usage", payload), nativeMessage.data.proof))
+        throw new Error("Invalid OMP native usage proof");
+      const messageData = z.object({ messageId: z.string().min(1), role: z.literal("assistant"), usage: usageFields, responseId: z.string().optional() }).safeParse(nativeMessage.data.message);
+      if (!messageData.success) {
+        this.observe({ type: "message_end", message: nativeMessage.data.message });
+        return;
+      }
+      this.observe({ type: "message_end", message: { ...messageData.data, messageId: messageData.data.messageId } });
+      return;
+    }
     if (this.phase === "bound" && this.sentAttempt && f.type === "native_accepted" && f.attemptId === this.sentAttempt &&
         verifyNativeProof(this.proof("accepted", { attemptId: this.sentAttempt }), f.proof)) {
       this.assertTarget();
@@ -244,23 +269,26 @@ export class OmpBridge {
 
   private get aggregateId(): string { return `omp:${this.epoch}`; }
 
-  private persist(kind: string, fields: object): void {
+  private persist(kind: string, fields: object, sample?: UsageSample): void {
     const n = this.sequence + 1;
     const payload = { kind, coverage: "partial", sessionId: this.contract!.sessionId,
       paneId: this.target.paneId, terminalId: this.target.terminalId, incarnation: this.target.incarnation,
       taskId: this.target.grant.taskId, revision: this.target.taskRevision, ...fields };
-    const observedAt = new Date().toISOString();
+    const observedAt = sample?.observedAt ?? new Date().toISOString();
     this.journal.ingest({ id: `${this.aggregateId}:${n}`, aggregateId: this.aggregateId, aggregateSequence: n,
       sourceId: this.sourceId, sourceSequence: n, connectionEpoch: this.epoch, lifetime: this.contract!.sessionId,
-      observedAt, payloadVersion: 1, payload }, { version: n, state: payload });
+      observedAt, payloadVersion: 1, payload }, { version: n, state: payload }, undefined, undefined,
+      sample ? () => { this.journal.usage.record(sample); } : undefined);
     this.sequence = n;
   }
 
   private observe(f: z.infer<typeof frame>): void {
     if (f.type === "agent_start") this.run = this.sequence + 1;
     const run = this.run;
-    if (run === undefined) return;
+    if (run === undefined && !(this.native && f.type === "message_end")) return;
     let details: object;
+    let sample: UsageSample | undefined;
+    let usageMessageId: string | undefined;
     switch (f.type) {
       case "agent_start": case "turn_start": case "turn_end": details = {}; break;
       case "agent_end": details = { terminal: f.isTerminal === true }; break;
@@ -271,15 +299,47 @@ export class OmpBridge {
         if (f.method !== "select" || f.approval !== true || typeof f.toolCallId !== "string") return;
         details = { toolCallId: f.toolCallId, requestId: f.id, status: "requested" }; break;
       case "message_end": {
-        const m = z.object({ role: z.literal("assistant"), usage: usageFields, responseId: z.string().optional() }).safeParse(f.message);
-        if (!m.success) return;
-        const { input, output, cacheRead, cacheWrite, totalTokens } = m.data.usage;
-        details = { responseId: m.data.responseId, usage: { input, output, cacheRead, cacheWrite, totalTokens }, semantics: "unverified" }; break;
+        const m = z.object({ role: z.literal("assistant"), messageId: z.string().min(1).optional(), usage: usageFields, responseId: z.string().optional() }).safeParse(f.message);
+        if (!m.success) {
+          details = { gap: "omp:unsupported-message-usage" };
+          break;
+        }
+        const { input, output, cacheRead, cacheWrite, totalTokens, reasoningTokens, tokensMissing } = m.data.usage;
+        const messageId = z.string().min(1).safeParse(f.messageId ?? m.data.messageId);
+        details = { responseId: m.data.responseId, messageId: messageId.success ? messageId.data : undefined,
+          usage: { input, output, cacheRead, cacheWrite, totalTokens, reasoningTokens, tokensMissing },
+          semantics: messageId.success ? "delta-per-message" : "unverified-missing-message-id" };
+        if (!messageId.success) {
+          details = { ...details, gap: "omp:unsupported-message-id" };
+          break;
+        }
+        if (this.seenMessages.has(messageId.data)) return;
+        usageMessageId = messageId.data;
+        const sequence = this.usageSequence;
+        sample = {
+          schemaVersion: 1, provider: "omp", nativeSession: this.contract!.sessionId,
+          sourceSample: `${this.epoch}:${messageId.data}`, epoch: this.epoch,
+          sequence,
+          observedAt: new Date().toISOString(), semantics: "delta",
+          counters: { input: tokensMissing ? null : input ?? null,
+            output: tokensMissing ? null : output ?? null,
+            reasoning: tokensMissing ? null : reasoningTokens ?? null,
+            cacheRead: tokensMissing ? null : cacheRead ?? null,
+            cacheWrite: tokensMissing ? null : cacheWrite ?? null },
+          tokenContract: { cache: "disjoint", reasoning: "included-in-output",
+            evidence: "OMP 19.8.6 Usage contract: input excludes cache; reasoningTokens included in output" },
+          evidence: `${this.aggregateId}:${this.sequence + 1}`, coverage: "partial",
+        };
+        break;
       }
       default: return;
     }
     this.assertTarget();
-    this.persist(f.type === "extension_ui_request" ? "approval-requested" : f.type, { observedRun: run, ...details });
+    this.persist(f.type === "extension_ui_request" ? "approval-requested" : f.type, { ...(run === undefined ? {} : { observedRun: run }), ...details }, sample);
+    if (sample) {
+      this.usageSequence++;
+      this.seenMessages.add(usageMessageId!);
+    }
     if (f.type === "agent_end" && f.isTerminal === true) this.run = undefined;
   }
 
