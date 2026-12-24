@@ -297,6 +297,12 @@ export class WorkflowEngine {
     return JSON.parse(String(row.contract)) as TaskContract;
   }
 
+  hasAcknowledgment(task: string, revision: string, actor: string): boolean {
+    return !!this.db
+      .prepare("SELECT 1 FROM task_acknowledgments WHERE task_id=? AND revision=? AND actor=?")
+      .get(task, revision, actor);
+  }
+
   acknowledge(
     task: string,
     revision: string,

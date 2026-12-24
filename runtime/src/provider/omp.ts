@@ -572,6 +572,29 @@ export class OmpBridge {
     if (
       this.phase === "bound" &&
       this.sentAttempt &&
+      f.type === "native_assignment_ack" &&
+      f.attemptId === this.sentAttempt &&
+      typeof f.text === "string" &&
+      verifyNativeProof(
+        this.proof("assignment_ack", { type: "native_assignment_ack", attemptId: f.attemptId, text: f.text }),
+        f.proof,
+      )
+    ) {
+      this.assertTarget();
+      const actor = `worker:${this.contract!.sessionId}`;
+      // A duplicate or stale acknowledgment for this revision is refused by the store; it never overwrites.
+      if (!this.journal.workflow.hasAcknowledgment(this.target.grant.taskId, this.target.taskRevision, actor))
+        this.journal.workflow.acknowledge(
+          this.target.grant.taskId,
+          this.target.taskRevision,
+          actor,
+          `OMP native assignment acknowledgment on ${this.epoch}; attempt ${this.sentAttempt}: ${f.text}`,
+        );
+      return;
+    }
+    if (
+      this.phase === "bound" &&
+      this.sentAttempt &&
       f.type === "native_turn_end" &&
       f.attemptId === this.sentAttempt &&
       verifyNativeProof(

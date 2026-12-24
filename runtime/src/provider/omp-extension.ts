@@ -113,6 +113,9 @@ function native(pi: Extension, path: string, key: string): void {
     }
   >();
   let runningAttempt: string | undefined;
+  /** The first assistant text of the attempt; sent once as the worker's acknowledgment. */
+  let assignmentAckPending: string | undefined;
+  let reportAssignmentAck: ((attemptId: string, text: string) => void) | undefined;
   /** False once other user input joins the run: its usage is no longer provably the task's. */
   let attributable = false;
   let nativeSessionId: string | undefined;
@@ -225,6 +228,22 @@ function native(pi: Extension, path: string, key: string): void {
       message.role !== "assistant"
     )
       return;
+    if (assignmentAckPending && runningAttempt === assignmentAckPending) {
+      const content = "content" in message ? message.content : undefined;
+      const text = Array.isArray(content)
+        ? content
+            .filter((b): b is { type: "text"; text: string } => b?.type === "text" && typeof b.text === "string")
+            .map((b) => b.text)
+            .join("\n")
+            .trim()
+        : "";
+      // Only the first assistant message counts as the acknowledgment; no tool call may precede it.
+      if (text && runningTools.size === 0) {
+        const attemptId = assignmentAckPending;
+        assignmentAckPending = undefined;
+        reportAssignmentAck?.(attemptId, text.slice(0, 512));
+      } else assignmentAckPending = undefined;
+    }
     if (
       !("usage" in message) ||
       !message.usage ||
@@ -399,6 +418,11 @@ function native(pi: Extension, path: string, key: string): void {
                 const frame = { type: "native_tool", call };
                 send({ ...frame, proof: proof("tool", frame) });
               };
+              reportAssignmentAck = (attemptId, text) => {
+                if (!current() || owner !== socket || socket.destroyed) return;
+                const frame = { type: "native_assignment_ack", attemptId, text };
+                send({ ...frame, proof: proof("assignment_ack", frame) });
+              };
               reportTurnEnd = (attemptId) => {
                 if (!current() || owner !== socket || socket.destroyed) return;
                 send({
@@ -459,6 +483,7 @@ function native(pi: Extension, path: string, key: string): void {
                 if (current() && !socket.destroyed) {
                   // agent_start precedes this message, so the run is already under way.
                   runningAttempt = attemptId;
+                  assignmentAckPending = attemptId;
                   attributable = true;
                   send({
                     type: "native_accepted",

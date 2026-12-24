@@ -913,6 +913,21 @@ it.each([
         bridge.dispatch(f.fence!, f.command, "synthetic task", [pin]);
         await vi.waitFor(() => expect(input).toHaveBeenCalledOnce());
         expect(writes).toHaveBeenCalledOnce();
+        // The worker's first assistant text is its acknowledgment; the bridge stores it once per actor and revision.
+        // The fixture launches without a task contract, so register the one the dispatched command names.
+        const ackText = "Task KZ-DEMO, revision r1, scope in worktree.";
+        const contractDb = new DatabaseSync(f.paths.db);
+        try {
+          contractDb.prepare("INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)").run(f.command.taskId, f.command.revision, JSON.stringify({ task: f.command.taskId, workflow: "workflow", room: f.command.roomId, revision: f.command.revision, objective: "o", scope: "s", constraints: "c", dependencies: [], artifacts: [], acceptance: "a", completion: "d", capabilities: [], retryLimit: 0, author: "a", source: "t" }), new Date().toISOString());
+        } finally { contractDb.close(); }
+        // Real OMP order: agent_start, then the user's assignment message_start, then the assistant reply.
+        handlers.get("agent_start")?.();
+        const delivered = input.mock.calls[0]![0] as string;
+        observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: delivered }] };
+        handlers.get("message_start")!();
+        usageMessage = { role: "assistant", content: [{ type: "text", text: ackText }] };
+        handlers.get("message_end")!();
+        await vi.waitFor(() => expect(f.journal.workflow.hasAcknowledgment(f.command.taskId, f.command.revision, `worker:${id}`)).toBe(true));
         usageMessage = { role: "assistant", responseId: "native-response-1", usage: { input: 4, output: 9, reasoningTokens: 3 }, content: [{ type: "text", text: "must not be sent" }] };
         expect(handlers.has("message_end")).toBe(true);
         handlers.get("message_end")!();
@@ -930,7 +945,7 @@ it.each([
         expect(JSON.parse(frame.toString())).toMatchObject({
           type: "native_dispatch", payload: { attemptId: `KZ-OMP-${f.command.id}`, text: "synthetic task" },
         });
-        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("acknowledged");
         const checkDb = new DatabaseSync(f.paths.db);
         try {
           const prepared = checkDb.prepare("SELECT json_extract(contract,'$[14]') AS payload_hash FROM command_records WHERE command_id=?").get(f.command.id)!;
@@ -940,15 +955,15 @@ it.each([
           expect(checkDb.prepare("SELECT count(*) AS n FROM commands WHERE room_id=? AND idempotency_key=?").get(f.command.roomId, f.command.idempotencyKey)?.n).toBe(1);
         } finally { checkDb.close(); }
         handlers.get("message_start")?.();
-        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("acknowledged");
         observedMessage = { role: "user", attribution: "user", content: [{ type: "text", text: "synthetic task" }] };
         handlers.get("message_start")!();
         observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: "unrelated task" }] };
         handlers.get("message_start")!();
-        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("acknowledged");
         observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: "synthetic task" }] };
         handlers.get("message_start")!();
-        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
+        expect(f.journal.commands.state(f.command.id)?.delivery).toBe("acknowledged");
         handlers.get("agent_end")!();
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
         const tool = (phase: "start" | "end", toolCallId: string, extra: object = {}) => {
@@ -958,7 +973,7 @@ it.each([
         const provenance = () => f.journal.executionProvenance.project(f.command.taskId);
         tool("start", "before-accept");
         tool("end", "before-accept");
-        expect(provenance().exposures).toEqual([]);
+        expect(provenance().exposures.map((e) => e.level)).toEqual(["available"]);
         const deliveredText = input.mock.calls[0]?.[0] as string;
         expect(deliveredText).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
         // Real OMP order: agent_start, user message_start, assistant message_end, agent_end.
@@ -993,6 +1008,7 @@ it.each([
         tool("end", "a", { isError: false });
         await vi.waitFor(() => { if (bridgeError) throw bridgeError; expect(provenance().attempts).toHaveLength(3); });
         expect(provenance().attempts.map((a) => [a.nativeCorrelation, a.outcome])).toEqual([["b", "failure"], ["a", "success"], ["a", "success"]]);
+        expect(f.journal.webSnapshot().details.acknowledgments).toEqual([expect.objectContaining({ task_id: f.command.taskId, actor: `worker:${id}`, evidence: expect.stringContaining(ackText) })]);
         expect(provenance().exposures).toHaveLength(1);
         const read = (toolCallId: string, path: string, text: string, isError = false, toolName = "read") => {
           tool("start", toolCallId, { toolName, args: { path } });

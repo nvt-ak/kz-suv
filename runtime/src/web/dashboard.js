@@ -146,6 +146,7 @@ function renderTasks() {
     ${intakeNotice}
     <div class="task-grid">
       <article class="card task-intent"><header class="task-card-heading"><h2>Intent &amp; brief</h2><span class="label">Current contract</span></header>
+        ${(() => { const acks = snapshot.details?.acknowledgments?.filter((a) => a.task_id === task.id && a.revision === task.brief_revision) ?? []; return acks.length ? acks.map((a) => field("Assignment acknowledgment", `${a.actor} · ${a.evidence}`, "task-objective")).join("") : ""; })()}
         ${field("Objective", contract?.objective, "task-objective")}
         <div class="task-field-grid">${field("Scope", contract?.scope)}${field("Constraints", contract?.constraints)}${field("Acceptance criteria", contract?.acceptance)}${field("Completion", contract?.completion)}</div>
         <div class="task-facts">${row("Accepting lead", task.accepting_lead || "Not assigned")}${row("Author", contract?.author)}${row("Source", source)}</div>

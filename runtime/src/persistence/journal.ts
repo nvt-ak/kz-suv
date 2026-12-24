@@ -699,6 +699,14 @@ export class Journal {
         FROM task_progress ORDER BY sequence DESC LIMIT 256`,
         )
         .all();
+      const acknowledgments = this.db
+        .prepare(
+          `WITH visible_tasks AS (${VISIBLE_TASKS})
+          SELECT a.task_id,a.revision,a.actor,a.evidence,a.created_at
+          FROM visible_tasks t JOIN task_acknowledgments a ON a.task_id=t.id
+          ORDER BY t.position DESC,a.created_at DESC LIMIT 256`,
+        )
+        .all();
       const acceptance = this.db
         .prepare(
           `SELECT task_id,revision,candidate,stage,actor,evidence,created_at,invalidated
@@ -838,6 +846,7 @@ export class Journal {
             contract: row.contract ? JSON.parse(String(row.contract)) : null,
           })),
           progress,
+          acknowledgments,
           acceptance,
           dependencies,
           members,
@@ -873,6 +882,7 @@ export class Journal {
               topology,
               decisions,
               progress,
+              acknowledgments,
               acceptance,
               dependencies,
               members,
