@@ -28,6 +28,8 @@ type Extension = {
     event:
       | "message_start"
       | "message_end"
+      | "tool_execution_start"
+      | "tool_execution_end"
       | "agent_start"
       | "agent_end"
       | "session_start"
@@ -74,7 +76,12 @@ function native(pi: Extension, path: string, key: string): void {
       }
     | undefined;
   let reportUsage: ((message: unknown) => void) | undefined;
+  let reportTool: ((call: object) => void) | undefined;
   let reportTurnEnd: ((attemptId: string) => void) | undefined;
+  const runningTools = new Map<
+    string,
+    { attemptId: string; toolName: string; startedAt: string }
+  >();
   let runningAttempt: string | undefined;
   /** False once other user input joins the run: its usage is no longer provably the task's. */
   let attributable = false;
@@ -117,7 +124,46 @@ function native(pi: Extension, path: string, key: string): void {
       return;
     const attemptId = runningAttempt;
     runningAttempt = undefined;
+    for (const [toolCallId, call] of runningTools)
+      reportTool?.({ ...call, toolCallId, outcome: "uncertain" });
+    runningTools.clear();
     reportTurnEnd?.(attemptId);
+  });
+
+  // Arguments and results stay in OMP: they can hold secrets and file contents.
+  pi.on("tool_execution_start", (event, ctx) => {
+    if (
+      !active ||
+      !runningAttempt ||
+      !attributable ||
+      ctx.sessionManager.getSessionId() !== nativeSessionId
+    )
+      return;
+    const { toolCallId, toolName } = event as {
+      toolCallId: string;
+      toolName: string;
+    };
+    runningTools.set(toolCallId, {
+      attemptId: runningAttempt,
+      toolName,
+      startedAt: new Date().toISOString(),
+    });
+  });
+
+  pi.on("tool_execution_end", (event) => {
+    const { toolCallId, isError } = event as {
+      toolCallId: string;
+      isError?: boolean;
+    };
+    const call = runningTools.get(toolCallId);
+    if (!call) return;
+    runningTools.delete(toolCallId);
+    reportTool?.({
+      ...call,
+      toolCallId,
+      endedAt: new Date().toISOString(),
+      outcome: isError ? "failure" : "success",
+    });
   });
 
   pi.on("message_end", (event, ctx) => {
@@ -152,7 +198,16 @@ function native(pi: Extension, path: string, key: string): void {
       ...("responseId" in message && typeof message.responseId === "string"
         ? { responseId: message.responseId }
         : {}),
+      ...("provider" in message ? { provider: message.provider } : {}),
+      ...("model" in message ? { model: message.model } : {}),
+      ...("timestamp" in message ? { timestamp: message.timestamp } : {}),
       usage: {
+        ...("cost" in usage &&
+        usage.cost &&
+        typeof usage.cost === "object" &&
+        "total" in usage.cost
+          ? { cost: { total: usage.cost.total } }
+          : {}),
         ...("input" in usage ? { input: usage.input } : {}),
         ...("output" in usage ? { output: usage.output } : {}),
         ...("cacheRead" in usage ? { cacheRead: usage.cacheRead } : {}),
@@ -290,6 +345,11 @@ function native(pi: Extension, path: string, key: string): void {
                 if (!current() || owner !== socket || socket.destroyed) return;
                 const frame = { type: "native_usage", message };
                 send({ ...frame, proof: proof("usage", frame) });
+              };
+              reportTool = (call) => {
+                if (!current() || owner !== socket || socket.destroyed) return;
+                const frame = { type: "native_tool", call };
+                send({ ...frame, proof: proof("tool", frame) });
               };
               reportTurnEnd = (attemptId) => {
                 if (!current() || owner !== socket || socket.destroyed) return;

@@ -27,6 +27,14 @@ export interface OmpTarget {
 }
 
 const marker = "kz-suv.omp/v1:";
+const nativeTool = z.strictObject({
+  attemptId: z.string(),
+  toolCallId: z.string().min(1),
+  toolName: z.string().trim().min(1),
+  startedAt: z.iso.datetime(),
+  endedAt: z.iso.datetime().optional(),
+  outcome: z.enum(["success", "failure", "uncertain"]),
+});
 const frame = z.looseObject({ type: z.string(), id: z.string().optional() });
 export interface OmpNativeChannel {
   key: string;
@@ -42,7 +50,19 @@ const usageFields = z.looseObject({
   totalTokens: z.number().int().nonnegative().safe().optional(),
   reasoningTokens: z.number().int().nonnegative().safe().optional(),
   tokensMissing: z.boolean().optional(),
+  // A zero total can mean free or no known price; OMP does not say which, so it stays unknown.
+  // A bad cost leaves missing:cost without discarding the token counts.
+  cost: z
+    .object({ total: z.number().positive().max(1e9) })
+    .optional()
+    .catch(undefined),
 });
+const costOrigin = {
+  provider: z.string().trim().min(1).optional().catch(undefined),
+  model: z.string().trim().min(1).optional().catch(undefined),
+  /** Request start: the time OMP uses to select the rate. */
+  timestamp: z.number().int().positive().max(8.64e15).optional().catch(undefined),
+};
 
 const dispatchActions: Partial<Record<CommandContract["action"], true>> = {
   "task.dispatch": true,
@@ -461,6 +481,7 @@ export class OmpBridge {
         throw new Error("Invalid OMP native usage proof");
       const messageData = z
         .object({
+          ...costOrigin,
           messageId: z.string().min(1),
           role: z.literal("assistant"),
           usage: usageFields,
@@ -504,6 +525,22 @@ export class OmpBridge {
     if (
       this.phase === "bound" &&
       this.sentAttempt &&
+      f.type === "native_tool" &&
+      verifyNativeProof(
+        this.proof("tool", { type: "native_tool", call: f.call }),
+        f.proof,
+      )
+    ) {
+      const call = nativeTool.parse(f.call);
+      if (call.attemptId !== this.sentAttempt)
+        throw new Error("OMP native tool attempt mismatch");
+      this.assertTarget();
+      this.recordTool(call);
+      return;
+    }
+    if (
+      this.phase === "bound" &&
+      this.sentAttempt &&
       f.type === "native_turn_end" &&
       f.attemptId === this.sentAttempt &&
       verifyNativeProof(
@@ -536,7 +573,53 @@ export class OmpBridge {
     return `omp:${this.epoch}`;
   }
 
-  private persist(kind: string, fields: object, sample?: UsageSample): void {
+  private recordTool(call: z.infer<typeof nativeTool>): void {
+    const { attemptId, toolCallId, toolName, startedAt, endedAt, outcome } = call;
+    const evidence = `${this.aggregateId}:${this.sequence + 1}`;
+    // Providers may reuse call IDs; the journal sequence keeps each execution distinct.
+    const subject = `${evidence}:${toolCallId}`;
+    const identity = {
+      task: this.target.grant.taskId,
+      briefRevision: this.target.taskRevision,
+      assignment: this.target.grant.id,
+      execution: attemptId,
+      source: this.sourceId,
+      sourceIdentity: subject,
+      evidence,
+      observedAt: new Date().toISOString(),
+      occurredAt: startedAt,
+      coverage: "observed" as const,
+    };
+    this.persist("tool_call", call, undefined, () => {
+      const provenance = this.journal.executionProvenance;
+      provenance.record({
+        ...identity,
+        kind: "call",
+        subject,
+        tool: toolName,
+        operation: "tool_execution",
+      });
+      provenance.record({
+        ...identity,
+        kind: "attempt",
+        subject: `${subject}:1`,
+        call: subject,
+        attempt: 1,
+        startedAt,
+        endedAt,
+        outcome,
+        attribution: "unknown",
+        nativeCorrelation: toolCallId,
+      });
+    });
+  }
+
+  private persist(
+    kind: string,
+    fields: object,
+    sample?: UsageSample,
+    onInsert?: () => void,
+  ): void {
     const n = this.sequence + 1;
     const payload = {
       kind,
@@ -570,7 +653,7 @@ export class OmpBridge {
         ? () => {
             this.journal.usage.record(sample);
           }
-        : undefined,
+        : onInsert,
     );
     this.sequence = n;
   }
@@ -617,6 +700,7 @@ export class OmpBridge {
       case "message_end": {
         const m = z
           .object({
+            ...costOrigin,
             role: z.literal("assistant"),
             messageId: z.string().min(1).optional(),
             usage: usageFields,
@@ -636,7 +720,9 @@ export class OmpBridge {
           totalTokens,
           reasoningTokens,
           tokensMissing,
+          cost,
         } = m.data.usage;
+        const { provider, model, timestamp } = m.data;
         const messageId = z
           .string()
           .min(1)
@@ -686,6 +772,27 @@ export class OmpBridge {
             evidence:
               "OMP 19.8.6 Usage contract: input excludes cache; reasoningTokens included in output",
           },
+          ...(cost &&
+          provider &&
+          model &&
+          timestamp &&
+          !tokensMissing &&
+          input !== undefined &&
+          output !== undefined
+            ? {
+                cost: {
+                  kind: "estimate" as const,
+                  amountMicros: Math.round(cost.total * 1e6),
+                  currency: "USD",
+                  model: `${provider}/${model}`,
+                  priceRevision: "not reported by OMP",
+                  effectiveAt: new Date(timestamp).toISOString(),
+                  method:
+                    "OMP usage.cost.total: server-reported when available, otherwise OMP model pricing",
+                  evidence: `${this.aggregateId}:${this.sequence + 1}`,
+                },
+              }
+            : {}),
           ...(this.native &&
           this.sentAttempt &&
           m.data.attemptId === this.sentAttempt

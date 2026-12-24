@@ -253,7 +253,10 @@ it("records OMP response usage once with partial resume coverage and no invented
     emit(output, response);
     emit(output, response);
     emit(output, { type: "turn_end", message: response.message });
-    emit(output, { ...response, messageId: "msg-2" });
+    // Malformed cost must not discard the token counts.
+    emit(output, { ...response, messageId: "msg-2", message: { ...response.message,
+      provider: "kz", model: "room-peer", timestamp: 1798095561433,
+      usage: { ...response.message.usage, cost: { total: "bad" } } } });
     await nextTick();
     const usage = f.journal.usage.rebuild();
     expect(usage.total).toMatchObject({ samples: 2, counters: {
@@ -804,6 +807,7 @@ it.each([
   let observedMessage: { role: string; attribution: string; content: { type: string; text: string }[] } | undefined;
   let usageMessage: unknown;
   let endEvent: object = {};
+  let toolEvent: object = {};
   const input = vi.fn();
   let currentSessionId = id;
   const ctx = {
@@ -820,7 +824,7 @@ it.each([
       sendUserMessage: input,
       registerCommand() {},
       on(event, handler) {
-        handlers.set(event, () => handler(event === "message_start" ? { message: observedMessage } : event === "message_end" ? { message: usageMessage } : event === "agent_end" ? endEvent : {}, ctx));
+        handlers.set(event, () => handler(event === "message_start" ? { message: observedMessage } : event === "message_end" ? { message: usageMessage } : event === "agent_end" ? endEvent : event.startsWith("tool_execution_") ? toolEvent : {}, ctx));
       },
     });
     handlers.get("session_start")!();
@@ -941,6 +945,13 @@ it.each([
         expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
         handlers.get("agent_end")!();
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
+        const tool = (phase: "start" | "end", toolCallId: string, extra: object = {}) => {
+          toolEvent = { toolCallId, toolName: "read", ...extra };
+          handlers.get(`tool_execution_${phase}`)!();
+        };
+        const provenance = () => f.journal.executionProvenance.project(f.command.taskId);
+        tool("start", "before-accept");
+        tool("end", "before-accept");
         const deliveredText = input.mock.calls[0]?.[0] as string;
         expect(deliveredText).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
         // Real OMP order: agent_start, user message_start, assistant message_end, agent_end.
@@ -960,16 +971,32 @@ it.each([
         handlers.get("agent_end")!();
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
         currentSessionId = id;
-        usageMessage = { role: "assistant", usage: { input: 11, output: 4 } };
+        const priced = { role: "assistant", provider: "kz", model: "room-peer", timestamp: 1798095561433 };
+        usageMessage = { ...priced, usage: { input: 11, output: 4, cost: { input: 0.002, total: 0.0022868999999999997 } } };
         handlers.get("message_end")!();
         await vi.waitFor(() => expect(f.journal.usage.rebuild().total.samples).toBe(2));
         expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 11, output: 4 });
+        // Parallel calls finish out of order; a reused provider ID is still a separate call.
+        tool("start", "a", { args: { path: "secret-argument" } });
+        tool("start", "b");
+        tool("end", "b", { isError: true, result: "secret-result" });
+        tool("end", "a", { isError: false });
+        tool("start", "a");
+        tool("end", "a", { isError: false });
+        tool("start", "unfinished");
+        await vi.waitFor(() => { if (bridgeError) throw bridgeError; expect(provenance().attempts).toHaveLength(3); });
+        expect(provenance().attempts.map((a) => [a.nativeCorrelation, a.outcome])).toEqual([["b", "failure"], ["a", "success"], ["a", "success"]]);
+        expect(provenance().calls[0]).toMatchObject({ tool: "read", task: f.command.taskId, execution: `KZ-OMP-${f.command.id}`, coverage: "observed" });
+        expect(JSON.stringify(f.journal.snapshot(binding.aggregateId)) + JSON.stringify(provenance())).not.toContain("secret-");
         // A paused run is not a turn end; usage after it resumes still belongs to the task.
         endEvent = { willContinue: true };
         handlers.get("agent_end")!();
         endEvent = {};
         handlers.get("agent_start")?.();
-        usageMessage = { role: "assistant", usage: { input: 5, output: 2 } };
+        expect(f.journal.usage.rebuild().tasks[f.command.taskId]).toMatchObject({ estimate: { USD: 2287 }, billed: {} });
+        expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.gaps).not.toContain("missing:cost");
+        // Zero is ambiguous (free or no known price), so it must stay a gap.
+        usageMessage = { ...priced, usage: { input: 5, output: 2, cost: { total: 0 } } };
         handlers.get("message_end")!();
         await vi.waitFor(() => expect(f.journal.usage.rebuild().total.samples).toBe(3));
         expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 16, output: 6 });
@@ -977,6 +1004,8 @@ it.each([
         // Other user input joining the run makes the remaining usage shared.
         observedMessage = { role: "user", attribution: "user", content: [{ type: "text", text: "typed into the pane" }] };
         handlers.get("message_start")!();
+        tool("start", "shared-run");
+        tool("end", "shared-run");
         usageMessage = { role: "assistant", usage: { input: 2, output: 1 } };
         handlers.get("message_end")!();
         await vi.waitFor(() => expect(f.journal.usage.rebuild().shared.samples).toBe(2));
@@ -985,7 +1014,11 @@ it.each([
           const samples = usageDb.prepare("SELECT record FROM usage_samples").all().map(row => JSON.parse(String(row.record)));
           expect(samples.filter(sample => sample.attribution)).toHaveLength(2);
           expect(samples.find(sample => sample.attribution)?.attribution).toMatchObject({ taskId: f.command.taskId, executionId: `KZ-OMP-${f.command.id}`, briefRevision: f.command.revision });
-          expect(samples.find(sample => sample.attribution)?.cost).toBeUndefined();
+          expect(samples.filter(sample => sample.attribution).map(sample => sample.cost)).toEqual([
+            expect.objectContaining({ kind: "estimate", amountMicros: 2287, currency: "USD", model: "kz/room-peer", effectiveAt: new Date(1798095561433).toISOString() }),
+            undefined,
+          ]);
+          expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.gaps).toContain("missing:cost");
         } finally { usageDb.close(); }
         handlers.get("agent_end")!();
         await vi.waitFor(() =>
@@ -994,6 +1027,7 @@ it.each([
             execution: "execution_observed",
           }),
         );
+        expect(provenance().attempts.map((a) => [a.nativeCorrelation, a.outcome])).toEqual([["b", "failure"], ["a", "success"], ["a", "success"], ["unfinished", "uncertain"]]);
         expect(f.journal.webSnapshot().tasks).toEqual(expect.arrayContaining([
           expect.objectContaining({ id: f.command.taskId, state: "active" }),
         ]));

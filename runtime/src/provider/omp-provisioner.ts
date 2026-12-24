@@ -150,6 +150,11 @@ export class OmpProvisioner {
       const grant = { ...target.grant, id: `dispatch:${key}`, action: "task.dispatch" as const };
       j.policy.recordGrant({ ...grant, taskRevision: request.revision, activationEvidence: `omp-bridge:${target.terminalId}:${owned.bridge.epoch}`, capabilityEvidence: "OMP native dispatch",
         terminal: target.terminalId, incarnation: target.incarnation, runEvidence: target.runEvidence, issuer: principal, evidence: request.authorityEvidence, expiresAt: new Date(Date.now() + 3600000).toISOString() });
+      // Pinned for the assignment, not proven loaded by the worker: no exposure record.
+      for (const { path, hash } of instructions)
+        j.executionProvenance.record({ kind: "source", subject: `instruction:${key}:${path}`, instructionKind: "rule",
+          reference: path, hash, scope: request.cwd, task: request.taskId, briefRevision: request.revision, assignment: grant.id, candidate,
+          source: "omp-provisioner", evidence: `workspace:${key}`, observedAt: new Date().toISOString(), coverage: "partial" });
       const command = { id: `command:${key}`, roomId: room, idempotencyKey: key, machineId: machine.id, coreId: coreEntity.id,
         terminalId: target.terminalId, incarnation: target.incarnation, provider: "omp", runEvidence: target.runEvidence,
         workflowId: workflow, taskId: request.taskId, revision: request.revision, authorization: grant.id, authorityRevision: grant.revision,
