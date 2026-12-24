@@ -8,6 +8,7 @@ import { payloadHash, type CommandContract } from "../persistence/commands.js";
 import type { DispatchFence } from "../persistence/ownership.js";
 import type { GrantScope } from "../persistence/policy.js";
 import {
+  type DispatchInstruction,
   type NativeIdentity,
   nativeIdentity,
   nativeProof,
@@ -34,6 +35,12 @@ const nativeTool = z.strictObject({
   startedAt: z.iso.datetime(),
   endedAt: z.iso.datetime().optional(),
   outcome: z.enum(["success", "failure", "uncertain"]),
+  instruction: z
+    .strictObject({
+      subject: z.string().min(1),
+      coverage: z.enum(["observed", "partial"]),
+    })
+    .optional(),
 });
 const frame = z.looseObject({ type: z.string(), id: z.string().optional() });
 export interface OmpNativeChannel {
@@ -100,6 +107,7 @@ export class OmpBridge {
   private readonly seenMessages = new Set<string>();
   private dispatchAvailable = false;
   private sentAttempt?: string;
+  private instructions: readonly DispatchInstruction[] = [];
 
   constructor(
     private readonly journal: Journal,
@@ -140,6 +148,7 @@ export class OmpBridge {
     fence: DispatchFence,
     command: Omit<CommandContract, "payloadHash">,
     text: string,
+    instructions: readonly DispatchInstruction[] = [],
   ): string {
     if (
       this.phase !== "bound" ||
@@ -169,11 +178,13 @@ export class OmpBridge {
     this.assertTarget();
     const attemptId = `KZ-OMP-${command.id}`;
     const payload = { contract: this.contract!, attemptId, text };
+    this.instructions = instructions;
+    const nativePayload = { ...payload, instructions };
     const request = this.native
       ? {
           type: "native_dispatch",
-          payload,
-          proof: this.proof("dispatch", payload),
+          payload: nativePayload,
+          proof: this.proof("dispatch", nativePayload),
         }
       : {
           type: "prompt",
@@ -520,6 +531,23 @@ export class OmpBridge {
         evidence: `OMP native extension accepted ${this.contract!.sessionId} on ${this.epoch}`,
         observedAt: new Date().toISOString(),
       });
+      // The accepted text names each pinned file; that offers it without proving it was read.
+      for (const { subject } of this.instructions)
+        this.journal.executionProvenance.record({
+          kind: "exposure",
+          subject: `${subject}:available`,
+          instruction: subject,
+          level: "available",
+          task: this.target.grant.taskId,
+          briefRevision: this.target.taskRevision,
+          assignment: this.target.grant.id,
+          execution: this.sentAttempt,
+          source: this.sourceId,
+          sourceIdentity: `${subject}:available`,
+          evidence: `${this.sentAttempt}:ack`,
+          observedAt: new Date().toISOString(),
+          coverage: "observed",
+        });
       return;
     }
     if (
@@ -534,6 +562,9 @@ export class OmpBridge {
       const call = nativeTool.parse(f.call);
       if (call.attemptId !== this.sentAttempt)
         throw new Error("OMP native tool attempt mismatch");
+      const loaded = call.instruction?.subject;
+      if (loaded && !this.instructions.some((pin) => pin.subject === loaded))
+        throw new Error("OMP native tool instruction mismatch");
       this.assertTarget();
       this.recordTool(call);
       return;
@@ -574,7 +605,7 @@ export class OmpBridge {
   }
 
   private recordTool(call: z.infer<typeof nativeTool>): void {
-    const { attemptId, toolCallId, toolName, startedAt, endedAt, outcome } = call;
+    const { attemptId, toolCallId, toolName, startedAt, endedAt, outcome, instruction } = call;
     const evidence = `${this.aggregateId}:${this.sequence + 1}`;
     // Providers may reuse call IDs; the journal sequence keeps each execution distinct.
     const subject = `${evidence}:${toolCallId}`;
@@ -611,6 +642,15 @@ export class OmpBridge {
         attribution: "unknown",
         nativeCorrelation: toolCallId,
       });
+      if (instruction)
+        provenance.record({
+          ...identity,
+          kind: "exposure",
+          subject: `${subject}:loaded`,
+          instruction: instruction.subject,
+          level: "loaded",
+          coverage: instruction.coverage,
+        });
     });
   }
 

@@ -61,15 +61,17 @@ it("rejects invalid workspace before task creation and launch; intake is atomic"
   expect(() => journal.createDispatchTask("w2", "task2", "r2", "v1", "lead")).not.toThrow();
   expect(provisionSchema.safeParse({ ...request, shell: "unsafe override" }).success).toBe(false);
 });
-it("sends declared terms to the worker and leaves requests without them unchanged", () => {
+it("sends pinned instructions and declared terms to the worker without changing stored requests", () => {
   const legacy = { idempotencyKey: "terms", taskId: "terms-task", revision: "r1", brief: "Inspect usage", repository: dir, cwd: dir, base: "HEAD", branch: "task/terms", instructions: [join(dir, "instructions.md")], sourceTerminal: "source", model: "model", authorityEvidence: "Human grant" };
   const parsed = provisionSchema.parse(legacy);
   // Retained receipts store this exact serialization; a default would turn their replay into a conflict.
   expect(JSON.stringify(parsed)).toBe(JSON.stringify(legacy));
-  expect(assignmentText(parsed)).toBe("Inspect usage");
-  expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: [] }))).toBe("Inspect usage");
-  expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: ["report.md", "log.txt"], acceptance: "Cites file:line", completion: "Findings reported" })))
-    .toBe("Inspect usage\n\nDeclared artifacts:\n- report.md\n- log.txt\n\nAcceptance criteria:\nCites file:line\n\nCompletion:\nFindings reported");
+  const pins = [{ path: "/work/guide.md" }, { path: "/work/rules.md" }];
+  const plain = assignmentText(parsed, pins);
+  expect(plain).toMatch(/^Inspect usage\n\nPinned instructions \(.+\):\n- \/work\/guide\.md:raw\n- \/work\/rules\.md:raw$/);
+  expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: [] }), pins)).toBe(plain);
+  expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: ["report.md", "log.txt"], acceptance: "Cites file:line", completion: "Findings reported" }), pins))
+    .toBe(`${plain}\n\nDeclared artifacts:\n- report.md\n- log.txt\n\nAcceptance criteria:\nCites file:line\n\nCompletion:\nFindings reported`);
   for (const invalid of [{ artifacts: [" "] }, { artifacts: Array(33).fill("a") }, { acceptance: "" }, { completion: " " }])
     expect(provisionSchema.safeParse({ ...legacy, ...invalid }).success).toBe(false);
 });

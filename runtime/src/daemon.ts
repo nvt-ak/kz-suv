@@ -35,7 +35,7 @@ import {
   type HerdrControl,
   type OwnedOmpLaunch,
 } from "./provider/omp-herdr.js";
-import type { NativeIdentity } from "./provider/omp-native.js";
+import type { DispatchInstruction, NativeIdentity } from "./provider/omp-native.js";
 import type { CommandContract } from "./persistence/commands.js";
 import type {
   DispatchFence,
@@ -91,6 +91,7 @@ export interface DaemonHandle {
     fence: DispatchFence,
     command: Omit<CommandContract, "payloadHash">,
     text: string,
+    instructions?: readonly DispatchInstruction[],
   ): string;
 }
 
@@ -494,7 +495,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
         throw new Error("Daemon is not ready for OMP coordinator");
       return journal.rooms.handover(daemonFence, room, coordinator, prior);
     },
-    dispatchOmp(binding, fence, command, text) {
+    dispatchOmp(binding, fence, command, text, instructions) {
       if (
         phase !== "ready" ||
         shuttingDown ||
@@ -505,7 +506,7 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
       )
         throw new Error("OMP binding is not owned by this daemon");
       journal.ownership.assertDispatch(fence);
-      return binding.bridge.dispatch(fence, command, text);
+      return binding.bridge.dispatch(fence, command, text, instructions);
     },
   };
   return handle;

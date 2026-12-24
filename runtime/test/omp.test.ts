@@ -904,7 +904,13 @@ it.each([
       const binding = await bridge.bound;
       if (mode === "accept") {
         const writes = vi.spyOn(socket, "write");
-        bridge.dispatch(f.fence!, f.command, "synthetic task");
+        const guide = join(realpathSync(f.dir), "guide.md");
+        const guideText = "# Guide\n\nsecret-guide-line\n";
+        writeFileSync(guide, guideText);
+        const pin = { subject: "instruction:guide", path: guide, hash: createHash("sha256").update(guideText).digest("hex") };
+        f.journal.executionProvenance.record({ kind: "source", subject: pin.subject, instructionKind: "rule", reference: guide, hash: pin.hash, scope: f.dir,
+          task: f.command.taskId, source: "test", evidence: "pinned", observedAt: new Date().toISOString(), coverage: "partial" });
+        bridge.dispatch(f.fence!, f.command, "synthetic task", [pin]);
         await vi.waitFor(() => expect(input).toHaveBeenCalledOnce());
         expect(writes).toHaveBeenCalledOnce();
         usageMessage = { role: "assistant", responseId: "native-response-1", usage: { input: 4, output: 9, reasoningTokens: 3 }, content: [{ type: "text", text: "must not be sent" }] };
@@ -952,6 +958,7 @@ it.each([
         const provenance = () => f.journal.executionProvenance.project(f.command.taskId);
         tool("start", "before-accept");
         tool("end", "before-accept");
+        expect(provenance().exposures).toEqual([]);
         const deliveredText = input.mock.calls[0]?.[0] as string;
         expect(deliveredText).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
         // Real OMP order: agent_start, user message_start, assistant message_end, agent_end.
@@ -967,6 +974,7 @@ it.each([
             execution: "unknown",
           }),
         );
+        expect(provenance().exposures).toMatchObject([{ instruction: pin.subject, level: "available", execution: `KZ-OMP-${f.command.id}` }]);
         currentSessionId = "other-session";
         handlers.get("agent_end")!();
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
@@ -983,9 +991,26 @@ it.each([
         tool("end", "a", { isError: false });
         tool("start", "a");
         tool("end", "a", { isError: false });
-        tool("start", "unfinished");
         await vi.waitFor(() => { if (bridgeError) throw bridgeError; expect(provenance().attempts).toHaveLength(3); });
         expect(provenance().attempts.map((a) => [a.nativeCorrelation, a.outcome])).toEqual([["b", "failure"], ["a", "success"], ["a", "success"]]);
+        expect(provenance().exposures).toHaveLength(1);
+        const read = (toolCallId: string, path: string, text: string, isError = false, toolName = "read") => {
+          tool("start", toolCallId, { toolName, args: { path } });
+          tool("end", toolCallId, { toolName, isError, result: { content: [{ type: "text", text }] } });
+        };
+        read("whole", `${guide}:raw`, guideText);
+        read("excerpt", `${guide}:1-1`, "# Guide");
+        read("failed", guide, guideText, true);
+        read("sibling", `${guide}.bak`, guideText);
+        read("not-read", guide, guideText, false, "write");
+        writeFileSync(guide, "changed after pinning");
+        read("drifted", guide, "changed after pinning");
+        tool("start", "unfinished", { args: { path: guide } });
+        await vi.waitFor(() => { if (bridgeError) throw bridgeError; expect(provenance().attempts).toHaveLength(9); });
+        const loads = provenance().exposures.filter((e) => e.level === "loaded");
+        expect(loads.map((e) => [String(e.subject).split(":").at(-2), e.instruction, e.coverage])).toEqual([
+          ["whole", pin.subject, "observed"], ["excerpt", pin.subject, "partial"],
+        ]);
         expect(provenance().calls[0]).toMatchObject({ tool: "read", task: f.command.taskId, execution: `KZ-OMP-${f.command.id}`, coverage: "observed" });
         expect(JSON.stringify(f.journal.snapshot(binding.aggregateId)) + JSON.stringify(provenance())).not.toContain("secret-");
         // A paused run is not a turn end; usage after it resumes still belongs to the task.
@@ -1027,7 +1052,9 @@ it.each([
             execution: "execution_observed",
           }),
         );
-        expect(provenance().attempts.map((a) => [a.nativeCorrelation, a.outcome])).toEqual([["b", "failure"], ["a", "success"], ["a", "success"], ["unfinished", "uncertain"]]);
+        expect(provenance().attempts).toHaveLength(10);
+        expect(provenance().attempts.at(-1)).toMatchObject({ nativeCorrelation: "unfinished", outcome: "uncertain" });
+        expect(provenance().exposures).toHaveLength(3);
         expect(f.journal.webSnapshot().tasks).toEqual(expect.arrayContaining([
           expect.objectContaining({ id: f.command.taskId, state: "active" }),
         ]));

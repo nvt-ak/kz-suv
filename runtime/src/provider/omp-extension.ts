@@ -1,9 +1,11 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Frames } from "../ipc/protocol.js";
 import {
+  dispatchInstruction,
+  type DispatchInstruction,
   nativeIdentity,
   nativeProof,
   ompContract,
@@ -50,6 +52,30 @@ type Extension = {
   ): void;
 };
 
+/** Whether a read result delivered the pinned file whole; undefined when the file no longer matches its pin. */
+function loadedCoverage(
+  pin: DispatchInstruction,
+  result: unknown,
+): "observed" | "partial" | undefined {
+  let bytes: Buffer;
+  try {
+    bytes = readFileSync(pin.path);
+  } catch {
+    return undefined;
+  }
+  if (createHash("sha256").update(bytes).digest("hex") !== pin.hash)
+    return undefined;
+  const content = (result as { content?: unknown } | undefined)?.content;
+  const whole = bytes.toString("utf8").trimEnd();
+  return Array.isArray(content) &&
+    content.some(
+      (block: { text?: unknown }) =>
+        typeof block?.text === "string" && block.text.includes(whole),
+    )
+    ? "observed"
+    : "partial";
+}
+
 function native(pi: Extension, path: string, key: string): void {
   const directory = lstatSync(dirname(path));
   if (
@@ -78,9 +104,13 @@ function native(pi: Extension, path: string, key: string): void {
   let reportUsage: ((message: unknown) => void) | undefined;
   let reportTool: ((call: object) => void) | undefined;
   let reportTurnEnd: ((attemptId: string) => void) | undefined;
+  let instructions: DispatchInstruction[] = [];
   const runningTools = new Map<
     string,
-    { attemptId: string; toolName: string; startedAt: string }
+    {
+      call: { attemptId: string; toolName: string; startedAt: string };
+      pin?: DispatchInstruction;
+    }
   >();
   let runningAttempt: string | undefined;
   /** False once other user input joins the run: its usage is no longer provably the task's. */
@@ -124,13 +154,14 @@ function native(pi: Extension, path: string, key: string): void {
       return;
     const attemptId = runningAttempt;
     runningAttempt = undefined;
-    for (const [toolCallId, call] of runningTools)
+    for (const [toolCallId, { call }] of runningTools)
       reportTool?.({ ...call, toolCallId, outcome: "uncertain" });
     runningTools.clear();
     reportTurnEnd?.(attemptId);
   });
 
   // Arguments and results stay in OMP: they can hold secrets and file contents.
+  // Only the fact that a read returned a pinned instruction is reported.
   pi.on("tool_execution_start", (event, ctx) => {
     if (
       !active ||
@@ -139,30 +170,47 @@ function native(pi: Extension, path: string, key: string): void {
       ctx.sessionManager.getSessionId() !== nativeSessionId
     )
       return;
-    const { toolCallId, toolName } = event as {
+    const { toolCallId, toolName, args } = event as {
       toolCallId: string;
       toolName: string;
+      args?: { path?: unknown };
     };
+    const target =
+      toolName === "read" && typeof args?.path === "string"
+        ? resolve(args.path)
+        : undefined;
     runningTools.set(toolCallId, {
-      attemptId: runningAttempt,
-      toolName,
-      startedAt: new Date().toISOString(),
+      call: {
+        attemptId: runningAttempt,
+        toolName,
+        startedAt: new Date().toISOString(),
+      },
+      // OMP read paths may carry a ":" selector.
+      pin: instructions.find(
+        ({ path }) => target === path || target?.startsWith(`${path}:`),
+      ),
     });
   });
 
   pi.on("tool_execution_end", (event) => {
-    const { toolCallId, isError } = event as {
+    const { toolCallId, isError, result } = event as {
       toolCallId: string;
       isError?: boolean;
+      result?: unknown;
     };
-    const call = runningTools.get(toolCallId);
-    if (!call) return;
+    const running = runningTools.get(toolCallId);
+    if (!running) return;
     runningTools.delete(toolCallId);
+    const { call, pin } = running;
+    const coverage = pin && !isError ? loadedCoverage(pin, result) : undefined;
     reportTool?.({
       ...call,
       toolCallId,
       endedAt: new Date().toISOString(),
       outcome: isError ? "failure" : "success",
+      ...(pin && coverage
+        ? { instruction: { subject: pin.subject, coverage } }
+        : {}),
     });
   });
 
@@ -374,10 +422,12 @@ function native(pi: Extension, path: string, key: string): void {
               ctx.hasPendingMessages()
             )
               throw new Error("OMP native dispatch is not eligible");
-            const { contract, attemptId, text } = request.payload as Record<
-              string,
-              unknown
-            >;
+            const {
+              contract,
+              attemptId,
+              text,
+              instructions: pins,
+            } = request.payload as Record<string, unknown>;
             if (
               JSON.stringify(ompContract.parse(contract)) !== binding ||
               typeof attemptId !== "string" ||
@@ -385,11 +435,17 @@ function native(pi: Extension, path: string, key: string): void {
               typeof text !== "string" ||
               !text.trim() ||
               !verifyNativeProof(
-                proof("dispatch", { contract, attemptId, text }),
+                proof("dispatch", {
+                  contract,
+                  attemptId,
+                  text,
+                  instructions: pins,
+                }),
                 request.proof,
               )
             )
               throw new Error("OMP native dispatch rejected");
+            instructions = dispatchInstruction.array().parse(pins);
             consumed = true;
             // The provider event carries no submission ID. Give this one input an
             // unguessable marker so an independently queued identical task cannot ack it.

@@ -17,6 +17,14 @@ export const nativeIdentity = z.strictObject({
 });
 export type NativeIdentity = z.infer<typeof nativeIdentity>;
 
+/** An instruction file pinned for one dispatch; subject names its provenance source record. */
+export const dispatchInstruction = z.strictObject({
+  subject: z.string().min(1),
+  path: z.string().min(1),
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+export type DispatchInstruction = z.infer<typeof dispatchInstruction>;
+
 export function nativeProof(
   key: string,
   role: "receiver" | "sender" | "bound" | "dispatch" | "accepted" | "usage" | "tool" | "turn_end",

@@ -9,7 +9,7 @@ import { CoreReadConnection } from "../observation/core.js";
 import { cliHerdrControl, UnboundOmpLaunchError, type OwnedOmpLaunch } from "./omp-herdr.js";
 import { inspectRepository, instructionPins, pinRepositories } from "../persistence/workspaces.js";
 import { resourceIdentity } from "../persistence/resources.js";
-import type { NativeIdentity } from "./omp-native.js";
+import type { DispatchInstruction, NativeIdentity } from "./omp-native.js";
 import type { OmpTarget } from "./omp.js";
 
 const text = z.string().trim().min(1).max(2048);
@@ -22,9 +22,10 @@ export const provisionSchema = z.strictObject({
 });
 export type ProvisionRequest = z.infer<typeof provisionSchema>;
 
-/** The worker receives every declared term that the task contract records. */
-export function assignmentText(request: ProvisionRequest): string {
+/** The worker receives every declared term that the task contract records and every pinned instruction. */
+export function assignmentText(request: ProvisionRequest, instructions: readonly { path: string }[]): string {
   const terms = [
+    `Pinned instructions (before starting, read each file in full with the read tool, using the exact path below; they apply within the limits of this brief):\n${instructions.map(({ path }) => `- ${path}:raw`).join("\n")}`,
     request.artifacts?.length ? `Declared artifacts:\n${request.artifacts.map((artifact) => `- ${artifact}`).join("\n")}` : "",
     request.acceptance ? `Acceptance criteria:\n${request.acceptance}` : "",
     request.completion ? `Completion:\n${request.completion}` : "",
@@ -162,9 +163,10 @@ export class OmpProvisioner {
       const grant = { ...target.grant, id: `dispatch:${key}`, action: "task.dispatch" as const };
       j.policy.recordGrant({ ...grant, taskRevision: request.revision, activationEvidence: `omp-bridge:${target.terminalId}:${owned.bridge.epoch}`, capabilityEvidence: "OMP native dispatch",
         terminal: target.terminalId, incarnation: target.incarnation, runEvidence: target.runEvidence, issuer: principal, evidence: request.authorityEvidence, expiresAt: new Date(Date.now() + 3600000).toISOString() });
-      // Pinned for the assignment, not proven loaded by the worker: no exposure record.
-      for (const { path, hash } of instructions)
-        j.executionProvenance.record({ kind: "source", subject: `instruction:${key}:${path}`, instructionKind: "rule",
+      // Pinning alone proves no exposure; the bridge records that from native evidence.
+      const pinned: DispatchInstruction[] = instructions.map(({ path, hash }) => ({ subject: `instruction:${key}:${path}`, path, hash }));
+      for (const { subject, path, hash } of pinned)
+        j.executionProvenance.record({ kind: "source", subject, instructionKind: "rule",
           reference: path, hash, scope: request.cwd, task: request.taskId, briefRevision: request.revision, assignment: grant.id, candidate,
           source: "omp-provisioner", evidence: `workspace:${key}`, observedAt: new Date().toISOString(), coverage: "partial" });
       const command = { id: `command:${key}`, roomId: room, idempotencyKey: key, machineId: machine.id, coreId: coreEntity.id,
@@ -174,7 +176,7 @@ export class OmpProvisioner {
       // Bridge prepares the exact encoded native frame hash before its durable attempt.
       if (this.stopping) throw new Error("Provisioner shutting down");
       dispatchEntered = true;
-      const attempt = this.getDaemon().dispatchOmp(owned, fence, command, assignmentText(request));
+      const attempt = this.getDaemon().dispatchOmp(owned, fence, command, assignmentText(request, instructions), pinned);
       submitted = true;
       record({ status: "submitted", taskId: request.taskId, commandId: command.id, attempt, paneId: owned.paneId, terminalId: owned.terminalId });
       return j.snapshot(aggregate)!.state;
