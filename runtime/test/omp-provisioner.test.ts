@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Journal } from "../src/persistence/journal.js";
-import { OmpProvisioner, provisionSchema } from "../src/provider/omp-provisioner.js";
+import { OmpProvisioner, assignmentText, provisionSchema } from "../src/provider/omp-provisioner.js";
 import type { DaemonHandle } from "../src/daemon.js";
 const dir = mkdtempSync(join(tmpdir(), "omp-provision-test-"));
 const journal = new Journal({ file: join(dir, "journal.db"), busyTimeoutMs: 100 });
@@ -60,6 +60,18 @@ it("rejects invalid workspace before task creation and launch; intake is atomic"
   expect(() => journal.createDispatchTask("w2", "task", "r2", "v1", "lead")).toThrow();
   expect(() => journal.createDispatchTask("w2", "task2", "r2", "v1", "lead")).not.toThrow();
   expect(provisionSchema.safeParse({ ...request, shell: "unsafe override" }).success).toBe(false);
+});
+it("sends declared terms to the worker and leaves requests without them unchanged", () => {
+  const legacy = { idempotencyKey: "terms", taskId: "terms-task", revision: "r1", brief: "Inspect usage", repository: dir, cwd: dir, base: "HEAD", branch: "task/terms", instructions: [join(dir, "instructions.md")], sourceTerminal: "source", model: "model", authorityEvidence: "Human grant" };
+  const parsed = provisionSchema.parse(legacy);
+  // Retained receipts store this exact serialization; a default would turn their replay into a conflict.
+  expect(JSON.stringify(parsed)).toBe(JSON.stringify(legacy));
+  expect(assignmentText(parsed)).toBe("Inspect usage");
+  expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: [] }))).toBe("Inspect usage");
+  expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: ["report.md", "log.txt"], acceptance: "Cites file:line", completion: "Findings reported" })))
+    .toBe("Inspect usage\n\nDeclared artifacts:\n- report.md\n- log.txt\n\nAcceptance criteria:\nCites file:line\n\nCompletion:\nFindings reported");
+  for (const invalid of [{ artifacts: [" "] }, { artifacts: Array(33).fill("a") }, { acceptance: "" }, { completion: " " }])
+    expect(provisionSchema.safeParse({ ...legacy, ...invalid }).success).toBe(false);
 });
 it("replays durable uncertain receipts without launching and rejects changed briefs", async () => {
   let launches = 0;

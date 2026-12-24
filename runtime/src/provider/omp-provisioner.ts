@@ -17,8 +17,20 @@ export const provisionSchema = z.strictObject({
   idempotencyKey: text, taskId: text, revision: text, brief: z.string().min(1).max(32768),
   repository: text, cwd: text, base: text, branch: text, instructions: z.array(text).min(1).max(32),
   sourceTerminal: text, model: text, authorityEvidence: text,
+  // No defaults: retained receipts compare the serialized request on replay.
+  artifacts: z.array(text).max(32).optional(), acceptance: text.optional(), completion: text.optional(),
 });
 export type ProvisionRequest = z.infer<typeof provisionSchema>;
+
+/** The worker receives every declared term that the task contract records. */
+export function assignmentText(request: ProvisionRequest): string {
+  const terms = [
+    request.artifacts?.length ? `Declared artifacts:\n${request.artifacts.map((artifact) => `- ${artifact}`).join("\n")}` : "",
+    request.acceptance ? `Acceptance criteria:\n${request.acceptance}` : "",
+    request.completion ? `Completion:\n${request.completion}` : "",
+  ].filter(Boolean);
+  return [request.brief, ...terms].join("\n\n");
+}
 
 /** Operator-only, explicit fresh launch. Durable receipt prevents automatic retries after uncertainty. */
 export class OmpProvisioner {
@@ -79,9 +91,9 @@ export class OmpProvisioner {
       j.createDispatchTask(workflow, request.taskId, room, request.revision, principal, {
         task: request.taskId, workflow, room, revision: request.revision,
         objective: request.brief, scope: request.cwd,
-        constraints: request.authorityEvidence, dependencies: [], artifacts: [],
-        acceptance: "Not specified by this provision request; requires separate acceptance",
-        completion: "Not specified by this provision request; dispatch is not completion",
+        constraints: request.authorityEvidence, dependencies: [], artifacts: request.artifacts ?? [],
+        acceptance: request.acceptance ?? "Not specified by this provision request; requires separate acceptance",
+        completion: request.completion ?? "Not specified by this provision request; dispatch is not completion",
         capabilities: [request.model], retryLimit: 0, author: principal,
         source: "Authenticated provision request",
       });
@@ -162,7 +174,7 @@ export class OmpProvisioner {
       // Bridge prepares the exact encoded native frame hash before its durable attempt.
       if (this.stopping) throw new Error("Provisioner shutting down");
       dispatchEntered = true;
-      const attempt = this.getDaemon().dispatchOmp(owned, fence, command, request.brief);
+      const attempt = this.getDaemon().dispatchOmp(owned, fence, command, assignmentText(request));
       submitted = true;
       record({ status: "submitted", taskId: request.taskId, commandId: command.id, attempt, paneId: owned.paneId, terminalId: owned.terminalId });
       return j.snapshot(aggregate)!.state;
