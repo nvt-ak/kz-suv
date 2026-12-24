@@ -30,6 +30,22 @@ const available = (key) =>
 const detail = (key) =>
   Array.isArray(snapshot?.details?.[key]) ? snapshot.details[key] : [];
 const badge = (label) => `<span class="chip">${text(label)}</span>`;
+function tokenBreakdown(counters) {
+  const entries = Object.entries(counters || {}).filter(
+    ([, value]) => typeof value === "number" && Number.isFinite(value) && value > 0,
+  );
+  const volume = entries.reduce((sum, [, value]) => sum + value, 0);
+  if (volume <= 0) return "";
+  let offset = 0;
+  const segments = entries.map(([key, value], index) => {
+    const width = (value / volume) * 1000;
+    const segment = `<rect class="token-segment token-segment-${index % 5}" x="${offset}" y="0" width="${width}" height="12"><title>${text(key)}: ${text(value)}</title></rect>`;
+    offset += width;
+    return segment;
+  }).join("");
+  const summary = entries.map(([key, value]) => `${text(key)} ${text(value)}`).join(", ");
+  return `<div class="token-volume"><span class="label">Token volume breakdown (${text(volume.toLocaleString("en-US"))} observed)</span><svg class="token-bar" viewBox="0 0 1000 12" preserveAspectRatio="none" role="img" aria-label="Token volume proportions: ${summary}">${segments}</svg><p class="note">Observed counters only; unknown values are excluded. Totals are not exact invoices.</p></div>`;
+}
 function renderOverview() {
   const tasks = available("tasks"), rooms = available("rooms");
   const blocked = tasks.filter((task) => task.state === "blocked");
@@ -50,16 +66,6 @@ function renderOverview() {
     const tag = target ? "button" : "article";
     return `<${tag} class="card kpi"${target ? ` type="button" data-open-view="${target}"` : ""}><span class="label">${label}</span><strong class="metric">${value}</strong><span class="hint">${hint}</span></${tag}>`;
   };
-  const tokenEntries = Object.entries(total?.counters || {}).filter(([, value]) =>
-    typeof value === "number" && Number.isFinite(value) && value > 0);
-  const tokenVolume = tokenEntries.reduce((sum, [, value]) => sum + value, 0);
-  let tokenOffset = 0;
-  const tokenBar = tokenVolume > 0 ? `<div class="token-volume"><span class="label">Token volume breakdown (${text(tokenVolume.toLocaleString("en-US"))} observed)</span><svg class="token-bar" viewBox="0 0 1000 12" preserveAspectRatio="none" role="img" aria-label="Token volume proportions: ${tokenEntries.map(([key, value]) => `${text(key)} ${text(value)}`).join(", ")}">${tokenEntries.map(([key, value], index) => {
-    const width = value / tokenVolume * 1000;
-    const segment = `<rect class="token-segment token-segment-${index % 5}" x="${tokenOffset}" y="0" width="${width}" height="12"><title>${text(key)}: ${text(value)}</title></rect>`;
-    tokenOffset += width;
-    return segment;
-  }).join("")}</svg><p class="note">Observed counters only; unknown values are excluded. Totals are not exact invoices.</p></div>` : "";
   const cell = (label, value) => `<div class="status-cell"><span>${label}</span><span class="${tone(value)}">${text(value)}</span></div>`;
   const signals = [
     ["Herdr", observations.length ? observations.every((source) => source.state === "healthy") ? "healthy" : observations[0].state : "unavailable"],
@@ -76,7 +82,7 @@ function renderOverview() {
   }).join("") : `<article class="card observation">${heading("Herdr · read-only observation", pill("unavailable"))}<div class="inset-empty">No read-only Core source configured.</div><p class="note">Inventory is unavailable, not proof of absence.</p></article>`;
   const money = (label, amounts) => `<div class="cost-item"><span class="label">${label}</span>${Object.entries(amounts || {}).map(([currency, value]) => `<strong>${text(value)} <small>${text(currency)} micros</small></strong>`).join("") || `<strong class="unknown">unknown</strong>`}</div>`;
   const usagePanel = `<article class="card usage-card">${heading("Usage / cost", pill(hasUsage ? "partial" : "unavailable"))}${hasUsage ? `
-    ${tokenBar}<div class="token-grid">${Object.entries(total.counters || {}).map(([key, value]) => `<div class="token-cell"><span>${text(key)}</span><strong>${text(value)}</strong></div>`).join("")}</div>
+    ${tokenBreakdown(total.counters)}<div class="token-grid">${Object.entries(total.counters || {}).map(([key, value]) => `<div class="token-cell"><span>${text(key)}</span><strong>${text(value)}</strong></div>`).join("")}</div>
     <div class="cost-grid">${money("Billed cost", total.billed)}${money("Estimated cost", total.estimate)}</div>
     <p class="note">${text(usage.sourceRecords)} retained source records · coverage ${text(total.coverage)}. OMP per-message samples are ingested when available; other providers and resumed-session dedup remain unverified. Totals are not exact invoices.</p>
     ${row("Unallocated samples", usage.shared?.samples ?? "unknown")}` : `<div class="inset-empty">No normalized provider observations. Legacy source records, if any, are not projected as zero usage.</div>`}
@@ -175,7 +181,6 @@ const unique = (rows, key) => [...new Set(rows.map((r) => r[key]).filter(Boolean
 function renderUsage() {
   const samples = snapshot.accountability?.usageSamples || [];
   const keys = ["task", "execution", "provider", "model"];
-  const controls = keys.map((key) => pick(`filter-${key}`, unique(samples, key))).join(" ");
   const filtered = samples.filter((r) => keys.every((key) => !filters[`filter-${key}`] || r[key] === filters[`filter-${key}`]));
   const tasks = Object.entries(snapshot.accountability?.tasks || {}).filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
   const usage = snapshot.usage;
@@ -191,10 +196,23 @@ function renderUsage() {
     },
     { billed: {}, estimate: {} },
   );
+  const controls = keys.map((key) => `<div class="usage-filter">${pick(`filter-${key}`, unique(samples, key))}</div>`).join("");
+  const costItem = (kind, currency, micros) => `<div class="cost-item"><span class="label">${kind} · ${text(currency)}</span><strong>${text(micros)} micros</strong></div>`;
+  const costItems = [
+    ...Object.entries(totals?.billed || {}).map(([currency, micros]) => costItem("Billed", currency, micros)),
+    ...Object.entries(totals?.estimate || {}).map(([currency, micros]) => costItem("Estimate", currency, micros)),
+  ];
+  const aggregate = totals?.samples
+    ? `${row("Samples", totals.samples, `coverage ${totals.coverage}`)}${tokenBreakdown(totals.counters)}<div class="token-grid">${Object.entries(totals.counters).map(([key, value]) => `<div class="token-cell"><span>${text(key)}</span><strong>${text(value)}</strong></div>`).join("")}</div>${costItems.length ? `<div class="cost-grid">${costItems.join("")}</div>` : `<div class="inset-empty">No billed or estimated cost retained in this aggregate. Absent cost is not zero cost.</div>`}${row("Shared / unallocated samples", usage.shared?.samples ?? "unknown")}<div class="usage-gaps"><span class="label">Gaps</span>${totals.gaps.map((gap) => badge(gap)).join("") || badge("completeness unknown")}</div>`
+    : empty("Usage unavailable: no retained source sample; not zero.");
   const filteredPanel = filterActive
-    ? `<article class="card wide"><h2>Filtered selection · ${filtered.length} of ${samples.length} samples</h2><p class="muted">Token counters are not exposed per sample; only per-sample cost can be summed here.</p>${Object.entries(filteredCost.billed).map(([k, v]) => row(`Billed ${k}`, `${v} micros`)).join("") || ""}${Object.entries(filteredCost.estimate).map(([k, v]) => row(`Estimate ${k}`, `${v} micros`)).join("") || ""}${Object.keys(filteredCost.billed).length || Object.keys(filteredCost.estimate).length ? "" : empty("No costed sample in this selection.")}</article>`
+    ? `<article class="card wide"><h2>Filtered selection · ${filtered.length} of ${samples.length} samples</h2><p class="muted">Token counters are not exposed per sample; only per-sample cost can be summed here.</p>${Object.entries(filteredCost.billed).map(([k, v]) => row(`Billed ${k}`, `${v} micros`)).join("")}${Object.entries(filteredCost.estimate).map(([k, v]) => row(`Estimate ${k}`, `${v} micros`)).join("")}${Object.keys(filteredCost.billed).length || Object.keys(filteredCost.estimate).length ? "" : empty("No costed sample in this selection.")}</article>`
     : "";
-  return `<p class="muted">Retained records only · provider ingestion and complete source coverage not established. Null tokens differ from zero. Billed amounts and estimates are separate; neither implies invoice completeness.</p><div class="card">${controls}</div><div class="grid"><article class="card wide"><h2>Aggregate usage &amp; cost · all retained samples, filters below do not apply</h2>${totals?.samples ? `${row("Samples", totals.samples, totals.coverage)}${Object.entries(totals.counters).map(([k, v]) => row(k, v)).join("")}${Object.entries(totals.billed).map(([k,v]) => row(`Billed ${k}`, `${v} micros`)).join("")}${Object.entries(totals.estimate).map(([k,v]) => row(`Estimate ${k}`, `${v} micros`)).join("")}${row("Shared / unallocated", usage.shared?.samples ?? "unknown")}${row("Gaps", totals.gaps.join(", ") || "completeness unknown")}` : empty("Usage unavailable: no retained source sample; not zero.")}</article>${filteredPanel}<article class="card"><h2>Time &amp; health</h2>${tasks.map(([id, a]) => `<h3>${text(id)}</h3>${row("Elapsed", a.time.wallElapsedMs == null ? "unknown" : `${a.time.wallElapsedMs} ms`, a.time.coverage.join(", ") || "coverage unknown")}${row("Technical acceptance", a.time.timeToTechnicalAcceptMs == null ? "unknown" : `${a.time.timeToTechnicalAcceptMs} ms`)}${row("Human acceptance", a.time.timeToHumanAcceptMs == null ? "unknown" : `${a.time.timeToHumanAcceptMs} ms`)}${Object.entries(a.time.dimensionsMs).map(([k,v]) => row(k, v == null ? "unknown" : `${v} ms`)).join("")}${Object.entries(a.time.health).map(([k,v]) => row(k, v ? JSON.stringify(v.value) : "unknown", v ? `${v.source} · ${v.observedAt} · ${v.evidence}` : "no evidence")).join("")}`).join("") || empty("No selected task projection.")}</article></div><h2 class="section-title">Source samples · ${filtered.length} shown</h2><p class="muted">A sample with no cost has unknown model; no inference from provider or session. Projection capped: ${text(JSON.stringify(snapshot.accountability?.limits || {}))}</p>${table(["Task / execution", "Provider / session", "Model / cost", "Evidence / coverage"], filtered.map((r) => `<tr><td>${text(r.task)} / ${text(r.execution)}</td><td>${text(r.provider)} / ${text(r.nativeSession)}</td><td>${text(r.model)} / ${r.cost ? `${text(r.cost.kind)} ${text(r.cost.amountMicros)} ${text(r.cost.currency)} micros` : "unknown"}</td><td>${text(r.evidence)} · ${text(r.at)} · ${text(r.coverage)}</td></tr>`))}`;
+  const timeHealth = tasks.map(([id, a]) => `<section class="usage-entity"><h3>${text(id)}</h3>${row("Elapsed", a.time.wallElapsedMs == null ? "unknown" : `${a.time.wallElapsedMs} ms`, a.time.coverage.join(", ") || "coverage unknown")}${row("Technical acceptance", a.time.timeToTechnicalAcceptMs == null ? "unknown" : `${a.time.timeToTechnicalAcceptMs} ms`)}${row("Human acceptance", a.time.timeToHumanAcceptMs == null ? "unknown" : `${a.time.timeToHumanAcceptMs} ms`)}${Object.entries(a.time.dimensionsMs).map(([k, v]) => row(k, v == null ? "unknown" : `${v} ms`)).join("")}${Object.entries(a.time.health).map(([k, v]) => row(k, v ? JSON.stringify(v.value) : "unknown", v ? `${v.source} · ${v.observedAt} · ${v.evidence}` : "no evidence")).join("")}</section>`).join("") || empty("No selected task projection.");
+  const scope = filters["filter-task"] ? "Selected task" : "All projected tasks";
+  return `<div class="card usage-controls"><p class="usage-caveat">Retained records only · provider ingestion and complete source coverage not established. Null tokens differ from zero. Billed amounts and estimates are separate; neither implies invoice completeness.</p><div class="usage-filter-grid" role="group" aria-label="Usage filters">${controls}</div></div>
+  <div class="grid usage-grid"><article class="card wide usage-aggregate"><header class="panel-heading"><h2>Aggregate usage &amp; cost</h2><span class="label">All retained samples · filters do not apply</span></header>${aggregate}</article><article class="card usage-time"><header class="panel-heading"><h2 id="usage-time-title">Time &amp; health</h2><span class="label">${scope}</span></header><div class="usage-time-scroll" role="region" aria-labelledby="usage-time-title" tabindex="0">${timeHealth}</div></article>${filteredPanel}</div>
+  <section class="usage-samples" aria-labelledby="usage-samples-title"><h2 id="usage-samples-title" class="section-title">Source samples · ${filtered.length} shown</h2><p class="note">A sample with no cost has unknown model; no inference from provider or session. Projection capped: ${text(JSON.stringify(snapshot.accountability?.limits || {}))}</p>${table(["Task / execution", "Provider / session", "Model / cost", "Evidence / coverage"], filtered.map((r) => `<tr><td>${text(r.task)} / ${text(r.execution)}</td><td>${text(r.provider)} / ${text(r.nativeSession)}</td><td>${text(r.model)} / ${r.cost ? `${text(r.cost.kind)} ${text(r.cost.amountMicros)} ${text(r.cost.currency)} micros` : "unknown"}</td><td>${text(r.evidence)} · ${text(r.at)} · ${text(r.coverage)}</td></tr>`))}</section>`;
 }
 function renderQuality() {
   const tasks = Object.entries(snapshot.accountability?.tasks || {});
@@ -284,7 +302,15 @@ async function refresh() {
     if (!response.ok) throw Error("Snapshot unavailable");
     snapshot = await response.json();
     $("connection").textContent = "Connected · freshness unknown";
+    const health = view === "usage" ? document.querySelector(".usage-time-scroll") : null;
+    const scrollTop = health?.scrollTop;
+    const focused = health && document.activeElement === health;
     render();
+    if (health) {
+      const updatedHealth = document.querySelector(".usage-time-scroll");
+      if (focused) updatedHealth.focus({ preventScroll: true });
+      updatedHealth.scrollTop = scrollTop;
+    }
   } catch {
     $("connection").textContent = "Disconnected · snapshot stale";
     $("freshness").textContent = "Freshness stale / unknown";

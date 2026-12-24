@@ -388,6 +388,7 @@ footer {
   display: block;
   margin-top: 4px;
   color: var(--muted);
+  overflow-wrap: anywhere;
 }
 
 .label {
@@ -837,6 +838,110 @@ button.kpi:hover {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
+}
+
+/* ---------- Usage & performance ---------- */
+
+.usage-controls {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.usage-caveat {
+  margin: 0;
+  max-width: 80ch;
+  color: var(--on-surface-variant);
+  line-height: 1.6;
+}
+
+.usage-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.usage-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.usage-filter select {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  color: var(--on-surface);
+  background: var(--surface-low);
+  border: 1px solid var(--outline-variant);
+  border-radius: 8px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+
+.usage-grid {
+  margin-bottom: 24px;
+  align-items: stretch;
+}
+
+.usage-aggregate,
+.usage-time {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.usage-time-scroll {
+  max-height: 28rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--outline-variant) var(--surface-low);
+}
+
+.usage-gaps {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.usage-gaps .label {
+  margin-right: 4px;
+}
+
+.usage-entity h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.usage-entity + .usage-entity {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--outline-variant);
+}
+
+.usage-samples td {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+@media (max-width: 1100px) {
+  .usage-filter-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .usage-filter-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Muted notes, empty insets and clickable panel actions. */

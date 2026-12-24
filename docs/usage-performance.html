@@ -1,0 +1,1458 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>kz-suv — Usage &amp; Performance</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <script id="tailwind-config">
+      /** @type {import('tailwindcss').Config} */
+      globalThis.tailwind = globalThis.tailwind || {};
+      globalThis.tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              primary: "#CCFF80",
+              "on-primary": "#213600",
+              "primary-container": "#A3E635",
+              "on-primary-container": "#416400",
+              secondary: "#AED278",
+              "on-secondary": "#213600",
+              "secondary-container": "#355102",
+              "on-secondary-container": "#A1C46B",
+              background: "#11150A",
+              "on-background": "#E0E4D2",
+              surface: "#11150A",
+              "surface-dim": "#0B1006",
+              "surface-bright": "#363B2E",
+              "surface-container-lowest": "#0B1006",
+              "surface-container-low": "#191D12",
+              "surface-container": "#1D2116",
+              "surface-container-high": "#272C1F",
+              "surface-container-highest": "#32362A",
+              "on-surface": "#E0E4D2",
+              "on-surface-variant": "#C2CAB0",
+              outline: "#8C947C",
+              "outline-variant": "#424936",
+              success: "#34D399",
+              "on-success": "#052E16",
+              "success-container": "#064E3B",
+              "on-success-container": "#A7F3D0",
+              warning: "#FBBF24",
+              "on-warning": "#451A03",
+              "warning-container": "#451A03",
+              "on-warning-container": "#FDE68A",
+              error: "#FFB4AB",
+              "on-error": "#690005",
+              "error-container": "#93000A",
+              "on-error-container": "#FFDAD6",
+            },
+            borderRadius: {
+              sm: "4px",
+              DEFAULT: "8px",
+              md: "12px",
+              lg: "16px",
+              full: "9999px",
+            },
+            spacing: {
+              "gutter-xs": "4px",
+              "gutter-sm": "8px",
+              "gutter-md": "12px",
+              "gutter-lg": "16px",
+              "gutter-xl": "24px",
+              section: "24px",
+              "page-margin": "24px",
+            },
+            fontFamily: {
+              display: ['"Space Grotesk"', "sans-serif"],
+              headline: ['"Space Grotesk"', "sans-serif"],
+              title: ['"Geist"', "sans-serif"],
+              body: ['"Geist"', "sans-serif"],
+              label: ['"Geist"', "sans-serif"],
+              metric: ['"Space Grotesk"', "sans-serif"],
+              mono: ['"Geist Mono"', "monospace"],
+            },
+            fontSize: {
+              "display-lg": [
+                "36px",
+                {
+                  lineHeight: "42px",
+                  letterSpacing: "-0.75px",
+                  fontWeight: "700",
+                },
+              ],
+              "display-lg-mobile": [
+                "28px",
+                {
+                  lineHeight: "34px",
+                  letterSpacing: "-0.5px",
+                  fontWeight: "700",
+                },
+              ],
+              "headline-lg": [
+                "24px",
+                {
+                  lineHeight: "30px",
+                  letterSpacing: "-0.25px",
+                  fontWeight: "700",
+                },
+              ],
+              "headline-md": [
+                "18px",
+                {
+                  lineHeight: "24px",
+                  letterSpacing: "-0.15px",
+                  fontWeight: "600",
+                },
+              ],
+              "title-md": [
+                "15px",
+                { lineHeight: "20px", letterSpacing: "0px", fontWeight: "600" },
+              ],
+              "body-md": [
+                "14px",
+                { lineHeight: "20px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+              "body-sm": [
+                "12px",
+                { lineHeight: "18px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+              "label-lg": [
+                "13px",
+                {
+                  lineHeight: "18px",
+                  letterSpacing: "0.1px",
+                  fontWeight: "500",
+                },
+              ],
+              "label-sm": [
+                "12px",
+                {
+                  lineHeight: "16px",
+                  letterSpacing: "0.5px",
+                  fontWeight: "500",
+                },
+              ],
+              "metric-lg": [
+                "32px",
+                {
+                  lineHeight: "36px",
+                  letterSpacing: "-0.5px",
+                  fontWeight: "700",
+                },
+              ],
+              "mono-md": [
+                "13px",
+                { lineHeight: "18px", letterSpacing: "0px", fontWeight: "500" },
+              ],
+              "mono-sm": [
+                "12px",
+                { lineHeight: "16px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+            },
+            transitionDuration: {
+              "state-change": "120ms",
+              "panel-enter": "180ms",
+            },
+            transitionDelay: {
+              "state-change": "0ms",
+              "panel-enter": "0ms",
+            },
+            transitionTimingFunction: {
+              "state-change": "ease-out",
+              "panel-enter": "cubic-bezier(0.2, 0, 0, 1)",
+            },
+          },
+        },
+      };
+      if (typeof module !== "undefined")
+        module.exports = globalThis.tailwind.config;
+    </script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block"
+      rel="stylesheet"
+    />
+    <style>
+      .material-symbols-outlined,
+      .material-symbols-rounded,
+      .material-symbols-sharp,
+      .material-icons {
+        display: inline-block;
+        width: 1em;
+        height: 1em;
+        line-height: 1 !important;
+        box-sizing: content-box;
+        overflow: hidden;
+        white-space: nowrap;
+        direction: ltr;
+        vertical-align: middle;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body
+    class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary"
+  >
+    <div
+      class="min-h-[1024px] flex flex-col justify-between max-w-7xl mx-auto px-page-margin py-gutter-lg gap-gutter-lg"
+      data-stitch-vh="min-h-[1024px]===min-h-screen"
+    >
+      <!-- Top Command Header & Navigation Shell (matches Overview & Task Detail) -->
+      <header class="flex flex-col gap-gutter-lg">
+        <!-- Row 1: Brand + Connection Status + Primary Disconnect Action -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div
+              class="w-9 h-9 rounded bg-primary-container text-on-primary flex items-center justify-center font-headline text-title-md tracking-tight"
+              aria-hidden="true"
+            >
+              <span data-design-text-token="title-md">KZ</span>
+            </div>
+            <div class="flex flex-col">
+              <div class="flex items-center gap-gutter-sm">
+                <span
+                  class="font-headline text-title-md text-on-surface"
+                  data-design-text-token="title-md"
+                  >kz-suv</span
+                >
+                <span class="text-outline-variant" aria-hidden="true">/</span>
+                <span
+                  class="font-mono text-label-sm uppercase text-on-surface-variant"
+                  data-design-text-token="label-sm"
+                  >LOCAL OPERATIONS / M8</span
+                >
+              </div>
+              <span
+                class="font-mono text-mono-sm text-outline"
+                data-design-text-token="mono-sm"
+                >READ-ONLY OPERATIONS CONSOLE</span
+              >
+            </div>
+          </div>
+
+          <div class="flex items-center gap-gutter-md">
+            <!-- COMPONENT: badge-warning -->
+            <span
+              data-component-id="badge-warning"
+              data-component-type="badge"
+              data-component-variant="warning"
+              role="status"
+              class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-mono text-label-sm"
+            >
+              <span
+                data-component-id="badge-dot"
+                data-component-type="badge"
+                data-component-variant="dot"
+                aria-hidden="true"
+                class="inline-block w-2 h-2 rounded-full bg-primary-container"
+              ></span>
+              <span data-design-text-token="label-sm"
+                >Connected · freshness unknown</span
+              >
+            </span>
+
+            <!-- COMPONENT: button-with-icon -->
+            <button
+              data-component-id="button-with-icon"
+              data-component-type="button"
+              data-component-variant="with-icon"
+              type="button"
+              class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-surface-container border border-outline-variant text-on-surface font-label text-label-lg hover:bg-surface-container-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+            >
+              <span
+                class="material-symbols-outlined text-title-md text-on-surface-variant"
+                aria-hidden="true"
+                >power_settings_new</span
+              >
+              <span data-design-text-token="label-lg">Disconnect</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 2: Page Title + Observed State Epistemic Principle + Telemetry Pills -->
+        <div
+          class="flex flex-col lg:flex-row lg:items-end justify-between gap-gutter-md pb-gutter-sm"
+        >
+          <div class="flex flex-col gap-gutter-xs">
+            <h1
+              class="font-display text-display-lg text-on-surface text-balance"
+              data-design-text-token="display-lg"
+            >
+              Mission control<span class="text-primary-container">.</span>
+            </h1>
+            <p
+              class="font-body text-body-md text-on-surface-variant text-pretty"
+              data-design-text-token="body-md"
+            >
+              Observed state, not assumed authority. Missing evidence stays
+              visible.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <!-- COMPONENT: badge-status -->
+            <span
+              data-component-id="badge-status"
+              data-component-type="badge"
+              data-component-variant="status"
+              role="status"
+              class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-on-surface font-mono text-label-sm tabular-nums"
+            >
+              <span
+                class="material-symbols-outlined text-body-sm text-primary-container"
+                aria-hidden="true"
+                >history</span
+              >
+              <span data-design-text-token="label-sm"
+                >Journal cursor 28379</span
+              >
+            </span>
+
+            <span
+              data-component-id="badge-warning-freshness"
+              data-component-type="badge"
+              data-component-variant="warning"
+              role="status"
+              class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-mono text-label-sm"
+            >
+              <span
+                class="w-1.5 h-1.5 rounded-full bg-warning"
+                aria-hidden="true"
+              ></span>
+              <span data-design-text-token="label-sm">Freshness unknown</span>
+            </span>
+
+            <span
+              data-component-id="badge-status-audit"
+              data-component-type="badge"
+              data-component-variant="status"
+              role="status"
+              class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-mono text-label-sm"
+            >
+              <span data-design-text-token="label-sm"
+                >Usage &amp; audit evidence-dependent</span
+              >
+            </span>
+          </div>
+        </div>
+
+        <!-- Row 3: Primary Navigation Tabs (Usage & performance active) -->
+        <nav aria-label="Mission control read models">
+          <!-- COMPONENT: tabs-horizontal -->
+          <div
+            data-component-id="tabs-horizontal"
+            data-component-type="tabs"
+            data-component-variant="horizontal"
+            class="w-full"
+          >
+            <div
+              role="tablist"
+              aria-label="Mission control views"
+              class="flex items-center gap-gutter-xl border-b border-outline-variant overflow-x-auto"
+            >
+              <button
+                role="tab"
+                id="tab-overview"
+                aria-selected="false"
+                aria-controls="panel-usage"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg">Overview</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-task-detail"
+                aria-selected="false"
+                aria-controls="panel-usage"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg">Task detail</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-usage"
+                aria-selected="true"
+                aria-controls="panel-usage"
+                tabindex="0"
+                class="pb-gutter-md border-b-2 border-primary-container text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg"
+                  >Usage &amp; performance</span
+                >
+              </button>
+              <button
+                role="tab"
+                id="tab-quality"
+                aria-selected="false"
+                aria-controls="panel-usage"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg"
+                  >Quality &amp; audit</span
+                >
+              </button>
+              <button
+                role="tab"
+                id="tab-topology"
+                aria-selected="false"
+                aria-controls="panel-usage"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg">Live topology</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-decisions"
+                aria-selected="false"
+                aria-controls="panel-usage"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg"
+                  >Decisions &amp; approvals</span
+                >
+              </button>
+            </div>
+          </div>
+        </nav>
+      </header>
+
+      <!-- Main Usage & Performance Bento Workspace -->
+      <main
+        id="panel-usage"
+        role="tabpanel"
+        aria-labelledby="tab-usage"
+        class="flex-1 flex flex-col gap-gutter-lg"
+      >
+        <!-- Epistemic Caveat + 4-Column Filter Bar -->
+        <section
+          class="bg-surface-container-low border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md"
+        >
+          <div class="flex items-start gap-gutter-sm">
+            <span
+              class="material-symbols-outlined text-title-md text-warning shrink-0"
+              aria-hidden="true"
+              >info</span
+            >
+            <p
+              class="font-body text-body-sm text-on-surface-variant text-pretty"
+              data-design-text-token="body-sm"
+            >
+              Retained records only · provider ingestion and complete source
+              coverage not established. Null tokens differ from zero. Billed
+              amounts and estimates are separate; neither implies invoice
+              completeness.
+            </p>
+          </div>
+
+          <div
+            class="grid grid-cols-2 lg:grid-cols-4 gap-gutter-md pt-gutter-sm border-t border-outline-variant"
+          >
+            <div class="flex flex-col gap-gutter-xs">
+              <label
+                for="filter-task"
+                class="font-mono text-label-sm uppercase text-on-surface-variant"
+                data-design-text-token="label-sm"
+                >TASK</label
+              >
+              <select
+                id="filter-task"
+                class="w-full bg-surface-container border border-outline-variant rounded px-gutter-md py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-primary-container focus:ring-0"
+              >
+                <option value="all" selected>All</option>
+                <option value="KZ-LIVE-AUDIT-20261223">
+                  KZ-LIVE-AUDIT-20261223
+                </option>
+              </select>
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <label
+                for="filter-execution"
+                class="font-mono text-label-sm uppercase text-on-surface-variant"
+                data-design-text-token="label-sm"
+                >EXECUTION</label
+              >
+              <select
+                id="filter-execution"
+                class="w-full bg-surface-container border border-outline-variant rounded px-gutter-md py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-primary-container focus:ring-0"
+              >
+                <option value="all" selected>All</option>
+              </select>
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <label
+                for="filter-provider"
+                class="font-mono text-label-sm uppercase text-on-surface-variant"
+                data-design-text-token="label-sm"
+                >PROVIDER</label
+              >
+              <select
+                id="filter-provider"
+                class="w-full bg-surface-container border border-outline-variant rounded px-gutter-md py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-primary-container focus:ring-0"
+              >
+                <option value="all" selected>All</option>
+                <option value="omp">omp</option>
+              </select>
+            </div>
+            <div class="flex flex-col gap-gutter-xs">
+              <label
+                for="filter-model"
+                class="font-mono text-label-sm uppercase text-on-surface-variant"
+                data-design-text-token="label-sm"
+                >MODEL</label
+              >
+              <select
+                id="filter-model"
+                class="w-full bg-surface-container border border-outline-variant rounded px-gutter-md py-gutter-xs font-mono text-mono-sm text-on-surface focus:border-primary-container focus:ring-0"
+              >
+                <option value="all" selected>All</option>
+              </select>
+            </div>
+          </div>
+        </section>
+
+        <!-- Row 1 (12 cols): Aggregate Usage & Cost (6 cols) + Time & Health (6 cols) -->
+        <div
+          class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch"
+        >
+          <!-- Left (6 cols): Aggregate Usage & Cost -->
+          <section class="lg:col-span-6 flex flex-col">
+            <!-- COMPONENT: card-elevated -->
+            <article
+              data-component-id="card-elevated-aggregate"
+              data-component-type="card"
+              data-component-variant="elevated"
+              class="h-full bg-surface-container-low border border-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md"
+            >
+              <header
+                class="flex flex-wrap items-center justify-between gap-gutter-sm"
+              >
+                <div class="flex items-center gap-gutter-sm">
+                  <span
+                    class="material-symbols-outlined text-title-md text-primary-container"
+                    aria-hidden="true"
+                    >monitoring</span
+                  >
+                  <h2
+                    class="font-title text-title-md text-on-surface"
+                    data-design-text-token="title-md"
+                  >
+                    Aggregate usage &amp; cost
+                  </h2>
+                </div>
+                <span
+                  class="font-mono text-label-sm text-outline"
+                  data-design-text-token="label-sm"
+                  >all retained samples · filters do not apply</span
+                >
+              </header>
+
+              <!-- Top Sample & Allocation Summary -->
+              <div class="grid grid-cols-2 gap-gutter-md">
+                <div
+                  class="rounded bg-surface-container border border-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm"
+                >
+                  <div class="flex flex-col">
+                    <span
+                      class="font-body text-body-sm text-on-surface-variant"
+                      data-design-text-token="body-sm"
+                      >Samples</span
+                    >
+                    <span
+                      class="font-mono text-mono-sm text-warning"
+                      data-design-text-token="mono-sm"
+                      >coverage unknown</span
+                    >
+                  </div>
+                  <span
+                    class="font-metric text-metric-lg text-on-surface tabular-nums"
+                    data-design-text-token="metric-lg"
+                    >7</span
+                  >
+                </div>
+                <div
+                  class="rounded bg-surface-container border border-outline-variant p-gutter-md flex items-center justify-between gap-gutter-sm"
+                >
+                  <div class="flex flex-col">
+                    <span
+                      class="font-body text-body-sm text-on-surface-variant"
+                      data-design-text-token="body-sm"
+                      >Shared / unallocated</span
+                    >
+                    <span
+                      class="font-mono text-mono-sm text-outline"
+                      data-design-text-token="mono-sm"
+                      >not split equally</span
+                    >
+                  </div>
+                  <span
+                    class="font-metric text-metric-lg text-warning tabular-nums"
+                    data-design-text-token="metric-lg"
+                    >7</span
+                  >
+                </div>
+              </div>
+
+              <!-- Visual Token Distribution Bar -->
+              <div class="flex flex-col gap-gutter-sm">
+                <div class="flex items-baseline justify-between gap-gutter-md">
+                  <span
+                    class="font-mono text-label-sm uppercase text-on-surface-variant"
+                    data-design-text-token="label-sm"
+                    >TOKEN VOLUME (109,817 OBSERVED)</span
+                  >
+                  <span
+                    class="font-mono text-mono-sm text-outline tabular-nums"
+                    data-design-text-token="mono-sm"
+                    >72.2% cacheRead · 26.9% input</span
+                  >
+                </div>
+                <div
+                  class="w-full h-3 rounded-full bg-surface-container-highest overflow-hidden flex gap-gutter-xs p-0.5"
+                  aria-label="Token volume proportions"
+                >
+                  <div
+                    class="h-full rounded-full bg-primary-container"
+                    style="width: 72.2%"
+                    title="cacheRead: 79,278"
+                  ></div>
+                  <div
+                    class="h-full rounded-full bg-secondary"
+                    style="width: 26.9%"
+                    title="input: 29,575"
+                  ></div>
+                  <div
+                    class="h-full rounded-full bg-success"
+                    style="width: 0.9%"
+                    title="output: 964"
+                  ></div>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-5 gap-gutter-sm">
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <div class="flex items-center gap-gutter-xs">
+                      <span
+                        class="w-2 h-2 rounded-full bg-primary-container"
+                        aria-hidden="true"
+                      ></span>
+                      <span
+                        class="font-mono text-mono-sm text-on-surface-variant"
+                        data-design-text-token="mono-sm"
+                        >cacheRead</span
+                      >
+                    </div>
+                    <span
+                      class="font-mono text-mono-md text-on-surface tabular-nums"
+                      data-design-text-token="mono-md"
+                      >79,278</span
+                    >
+                  </div>
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <div class="flex items-center gap-gutter-xs">
+                      <span
+                        class="w-2 h-2 rounded-full bg-secondary"
+                        aria-hidden="true"
+                      ></span>
+                      <span
+                        class="font-mono text-mono-sm text-on-surface-variant"
+                        data-design-text-token="mono-sm"
+                        >input</span
+                      >
+                    </div>
+                    <span
+                      class="font-mono text-mono-md text-on-surface tabular-nums"
+                      data-design-text-token="mono-md"
+                      >29,575</span
+                    >
+                  </div>
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <div class="flex items-center gap-gutter-xs">
+                      <span
+                        class="w-2 h-2 rounded-full bg-success"
+                        aria-hidden="true"
+                      ></span>
+                      <span
+                        class="font-mono text-mono-sm text-on-surface-variant"
+                        data-design-text-token="mono-sm"
+                        >output</span
+                      >
+                    </div>
+                    <span
+                      class="font-mono text-mono-md text-on-surface tabular-nums"
+                      data-design-text-token="mono-md"
+                      >964</span
+                    >
+                  </div>
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <span
+                      class="font-mono text-mono-sm text-outline"
+                      data-design-text-token="mono-sm"
+                      >cacheWrite</span
+                    >
+                    <span
+                      class="font-mono text-mono-md text-on-surface-variant tabular-nums"
+                      data-design-text-token="mono-md"
+                      >0</span
+                    >
+                  </div>
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <span
+                      class="font-mono text-mono-sm text-outline"
+                      data-design-text-token="mono-sm"
+                      >reasoning</span
+                    >
+                    <span
+                      class="font-mono text-mono-md text-warning"
+                      data-design-text-token="mono-md"
+                      >unknown</span
+                    >
+                  </div>
+                </div>
+              </div>
+
+              <!-- Gaps Chips -->
+              <div
+                class="flex flex-wrap items-center gap-gutter-xs pt-gutter-sm border-t border-outline-variant"
+              >
+                <span
+                  class="font-mono text-label-sm text-outline mr-gutter-xs"
+                  data-design-text-token="label-sm"
+                  >Gaps:</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-on-surface-variant"
+                  data-design-text-token="mono-sm"
+                  >missing:cost</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-on-surface-variant"
+                  data-design-text-token="mono-sm"
+                  >missing:reasoning</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-on-surface-variant"
+                  data-design-text-token="mono-sm"
+                  >omp:native-message-id-unverified</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-on-surface-variant"
+                  data-design-text-token="mono-sm"
+                  >omp:resume-dedup-unverified</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-on-surface-variant"
+                  data-design-text-token="mono-sm"
+                  >source:partial</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-on-surface-variant"
+                  data-design-text-token="mono-sm"
+                  >unallocated</span
+                >
+              </div>
+            </article>
+          </section>
+
+          <!-- Right (6 cols): Time & Health (Interactive Entity Switcher replacing 80 stacked rows) -->
+          <section class="lg:col-span-6 flex flex-col">
+            <article
+              data-component-id="card-elevated-time-health"
+              data-component-type="card"
+              data-component-variant="elevated"
+              class="h-full bg-surface-container-low border border-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md"
+            >
+              <header class="flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <span
+                    class="material-symbols-outlined text-title-md text-warning"
+                    aria-hidden="true"
+                    >timer</span
+                  >
+                  <h2
+                    class="font-title text-title-md text-on-surface"
+                    data-design-text-token="title-md"
+                  >
+                    Time &amp; health
+                  </h2>
+                </div>
+                <span
+                  class="font-mono text-label-sm text-on-surface-variant tabular-nums"
+                  data-design-text-token="label-sm"
+                  >4 tracked entities</span
+                >
+              </header>
+
+              <!-- Entity Selector Pills (prevents horizontal overflow & 2361px scroll) -->
+              <div
+                class="flex flex-wrap items-center gap-gutter-xs"
+                role="group"
+                aria-label="Tracked time and health entities"
+              >
+                <button
+                  type="button"
+                  data-entity-btn="kz-task"
+                  class="px-gutter-sm py-gutter-xs rounded bg-primary-container text-on-primary font-mono text-mono-sm transition-colors duration-state-change ease-state-change"
+                >
+                  <span data-design-text-token="mono-sm"
+                    >KZ-LIVE-AUDIT-20261223</span
+                  >
+                </button>
+                <button
+                  type="button"
+                  data-entity-btn="omp-1"
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-container border border-outline-variant text-on-surface-variant hover:text-on-surface font-mono text-mono-sm transition-colors duration-state-change ease-state-change"
+                >
+                  <span data-design-text-token="mono-sm"
+                    >omp:27879d60…ecbe</span
+                  >
+                </button>
+                <button
+                  type="button"
+                  data-entity-btn="omp-2"
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-container border border-outline-variant text-on-surface-variant hover:text-on-surface font-mono text-mono-sm transition-colors duration-state-change ease-state-change"
+                >
+                  <span data-design-text-token="mono-sm"
+                    >omp:33152405…eaf2</span
+                  >
+                </button>
+                <button
+                  type="button"
+                  data-entity-btn="omp-3"
+                  class="px-gutter-sm py-gutter-xs rounded bg-surface-container border border-outline-variant text-on-surface-variant hover:text-on-surface font-mono text-mono-sm transition-colors duration-state-change ease-state-change"
+                >
+                  <span data-design-text-token="mono-sm"
+                    >omp:e138795b…da42</span
+                  >
+                </button>
+              </div>
+
+              <!-- Selected Entity Details -->
+              <div class="flex flex-col gap-gutter-md">
+                <!-- Top Acceptance & Progress Summary -->
+                <div class="grid grid-cols-3 gap-gutter-sm">
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <span
+                      class="font-mono text-mono-sm text-outline"
+                      data-design-text-token="mono-sm"
+                      >Elapsed</span
+                    >
+                    <span
+                      id="entity-elapsed"
+                      class="font-mono text-mono-md text-warning"
+                      data-design-text-token="mono-md"
+                      >unknown</span
+                    >
+                  </div>
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <span
+                      class="font-mono text-mono-sm text-outline"
+                      data-design-text-token="mono-sm"
+                      >Tech accept</span
+                    >
+                    <span
+                      class="font-mono text-mono-md text-warning"
+                      data-design-text-token="mono-md"
+                      >unknown</span
+                    >
+                  </div>
+                  <div
+                    class="rounded bg-surface-container border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                  >
+                    <span
+                      class="font-mono text-mono-sm text-outline"
+                      data-design-text-token="mono-sm"
+                      >Human accept</span
+                    >
+                    <span
+                      class="font-mono text-mono-md text-warning"
+                      data-design-text-token="mono-md"
+                      >unknown</span
+                    >
+                  </div>
+                </div>
+
+                <!-- Progress & Gates -->
+                <div
+                  class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+                >
+                  <div
+                    class="flex flex-wrap items-center justify-between gap-gutter-sm"
+                  >
+                    <span
+                      id="entity-progress-title"
+                      class="font-body text-body-md text-on-surface"
+                      data-design-text-token="body-md"
+                      >Progress · registered</span
+                    >
+                    <span
+                      id="entity-progress-time"
+                      class="font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                      data-design-text-token="mono-sm"
+                      >2026-12-23T03:38:10.109Z</span
+                    >
+                  </div>
+                  <p
+                    id="entity-progress-desc"
+                    class="font-body text-body-sm text-on-surface-variant"
+                    data-design-text-token="body-sm"
+                  >
+                    task_provision · Authenticated provision request
+                  </p>
+                  <div
+                    id="entity-gates"
+                    class="flex flex-wrap items-center gap-gutter-xs pt-gutter-xs border-t border-outline-variant"
+                  >
+                    <span
+                      class="font-mono text-label-sm text-outline mr-gutter-xs"
+                      data-design-text-token="label-sm"
+                      >Gates:</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-warning-container text-on-warning-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >local_acceptance_pending</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-warning-container text-on-warning-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >human_acceptance_pending</span
+                    >
+                  </div>
+                </div>
+
+                <!-- Compact 4-Column Missing Evidence Matrix -->
+                <div class="flex flex-col gap-gutter-xs">
+                  <span
+                    class="font-mono text-label-sm uppercase text-on-surface-variant"
+                    data-design-text-token="label-sm"
+                    >Timing &amp; blocker signals (all unknown / no
+                    evidence)</span
+                  >
+                  <div class="grid grid-cols-3 sm:grid-cols-4 gap-gutter-xs">
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >execution</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >review</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >rework</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >blocked</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >approval_wait</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >disconnected</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >effort</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >blockers</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >deadline</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >ownership</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >uncertain_cmds</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-surface-dim border border-outline-variant font-mono text-mono-sm text-outline truncate"
+                      data-design-text-token="mono-sm"
+                      >12 missing</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </article>
+          </section>
+        </div>
+
+        <!-- Row 2 (12 cols): Source Samples Table (7 shown) -->
+        <section>
+          <article
+            data-component-id="card-elevated-samples"
+            data-component-type="card"
+            data-component-variant="elevated"
+            class="bg-surface-container-low border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md"
+          >
+            <header
+              class="flex flex-wrap items-center justify-between gap-gutter-sm"
+            >
+              <div class="flex flex-col gap-gutter-xs">
+                <div class="flex items-center gap-gutter-sm">
+                  <span
+                    class="material-symbols-outlined text-title-md text-primary-container"
+                    aria-hidden="true"
+                    >dataset</span
+                  >
+                  <h2
+                    class="font-title text-title-md text-on-surface"
+                    data-design-text-token="title-md"
+                  >
+                    Source samples · 7 shown
+                  </h2>
+                </div>
+                <p
+                  class="font-body text-body-sm text-on-surface-variant"
+                  data-design-text-token="body-sm"
+                >
+                  A sample with no cost has unknown model, no inference from
+                  provider or session. Projection capped: tasks:false,
+                  audits:false, usageSamples:false
+                </p>
+              </div>
+            </header>
+
+            <!-- COMPONENT: table-standard -->
+            <div
+              data-component-id="table-standard"
+              data-component-type="table"
+              data-component-variant="standard"
+              class="w-full overflow-x-auto"
+            >
+              <table class="w-full border-collapse text-left">
+                <thead>
+                  <tr class="border-b border-outline-variant">
+                    <th
+                      scope="col"
+                      class="py-gutter-sm pr-gutter-lg font-mono text-label-sm uppercase text-on-surface-variant"
+                    >
+                      <span data-design-text-token="label-sm"
+                        >TASK / EXECUTION</span
+                      >
+                    </th>
+                    <th
+                      scope="col"
+                      class="py-gutter-sm pr-gutter-lg font-mono text-label-sm uppercase text-on-surface-variant"
+                    >
+                      <span data-design-text-token="label-sm"
+                        >PROVIDER / SESSION</span
+                      >
+                    </th>
+                    <th
+                      scope="col"
+                      class="py-gutter-sm pr-gutter-lg font-mono text-label-sm uppercase text-on-surface-variant"
+                    >
+                      <span data-design-text-token="label-sm"
+                        >MODEL / COST</span
+                      >
+                    </th>
+                    <th
+                      scope="col"
+                      class="py-gutter-sm font-mono text-label-sm uppercase text-on-surface-variant"
+                    >
+                      <span data-design-text-token="label-sm"
+                        >EVIDENCE / COVERAGE</span
+                      >
+                    </th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-outline-variant">
+                  <tr
+                    class="hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+                  >
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface-variant"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp / 01a2a0fa-59c7-73de-a3ee-6348360ce590</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-outline"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp:392281c8-96ed-4eae-ad7d-c93632927798:8 ·
+                        2026-12-23T03:39:16.115Z · partial</span
+                      >
+                    </td>
+                  </tr>
+                  <tr
+                    class="hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+                  >
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface-variant"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp / 01a2a0fa-59c7-73de-a3ee-6348360ce590</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-outline"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp:392281c8-96ed-4eae-ad7d-c93632927798:7 ·
+                        2026-12-23T03:39:08.055Z · partial</span
+                      >
+                    </td>
+                  </tr>
+                  <tr
+                    class="hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+                  >
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface-variant"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp / 01a2a0fa-59c7-73de-a3ee-6348360ce590</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-outline"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp:392281c8-96ed-4eae-ad7d-c93632927798:6 ·
+                        2026-12-23T03:38:57.030Z · partial</span
+                      >
+                    </td>
+                  </tr>
+                  <tr
+                    class="hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+                  >
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface-variant"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp / 01a2a0fa-59c7-73de-a3ee-6348360ce590</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-outline"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp:392281c8-96ed-4eae-ad7d-c93632927798:5 ·
+                        2026-12-23T03:38:48.869Z · partial</span
+                      >
+                    </td>
+                  </tr>
+                  <tr
+                    class="hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+                  >
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface-variant"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp / 01a2a0fa-59c7-73de-a3ee-6348360ce590</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-outline"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp:392281c8-96ed-4eae-ad7d-c93632927798:4 ·
+                        2026-12-23T03:38:33.739Z · partial</span
+                      >
+                    </td>
+                  </tr>
+                  <tr
+                    class="hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+                  >
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface-variant"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp / 01a2a0fa-59c7-73de-a3ee-6348360ce590</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-outline"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp:392281c8-96ed-4eae-ad7d-c93632927798:3 ·
+                        2026-12-23T03:38:25.807Z · partial</span
+                      >
+                    </td>
+                  </tr>
+                  <tr
+                    class="hover:bg-surface-container transition-colors duration-state-change ease-state-change"
+                  >
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface-variant"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-on-surface"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp / 01a2a0fa-59c7-73de-a3ee-6348360ce590</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm pr-gutter-lg font-mono text-mono-sm text-outline"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >unknown / unknown</span
+                      >
+                    </td>
+                    <td
+                      class="py-gutter-sm font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                    >
+                      <span data-design-text-token="mono-sm"
+                        >omp:392281c8-96ed-4eae-ad7d-c93632927798:2 ·
+                        2026-12-23T03:38:22.749Z · partial</span
+                      >
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+      </main>
+
+      <!-- Footer Read-Only Guarantee (matches Overview & Task Detail shell) -->
+      <footer
+        class="pt-gutter-md border-t border-outline-variant flex flex-wrap items-center justify-between gap-gutter-md"
+      >
+        <p
+          class="font-mono text-mono-sm text-outline"
+          data-design-text-token="mono-sm"
+        >
+          READ-ONLY · No room layout changes or command dispatch · Snapshot
+          refresh every 10s
+        </p>
+        <div class="flex items-center gap-gutter-sm">
+          <span
+            class="w-2 h-2 rounded-full bg-primary-container"
+            aria-hidden="true"
+          ></span>
+          <span
+            class="font-mono text-mono-sm text-on-surface-variant"
+            data-design-text-token="mono-sm"
+            >Snapshot polling · 10s</span
+          >
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      (function () {
+        const entityData = {
+          "kz-task": {
+            title: "Progress · registered",
+            time: "2026-12-23T03:38:10.109Z",
+            desc: "task_provision · Authenticated provision request",
+            gates: ["local_acceptance_pending", "human_acceptance_pending"],
+          },
+          "omp-1": {
+            title: "Progress · intake",
+            time: "2026-12-23T08:48:08.978Z",
+            desc: "task_progress · First OMP input; identity and authority unverified",
+            gates: ["review_plan_missing"],
+          },
+          "omp-2": {
+            title: "Progress · intake",
+            time: "2026-12-23T07:18:59.272Z",
+            desc: "task_progress · First OMP input; identity and authority unverified",
+            gates: ["review_plan_missing"],
+          },
+          "omp-3": {
+            title: "Progress · intake",
+            time: "2026-12-23T07:08:41.185Z",
+            desc: "task_progress · First OMP input; identity and authority unverified",
+            gates: ["review_plan_missing"],
+          },
+        };
+
+        const btns = document.querySelectorAll("[data-entity-btn]");
+        const titleEl = document.getElementById("entity-progress-title");
+        const timeEl = document.getElementById("entity-progress-time");
+        const descEl = document.getElementById("entity-progress-desc");
+        const gatesEl = document.getElementById("entity-gates");
+
+        btns.forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const key = btn.getAttribute("data-entity-btn");
+            const info = entityData[key];
+            if (!info) return;
+
+            btns.forEach((b) => {
+              b.className =
+                "px-gutter-sm py-gutter-xs rounded bg-surface-container border border-outline-variant text-on-surface-variant hover:text-on-surface font-mono text-mono-sm transition-colors duration-state-change ease-state-change";
+            });
+            btn.className =
+              "px-gutter-sm py-gutter-xs rounded bg-primary-container text-on-primary font-mono text-mono-sm transition-colors duration-state-change ease-state-change";
+
+            titleEl.textContent = info.title;
+            timeEl.textContent = info.time;
+            descEl.textContent = info.desc;
+            gatesEl.innerHTML =
+              '<span class="font-mono text-label-sm text-outline mr-gutter-xs" data-design-text-token="label-sm">Gates:</span>' +
+              info.gates
+                .map(
+                  (g) =>
+                    `<span class="px-gutter-sm py-gutter-xs rounded bg-warning-container text-on-warning-container font-mono text-mono-sm" data-design-text-token="mono-sm">${g}</span>`,
+                )
+                .join("");
+          });
+        });
+
+        const tabs = document.querySelectorAll('[role="tab"]');
+        tabs.forEach((tab) => {
+          tab.addEventListener("click", () => {
+            tabs.forEach((t) => {
+              t.setAttribute("aria-selected", "false");
+              t.setAttribute("tabindex", "-1");
+              t.classList.remove("border-primary-container", "text-on-surface");
+              t.classList.add("border-transparent", "text-on-surface-variant");
+            });
+            tab.setAttribute("aria-selected", "true");
+            tab.setAttribute("tabindex", "0");
+            tab.classList.remove(
+              "border-transparent",
+              "text-on-surface-variant",
+            );
+            tab.classList.add("border-primary-container", "text-on-surface");
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>

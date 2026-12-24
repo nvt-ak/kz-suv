@@ -747,7 +747,7 @@ it("dispatches once through the owned daemon binding after explicit reconciliati
     const command = f.command;
     const fence = f.fence!;
     const attempt = daemon.dispatchOmp(owned, fence, command, "synthetic task");
-    expect(attempt).toBe(`omp:${command.id}`);
+    expect(attempt).toBe(`KZ-OMP-${command.id}`);
     expect(() => daemon.dispatchOmp(owned!, fence, command, "duplicate task"))
       .toThrow(/not eligible/);
     expect(() => daemon.dispatchOmp({ ...owned! }, fence, command, "foreign binding"))
@@ -911,7 +911,7 @@ it.each([
         expect(f.journal.usage.rebuild().total.samples).toBe(1);
         const frame = Buffer.from(writes.mock.calls[0]![0] as Uint8Array);
         expect(JSON.parse(frame.toString())).toMatchObject({
-          type: "native_dispatch", payload: { attemptId: `omp:${f.command.id}`, text: "synthetic task" },
+          type: "native_dispatch", payload: { attemptId: `KZ-OMP-${f.command.id}`, text: "synthetic task" },
         });
         expect(f.journal.commands.state(f.command.id)?.delivery).toBe("submitted");
         const checkDb = new DatabaseSync(f.paths.db);
@@ -966,7 +966,7 @@ it.each([
         try {
           const samples = usageDb.prepare("SELECT record FROM usage_samples").all().map(row => JSON.parse(String(row.record)));
           expect(samples.filter(sample => sample.attribution)).toHaveLength(1);
-          expect(samples.find(sample => sample.attribution)?.attribution).toMatchObject({ taskId: f.command.taskId, executionId: `omp:${f.command.id}`, briefRevision: f.command.revision });
+          expect(samples.find(sample => sample.attribution)?.attribution).toMatchObject({ taskId: f.command.taskId, executionId: `KZ-OMP-${f.command.id}`, briefRevision: f.command.revision });
           expect(samples.find(sample => sample.attribution)?.cost).toBeUndefined();
         } finally { usageDb.close(); }
         handlers.get("agent_end")!();

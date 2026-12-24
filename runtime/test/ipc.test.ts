@@ -90,7 +90,7 @@ it('records first OMP prompt once for operator only without dispatch authority, 
   c.send('task.intake', payload);
   await until(() => c.messages.some(m => m.family === 'command.result'));
   const result = c.messages.find(m => m.family === 'command.result')!.payload;
-  expect(result).toEqual({ taskId: expect.stringMatching(/^omp:/) });
+  expect(result).toEqual({ taskId: expect.stringMatching(/^KZ-OMP-/) });
   if (!result || typeof result !== 'object' || !('taskId' in result) || typeof result.taskId !== 'string') throw new Error('Missing task ID');
   const taskId = result.taskId;
   const d = await raw(operatorToken); await until(() => d.messages.some(m => m.family === 'hello'));

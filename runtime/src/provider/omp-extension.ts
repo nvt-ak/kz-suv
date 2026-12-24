@@ -318,7 +318,7 @@ function native(pi: Extension, path: string, key: string): void {
             if (
               JSON.stringify(ompContract.parse(contract)) !== binding ||
               typeof attemptId !== "string" ||
-              !attemptId.startsWith("omp:") ||
+              !attemptId.startsWith("KZ-OMP-") ||
               typeof text !== "string" ||
               !text.trim() ||
               !verifyNativeProof(

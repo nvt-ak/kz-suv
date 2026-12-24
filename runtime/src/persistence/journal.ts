@@ -549,13 +549,20 @@ export class Journal {
   /** First OMP input creates an unassigned task, never a dispatch grant or owned session. */
   intakeOmpTask(sessionId: string, prompt: string, terminalId?: string): { taskId: string } {
     const key = createHash("sha256").update(sessionId).digest("hex");
-    const taskId = `omp:${key}`;
-    const workflow = `workflow:omp:${key}`;
-    const room = `room:omp:${key}`;
     const revision = "r1";
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const existing = this.db.prepare("SELECT id FROM tasks WHERE id=?").get(taskId);
+      const existing = this.db
+        .prepare("SELECT task_id AS taskId FROM task_contracts WHERE json_extract(contract,'$.source') LIKE ? ESCAPE '\\'")
+        .get(`omp-input:${key}%`) as { taskId: string } | undefined;
+      let taskId = existing?.taskId;
+      if (!taskId) {
+        let candidate = Date.now();
+        while (this.db.prepare("SELECT 1 FROM tasks WHERE id=?").get(`KZ-OMP-${candidate}`)) candidate++;
+        taskId = `KZ-OMP-${candidate}`;
+      }
+      const workflow = `workflow:${taskId}`;
+      const room = `room:${taskId}`;
       if (!existing) {
         const contract: TaskContract = {
           task: taskId, workflow, room, revision, objective: redactText(prompt),

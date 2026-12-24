@@ -147,7 +147,7 @@ export class OmpBridge {
     )
       throw new Error("OMP dispatch does not match the activation contract");
     this.assertTarget();
-    const attemptId = `omp:${command.id}`;
+    const attemptId = `KZ-OMP-${command.id}`;
     const payload = { contract: this.contract!, attemptId, text };
     const request = this.native
       ? {
