@@ -22,6 +22,10 @@ import { TransportRecovery } from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
 import type { NativeIdentity } from "../provider/omp-native.js";
 
+/** Newest tasks first; every per-task web projection must share this window. */
+const VISIBLE_TASKS =
+  "SELECT id,brief_revision,rowid AS position FROM tasks ORDER BY rowid DESC LIMIT 256";
+
 export interface Observation {
   readonly id: string;
   readonly aggregateId: string;
@@ -647,12 +651,14 @@ export class Journal {
       const usage = this.usage.rebuild();
       const tasks = this.db
         .prepare(
-          "SELECT id,workflow_id,state,brief_revision,accepting_lead FROM tasks ORDER BY id LIMIT 256",
+          "SELECT id,workflow_id,state,brief_revision,accepting_lead FROM tasks ORDER BY rowid DESC LIMIT 256",
         )
         .all();
       const rooms = this.db
         .prepare(
-          "SELECT id,task_id,lifecycle,coordinator_id,coordinator_generation FROM rooms ORDER BY id LIMIT 256",
+          `WITH visible_tasks AS (${VISIBLE_TASKS})
+          SELECT r.id,r.task_id,r.lifecycle,r.coordinator_id,r.coordinator_generation
+          FROM visible_tasks t JOIN rooms r ON r.task_id=t.id ORDER BY t.position DESC`,
         )
         .all();
       const topology = this.db
@@ -670,15 +676,13 @@ export class Journal {
           SELECT ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY
             CASE WHEN c.revision=t.brief_revision THEN 0 ELSE 1 END,
             c.created_at DESC,c.revision DESC) AS position
-          FROM (SELECT id,brief_revision FROM tasks ORDER BY id LIMIT 256) t
+          FROM (${VISIBLE_TASKS}) t
           JOIN task_contracts c ON c.task_id=t.id
         ) WHERE position>2 LIMIT 1`,
       ).get());
       const details = this.db
         .prepare(
-          `WITH visible_tasks AS (
-          SELECT id,brief_revision FROM tasks ORDER BY id LIMIT 256
-        ), ranked AS (
+          `WITH visible_tasks AS (${VISIBLE_TASKS}), ranked AS (
           SELECT t.id AS task_id,c.revision,c.contract,c.created_at,
             ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY
               CASE WHEN c.revision=t.brief_revision THEN 0 ELSE 1 END,
@@ -703,13 +707,17 @@ export class Journal {
         .all();
       const dependencies = this.db
         .prepare(
-          `SELECT task_id,depends_on FROM task_edges ORDER BY task_id LIMIT 256`,
+          `WITH visible_tasks AS (${VISIBLE_TASKS})
+          SELECT e.task_id,e.depends_on FROM visible_tasks t JOIN task_edges e ON e.task_id=t.id
+          ORDER BY t.position DESC,e.depends_on LIMIT 256`,
         )
         .all();
       const members = this.db
         .prepare(
-          `SELECT room_id,actual_identity,role,provider_session_id,attached_at,detached_at
-        FROM room_members ORDER BY room_id LIMIT 256`,
+          `WITH visible_tasks AS (${VISIBLE_TASKS})
+          SELECT m.room_id,m.actual_identity,m.role,m.provider_session_id,m.attached_at,m.detached_at
+          FROM visible_tasks t JOIN rooms r ON r.task_id=t.id JOIN room_members m ON m.room_id=r.id
+          ORDER BY t.position DESC,m.rowid DESC LIMIT 256`,
         )
         .all();
       const gaps = this.db

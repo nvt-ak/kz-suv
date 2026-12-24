@@ -501,6 +501,7 @@ td {
 .task-event-dot { flex: none; width: 11px; height: 11px; margin-top: 4px; border: 2px solid var(--primary-container); border-radius: 50%; background: var(--surface-low); }
 .task-events p { margin: 5px 0; color: var(--on-surface-variant); }
 .task-events time { color: var(--muted); font: 11px var(--font-mono); }
+.task-objective > div { white-space: pre-wrap; }
 .task-grid .empty { padding: 20px; background: var(--surface-dim); }
 @media (max-width: 900px) {
   .task-intent, .task-assignment, .task-artifacts, .task-timeline, .task-usage, .task-provenance { grid-column: span 12; }

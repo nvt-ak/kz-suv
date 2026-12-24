@@ -129,6 +129,9 @@ function renderTasks() {
   ].sort((a, b) => String(b.at).localeCompare(String(a.at)));
   const field = (label, value, className = "") =>
     `<div class="task-field ${className}"><span class="label">${escape(label)}</span><div>${text(value)}</div></div>`;
+  const source = contract?.source?.startsWith("omp-input:")
+    ? `OMP input · terminal ${contract.source.endsWith(";terminal observed") ? "observed, not owned" : "not observed"}`
+    : contract?.source;
   const options = tasks.map((item) =>
     `<option value="${escape(item.id)}" ${item.id === selectedTask ? "selected" : ""}>${escape(item.id)}</option>`,
   ).join("");
@@ -145,12 +148,12 @@ function renderTasks() {
       <article class="card task-intent"><header class="task-card-heading"><h2>Intent &amp; brief</h2><span class="label">Current contract</span></header>
         ${field("Objective", contract?.objective, "task-objective")}
         <div class="task-field-grid">${field("Scope", contract?.scope)}${field("Constraints", contract?.constraints)}${field("Acceptance criteria", contract?.acceptance)}${field("Completion", contract?.completion)}</div>
-        <div class="task-facts">${row("Current revision", task.brief_revision)}${row("Accepting lead", task.accepting_lead)}${row("State", task.state)}</div>
+        <div class="task-facts">${row("Accepting lead", task.accepting_lead || "Not assigned")}${row("Author", contract?.author)}${row("Source", source)}</div>
       </article>
       <article class="card task-assignment"><header class="task-card-heading"><h2>Assignments &amp; dependencies</h2><span class="label">${rooms.length} room · ${members.length} agent${members.length === 1 ? "" : "s"}</span></header>
-        <div class="task-list">${rooms.map((room) => `<div class="task-inset"><span class="label">Registered room</span>${row(room.id, room.lifecycle, `Coordinator: ${room.coordinator_id || "unknown"}`)}</div>`).join("") || empty("No room projection.")}
-        ${members.map((member) => `<div class="task-inset"><span class="label">Assigned agent</span>${row(member.actual_identity, member.role, member.detached_at ? "detached" : "attached")}</div>`).join("")}
-        ${dependencies.map((item) => `<div class="task-inset"><span class="label">Depends on</span><div class="task-identifier">${text(item.depends_on)}</div></div>`).join("")}</div>
+        <div class="task-list">${rooms.map((room) => `<div class="task-inset"><span class="label">Registered room</span>${row(room.id, room.lifecycle, `Coordinator: ${room.coordinator_id || "Not assigned"}`)}</div>`).join("") || empty("No room projection.")}
+        ${members.map((member) => `<div class="task-inset"><span class="label">Assigned agent</span>${row(member.actual_identity, member.role, member.detached_at ? "detached" : "attached")}</div>`).join("") || `<p class="muted">No assigned agent recorded.</p>`}
+        ${dependencies.map((item) => `<div class="task-inset"><span class="label">Depends on</span><div class="task-identifier">${text(item.depends_on)}</div></div>`).join("") || `<p class="muted">No dependencies recorded.</p>`}</div>
       </article>
       <article class="card task-artifacts"><header class="task-card-heading"><h2>Declared artifacts</h2><span class="label">${Array.isArray(contract?.artifacts) ? contract.artifacts.length : 0}</span></header>
         ${Array.isArray(contract?.artifacts) && contract.artifacts.length ? contract.artifacts.map((artifact) => row(artifact, "declared · not verified here")).join("") : empty("No declared artifact in the available contract.")}
@@ -173,7 +176,10 @@ const list = (records, label, describe) => records?.length
 function renderProvenance(task) {
   const p = account(task)?.provenance;
   if (!p) return empty("No task projection available; provenance unknown.");
-  return `<p class="muted">Observed calls ${text(p.summary.observedCalls)} / denominator ${text(p.summary.denominator)} · attempts ${text(p.summary.observedAttempts)} · coverage ${text(p.summary.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.</p><h3>Tool calls &amp; attempts</h3>${list(p.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(p.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources / exposure / assessment</h3>${list(p.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(p.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(p.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(p.compliance, "compliance decisions", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict}`)}${list(p.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}<p class="muted">Availability, loading, claimed use and verified compliance are distinct. Correlation is not causation.</p>`;
+  const summary = `<p class="muted">Observed calls ${text(p.summary.observedCalls)} / denominator ${text(p.summary.denominator)} · attempts ${text(p.summary.observedAttempts)} · coverage ${text(p.summary.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.</p>`;
+  if (![p.calls, p.attempts, p.sources, p.exposures, p.claims, p.compliance, p.effectiveness].some((records) => records?.length))
+    return `${summary}${empty("No tool calls, attempts, instruction sources or assessments retained; source completeness unknown.")}`;
+  return `${summary}<h3>Tool calls &amp; attempts</h3>${list(p.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(p.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources / exposure / assessment</h3>${list(p.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(p.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(p.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(p.compliance, "compliance decisions", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict}`)}${list(p.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}<p class="muted">Availability, loading, claimed use and verified compliance are distinct. Correlation is not causation.</p>`;
 }
 const pick = (id, values, all = "All") => `<label class="label" for="${id}">${id.replace("filter-", "")}</label> <select id="${id}"><option value="">${all}</option>${values.map((v) => `<option value="${escape(v)}" ${filters[id] === v ? "selected" : ""}>${escape(v)}</option>`).join("")}</select>`;
 const filters = {};
@@ -268,6 +274,21 @@ function renderDecisions() {
     }),
   )}`;
 }
+/** Keep the live <select> so a refresh neither drops focus nor closes an open list. */
+function patchTasks(picker, html) {
+  const template = document.createElement("template");
+  template.innerHTML = html;
+  const next = template.content.querySelector(".task-detail");
+  const options = next.querySelector("#task-picker");
+  const ids = (select) => [...select.options].map((option) => option.value).join("\n");
+  if (ids(picker) !== ids(options)) picker.replaceChildren(...options.children);
+  picker.value = selectedTask;
+  const current = picker.closest(".task-detail");
+  current.querySelector(".task-meta").replaceWith(next.querySelector(".task-meta"));
+  const [context, ...body] = current.children;
+  body.forEach((element) => element.remove());
+  context.after(...[...next.children].slice(1));
+}
 function render() {
   if (!snapshot) return;
   $("cursor").textContent = `Journal cursor ${snapshot.cursor}`;
@@ -275,7 +296,7 @@ function render() {
     `Freshness ${snapshot.coverage?.freshness || "unknown"}`;
   $("coverage").textContent =
     `Recorded topology ${snapshot.coverage?.topology || "unknown"} · Herdr ${available("observations").map((source) => source.state).join(", ") || "unavailable"} · accounting ${snapshot.coverage?.usage || "unknown"} · quality/audit ${snapshot.coverage?.qualityAudit || "unknown"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
-  $("content").innerHTML = {
+  const html = {
     overview: renderOverview,
     tasks: renderTasks,
     usage: renderUsage,
@@ -283,6 +304,9 @@ function render() {
     topology: renderTopology,
     decisions: renderDecisions,
   }[view]();
+  const picker = view === "tasks" && available("tasks").length ? $("task-picker") : null;
+  if (picker) return patchTasks(picker, html);
+  $("content").innerHTML = html;
   document.querySelectorAll('#content select[id^="filter-"]').forEach((select) => select.addEventListener("change", (e) => {
     filters[e.target.id] = e.target.value;
     render();
