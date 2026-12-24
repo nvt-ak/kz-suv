@@ -287,6 +287,7 @@ export class Gateway {
                   ...(operatorPrincipal
                     ? [
                         "task.intake",
+                        "task.assess",
                         "policy.stop",
                         "policy.stop.query",
                         ...(this.provision ? ["task.provision"] : []),
@@ -315,6 +316,20 @@ export class Gateway {
               }
               const request = payloadSchemas["task.intake"].parse(msg.payload);
               send("command.result", this.journal.intakeOmpTask(request.sessionId, request.prompt, request.terminalId), msg.messageId);
+              break;
+            }
+            case "task.assess": {
+              if (!operatorPrincipal) {
+                fail("FORBIDDEN_FAMILY", msg.messageId);
+                break;
+              }
+              const request = payloadSchemas["task.assess"].parse(msg.payload);
+              try {
+                const id = this.journal.executionProvenance.assess(request, operatorPrincipal);
+                send("command.result", { id, status: "recorded" }, msg.messageId);
+              } catch (error) {
+                send("error", { code: "ASSESSMENT_REFUSED", message: String(error) }, msg.messageId);
+              }
               break;
             }
             case "policy.stop":

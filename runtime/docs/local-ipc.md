@@ -26,6 +26,7 @@ First message: `hello {versions:[1],token}` using v1 envelope. Reply: `hello {ve
 | command.ack | `{receiptId,status:"committed"}` only after SQLite COMMIT |
 | command.result | `{receiptId,status:"recorded",dispatched:false,reconciliation:"pending-owner"}`; receipt completion, not execution success |
 | reconcile.request | `{idempotencyKey,reason}`; durable request receipt with the same ack/result contract; never auto-dispatch |
+| task.assess | Operator only: `{task,instruction,obligation,action,assessor,evidence,rationale,decision,verdict,precedenceEvidence?,supersedes?}` → `command.result {id,status:"recorded"}`. `instruction` is the provenance subject of an instruction delivered to that task. `violation` and `valid_override` require `precedenceEvidence`. Each obligation has one current assessment; change it by sending the same obligation with `supersedes` set to its ID. `assessor` is attested by the operator, not authenticated. Refusals return `ASSESSMENT_REFUSED` without closing the connection |
 | heartbeat | Empty object in both directions after negotiation |
 | error | `{code}` followed by connection close; callers must not infer uncommitted from missing ACK |
 

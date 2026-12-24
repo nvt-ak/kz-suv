@@ -28,6 +28,7 @@ export const envelopeSchema = z.strictObject({
     "command.submit",
     "task.provision",
     "task.intake",
+    "task.assess",
     "command.ack",
     "command.result",
     "heartbeat",
@@ -41,6 +42,7 @@ export const envelopeSchema = z.strictObject({
 });
 export type Envelope = z.infer<typeof envelopeSchema>;
 export type Source = Envelope["source"];
+const statement = z.string().trim().min(1).max(2048);
 const grantScope = z.strictObject({
   id, revision: id, taskId: id, resource: z.string().trim().min(1).max(2048),
   action: z.enum(ACTIONS), candidate: id, planRevision: id,
@@ -56,6 +58,19 @@ export const payloadSchemas = {
     sessionId: id,
     prompt: z.string().trim().min(1).max(32768),
     terminalId: id.optional(),
+  }),
+  "task.assess": z.strictObject({
+    task: id,
+    instruction: statement,
+    obligation: statement,
+    action: statement,
+    assessor: z.string().trim().min(1).max(128),
+    evidence: statement,
+    rationale: statement,
+    decision: z.enum(["confirmed", "disputed", "dismissed"]),
+    verdict: z.enum(["compliant", "violation", "unresolved", "valid_override"]),
+    precedenceEvidence: statement.optional(),
+    supersedes: id.optional(),
   }),
   "command.submit": z.strictObject({
     idempotencyKey: id,

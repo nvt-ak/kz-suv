@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 
 export const EXECUTION_PROVENANCE_SCHEMA = `
@@ -43,6 +43,8 @@ type Effectiveness = Identity & { kind: "effectiveness"; subject: string; instru
 type Interpretation = Identity & { kind: "interpretation"; subject: string; call: string;
  assessor: string; rationale: string; verdict: "correct" | "misinterpreted" | "unresolved" };
 export type ProvenanceRecord = ToolCall | ToolAttempt | InstructionSource | Exposure | Claim | Compliance | Effectiveness | Interpretation;
+export type ComplianceAssessment = Pick<Compliance, "instruction" | "obligation" | "action" | "assessor" | "rationale" | "decision" | "verdict" | "evidence"> &
+ { task: string; precedenceEvidence?: string | undefined; supersedes?: string | undefined };
 type Row = { id: string; kind: ProvenanceRecord["kind"]; subject: string; supersedes: string | null;
  task: string | null; brief_revision: string | null; assignment: string | null; execution: string | null;
  candidate: string | null; source: string; source_identity: string | null; evidence: string; observed_at: string;
@@ -91,6 +93,24 @@ export class ExecutionProvenance {
   this.db.prepare(`INSERT INTO execution_provenance(id,kind,subject,supersedes,task,brief_revision,assignment,execution,candidate,source,source_identity,evidence,observed_at,occurred_at,coverage,data)
    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id,kind,subject,supersedes ?? null,task ?? null,briefRevision ?? null,assignment ?? null,execution ?? null,candidate ?? null,source,sourceIdentity ?? null,evidence,observedAt,occurredAt ?? null,coverage,JSON.stringify(data));
   return id;
+ }
+
+ /** Records an operator-attested assessment; identity comes from retained exposure, never from the caller. */
+ assess({ task, supersedes, precedenceEvidence, ...assessment }: ComplianceAssessment, principal: string): string {
+  const exposure = this.db.prepare(`SELECT brief_revision,assignment,execution FROM execution_provenance r
+   WHERE kind='exposure' AND task=? AND json_extract(data,'$.instruction')=?
+   AND NOT EXISTS(SELECT 1 FROM execution_provenance next WHERE next.supersedes=r.id)
+   ORDER BY rowid DESC LIMIT 1`).get(task,assessment.instruction) as Pick<Row,"brief_revision"|"assignment"|"execution">|undefined;
+  if (!exposure) throw new Error("Instruction exposure not recorded for task");
+  // One current assessment per obligation: a changed verdict must supersede it, not sit beside it.
+  const subject = `compliance:${createHash("sha256").update(JSON.stringify([task,assessment.instruction,assessment.obligation])).digest("hex")}`;
+  if (!supersedes && this.current("compliance",subject)) throw new Error("Obligation already assessed; correction must supersede it");
+  return this.record({ ...assessment, kind: "compliance", subject, task,
+   ...(exposure.brief_revision ? { briefRevision: exposure.brief_revision } : {}),
+   ...(exposure.assignment ? { assignment: exposure.assignment } : {}),
+   ...(exposure.execution ? { execution: exposure.execution } : {}),
+   ...(precedenceEvidence ? { precedenceEvidence } : {}), ...(supersedes ? { supersedes } : {}),
+   source: `operator:${principal}`, observedAt: new Date().toISOString(), coverage: "partial" });
  }
 
  private current(kind: Row["kind"], subject: string): boolean {

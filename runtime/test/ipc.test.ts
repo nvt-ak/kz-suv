@@ -74,6 +74,42 @@ it('does not ACK when durable acceptance cannot commit', async () => {
   db.exec('ROLLBACK'); db.close();
   expect(c.messages.some(m => m.family === 'command.ack')).toBe(false);
 });
+it('records operator compliance assessments only for delivered instructions and keeps one current verdict per obligation', async () => {
+  journal.createDispatchTask('workflow', 'task', 'room', 'r1', 'lead');
+  const p = journal.executionProvenance;
+  const base = { task: 'task', briefRevision: 'r1', source: 'bridge', evidence: 'trace', observedAt: new Date().toISOString(), coverage: 'observed' as const };
+  for (const subject of ['guide', 'undelivered']) p.record({ ...base, kind: 'source', subject, instructionKind: 'rule', reference: `${subject}.md`, hash: 'h', scope: '/work' });
+  p.record({ ...base, kind: 'exposure', subject: 'guide:available', instruction: 'guide', level: 'available', assignment: 'grant', execution: 'run-1' });
+  const payload = { task: 'task', instruction: 'guide', obligation: 'Do not edit files', action: 'Only read files', assessor: 'peer', evidence: 'session:12', rationale: 'No write call', decision: 'confirmed', verdict: 'compliant' };
+
+  const local = await raw(); await until(() => local.messages.some(m => m.family === 'hello'));
+  local.send('task.assess', payload);
+  await until(() => local.messages.some(m => m.family === 'error'));
+  expect(local.messages.at(-1)!.payload).toEqual({ code: 'FORBIDDEN_FAMILY' });
+  expect(p.project('task').compliance).toEqual([]);
+
+  const operatorToken = 'b'.repeat(64);
+  writeFileSync(path.join(dir, OPERATOR_CREDENTIAL_FILE), JSON.stringify({ principal: 'human', token: operatorToken }), { mode: 0o600 });
+  await gateway.close(); gateway = new Gateway(socketPath, journal, limits); await gateway.start();
+  const c = await raw(operatorToken); await until(() => c.messages.some(m => m.family === 'hello'));
+  const replies = () => c.messages.filter(m => m.family === 'command.result' || m.family === 'error');
+  const assess = async (change: object) => {
+    const seen = replies().length;
+    c.send('task.assess', { ...payload, ...change });
+    await until(() => replies().length > seen);
+    return replies().at(-1)!.payload as { id?: string; code?: string; message?: string };
+  };
+  const first = await assess({});
+  expect(p.project('task').compliance).toMatchObject([{ id: first.id, verdict: 'compliant', assessor: 'peer', source: 'operator:human', brief_revision: 'r1', assignment: 'grant', execution: 'run-1' }]);
+  expect(await assess({ verdict: 'unresolved' })).toMatchObject({ code: 'ASSESSMENT_REFUSED', message: expect.stringContaining('already assessed') });
+  expect(await assess({ instruction: 'undelivered' })).toMatchObject({ code: 'ASSESSMENT_REFUSED', message: expect.stringContaining('exposure not recorded') });
+  expect(await assess({ task: 'other' })).toMatchObject({ code: 'ASSESSMENT_REFUSED' });
+  expect(await assess({ verdict: 'violation', supersedes: first.id })).toMatchObject({ code: 'ASSESSMENT_REFUSED', message: expect.stringContaining('Precedence') });
+  const corrected = await assess({ verdict: 'violation', precedenceEvidence: 'brief r1', supersedes: first.id });
+  expect(p.project('task').compliance).toMatchObject([{ id: corrected.id, supersedes: first.id, verdict: 'violation' }]);
+  expect(await assess({ supersedes: first.id })).toMatchObject({ code: 'ASSESSMENT_REFUSED' });
+  expect(p.project('task').compliance).toHaveLength(1);
+});
 it('records first OMP prompt once for operator only without dispatch authority, across reconnect and later prompts', async () => {
   const payload = { sessionId: 'session-one', terminalId: 't1zh', prompt: 'Review deployment safety with token=supersecret' };
   const unprivileged = await raw(); await until(() => unprivileged.messages.some(m => m.family === 'hello'));
