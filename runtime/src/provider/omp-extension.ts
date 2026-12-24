@@ -75,8 +75,9 @@ function native(pi: Extension, path: string, key: string): void {
     | undefined;
   let reportUsage: ((message: unknown) => void) | undefined;
   let reportTurnEnd: ((attemptId: string) => void) | undefined;
-  let acceptedAttempt: string | undefined;
   let runningAttempt: string | undefined;
+  /** False once other user input joins the run: its usage is no longer provably the task's. */
+  let attributable = false;
   let nativeSessionId: string | undefined;
   let usageOrdinal = 0;
   const messageIds = new WeakMap<object, string>();
@@ -85,7 +86,6 @@ function native(pi: Extension, path: string, key: string): void {
     if (!active) return;
     active = false;
     pending = undefined;
-    acceptedAttempt = undefined;
     runningAttempt = undefined;
     for (const socket of sockets) socket.destroy();
     server?.close();
@@ -100,21 +100,19 @@ function native(pi: Extension, path: string, key: string): void {
   ] as const)
     pi.on(event, invalidate);
 
-  pi.on("agent_start", (_, ctx) => {
-    if (
-      active &&
-      ctx.sessionManager.getSessionId() === nativeSessionId &&
-      acceptedAttempt
-    ) {
-      runningAttempt = acceptedAttempt;
-      acceptedAttempt = undefined;
-    }
-  });
-  pi.on("agent_end", (_, ctx) => {
+  pi.on("agent_end", (event, ctx) => {
     if (
       !active ||
       ctx.sessionManager.getSessionId() !== nativeSessionId ||
       !runningAttempt
+    )
+      return;
+    // OMP reports a pause (retry, pending async work) as an agent_end that will continue.
+    if (
+      event &&
+      typeof event === "object" &&
+      "willContinue" in event &&
+      event.willContinue === true
     )
       return;
     const attemptId = runningAttempt;
@@ -143,7 +141,7 @@ function native(pi: Extension, path: string, key: string): void {
     if (typeof usage !== "object" || usage === null) return;
     reportUsage?.({
       role: "assistant",
-      ...(runningAttempt ? { attemptId: runningAttempt } : {}),
+      ...(runningAttempt && attributable ? { attemptId: runningAttempt } : {}),
       messageId:
         messageIds.get(message) ??
         (() => {
@@ -171,6 +169,16 @@ function native(pi: Extension, path: string, key: string): void {
   });
 
   pi.on("message_start", (event, ctx) => {
+    const message = (
+      event as {
+        message?: { role?: string; attribution?: string; content?: unknown };
+      }
+    ).message;
+    if (
+      message?.role === "user" &&
+      ctx.sessionManager.getSessionId() === nativeSessionId
+    )
+      attributable = false;
     if (
       !pending ||
       !owner ||
@@ -179,11 +187,6 @@ function native(pi: Extension, path: string, key: string): void {
       owner.destroyed
     )
       return;
-    const message = (
-      event as {
-        message?: { role?: string; attribution?: string; content?: unknown };
-      }
-    ).message;
     if (
       message?.role !== "user" ||
       message.attribution !== "agent" ||
@@ -338,7 +341,9 @@ function native(pi: Extension, path: string, key: string): void {
               sessionId: identity.sessionId,
               acknowledge: () => {
                 if (current() && !socket.destroyed) {
-                  acceptedAttempt = attemptId;
+                  // agent_start precedes this message, so the run is already under way.
+                  runningAttempt = attemptId;
+                  attributable = true;
                   send({
                     type: "native_accepted",
                     attemptId,

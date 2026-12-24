@@ -797,6 +797,7 @@ it.each([
   const handlers = new Map<string, () => void>();
   let observedMessage: { role: string; attribution: string; content: { type: string; text: string }[] } | undefined;
   let usageMessage: unknown;
+  let endEvent: object = {};
   const input = vi.fn();
   let currentSessionId = id;
   const ctx = {
@@ -813,7 +814,7 @@ it.each([
       sendUserMessage: input,
       registerCommand() {},
       on(event, handler) {
-        handlers.set(event, () => handler(event === "message_start" ? { message: observedMessage } : event === "message_end" ? { message: usageMessage } : {}, ctx));
+        handlers.set(event, () => handler(event === "message_start" ? { message: observedMessage } : event === "message_end" ? { message: usageMessage } : event === "agent_end" ? endEvent : {}, ctx));
       },
     });
     handlers.get("session_start")!();
@@ -936,6 +937,8 @@ it.each([
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
         const deliveredText = input.mock.calls[0]?.[0] as string;
         expect(deliveredText).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
+        // Real OMP order: agent_start, user message_start, assistant message_end, agent_end.
+        handlers.get("agent_start")?.();
         observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: deliveredText }] };
         handlers.get("message_start")!();
         expect(() =>
@@ -951,21 +954,30 @@ it.each([
         handlers.get("agent_end")!();
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
         currentSessionId = id;
+        usageMessage = { role: "assistant", usage: { input: 11, output: 4 } };
+        handlers.get("message_end")!();
+        await vi.waitFor(() => expect(f.journal.usage.rebuild().total.samples).toBe(2));
+        expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 11, output: 4 });
+        // A paused run is not a turn end; usage after it resumes still belongs to the task.
+        endEvent = { willContinue: true };
         handlers.get("agent_end")!();
+        endEvent = {};
+        handlers.get("agent_start")?.();
+        usageMessage = { role: "assistant", usage: { input: 5, output: 2 } };
+        handlers.get("message_end")!();
+        await vi.waitFor(() => expect(f.journal.usage.rebuild().total.samples).toBe(3));
+        expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 16, output: 6 });
         expect(f.journal.commands.state(f.command.id)?.execution).toBe("unknown");
+        // Other user input joining the run makes the remaining usage shared.
+        observedMessage = { role: "user", attribution: "user", content: [{ type: "text", text: "typed into the pane" }] };
+        handlers.get("message_start")!();
         usageMessage = { role: "assistant", usage: { input: 2, output: 1 } };
         handlers.get("message_end")!();
         await vi.waitFor(() => expect(f.journal.usage.rebuild().shared.samples).toBe(2));
-        handlers.get("agent_start")!();
-        usageMessage = { role: "assistant", usage: { input: 11, output: 4 } };
-        handlers.get("message_end")!();
-        await vi.waitFor(() => expect(f.journal.usage.rebuild().total.samples).toBe(3));
-        expect(f.journal.usage.rebuild().shared.samples).toBe(2);
-        expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 11, output: 4 });
         const usageDb = new DatabaseSync(f.paths.db);
         try {
           const samples = usageDb.prepare("SELECT record FROM usage_samples").all().map(row => JSON.parse(String(row.record)));
-          expect(samples.filter(sample => sample.attribution)).toHaveLength(1);
+          expect(samples.filter(sample => sample.attribution)).toHaveLength(2);
           expect(samples.find(sample => sample.attribution)?.attribution).toMatchObject({ taskId: f.command.taskId, executionId: `KZ-OMP-${f.command.id}`, briefRevision: f.command.revision });
           expect(samples.find(sample => sample.attribution)?.cost).toBeUndefined();
         } finally { usageDb.close(); }
@@ -979,6 +991,15 @@ it.each([
         expect(f.journal.webSnapshot().tasks).toEqual(expect.arrayContaining([
           expect.objectContaining({ id: f.command.taskId, state: "active" }),
         ]));
+        // A later unrelated run is neither attributed nor reported as this task's turn.
+        handlers.get("agent_start")?.();
+        handlers.get("message_start")!();
+        usageMessage = { role: "assistant", usage: { input: 7, output: 3 } };
+        handlers.get("message_end")!();
+        handlers.get("agent_end")!();
+        await vi.waitFor(() => expect(f.journal.usage.rebuild().shared.samples).toBe(3));
+        await nextTick();
+        expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 16, output: 6 });
         const progressDb = new DatabaseSync(f.paths.db);
         try {
           expect(progressDb.prepare("SELECT state FROM task_progress WHERE task_id=? AND state='turn_ended'").all(f.command.taskId)).toHaveLength(1);
