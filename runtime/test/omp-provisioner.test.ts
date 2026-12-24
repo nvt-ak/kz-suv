@@ -68,7 +68,12 @@ it("sends pinned instructions and declared terms to the worker without changing 
   expect(JSON.stringify(parsed)).toBe(JSON.stringify(legacy));
   const pins = [{ path: "/work/guide.md" }, { path: "/work/rules.md" }];
   const plain = assignmentText(parsed, pins);
-  expect(plain).toMatch(/^Inspect usage\n\nPinned instructions \(.+\):\n- \/work\/guide\.md:raw\n- \/work\/rules\.md:raw$/);
+  const [brief, acknowledgment, pinned, ...rest] = plain.split("\n\n");
+  expect(brief).toBe("Inspect usage");
+  expect(acknowledgment).toMatch(/^Acknowledgment \(before any tool call, .+\):\n/);
+  expect(acknowledgment!.split("\n").slice(1)).toEqual(["- Task: terms-task", "- Revision: r1", `- Scope: the brief above, in ${dir}`]);
+  expect(pinned).toMatch(/^Pinned instructions \(.+\):\n- \/work\/guide\.md:raw\n- \/work\/rules\.md:raw$/);
+  expect(rest).toEqual([]);
   expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: [] }), pins)).toBe(plain);
   expect(assignmentText(provisionSchema.parse({ ...legacy, artifacts: ["report.md", "log.txt"], acceptance: "Cites file:line", completion: "Findings reported" }), pins))
     .toBe(`${plain}\n\nDeclared artifacts:\n- report.md\n- log.txt\n\nAcceptance criteria:\nCites file:line\n\nCompletion:\nFindings reported`);

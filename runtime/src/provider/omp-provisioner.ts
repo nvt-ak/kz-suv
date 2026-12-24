@@ -22,9 +22,10 @@ export const provisionSchema = z.strictObject({
 });
 export type ProvisionRequest = z.infer<typeof provisionSchema>;
 
-/** The worker receives every declared term that the task contract records and every pinned instruction. */
+/** The worker receives its assignment identity to acknowledge, every declared term that the task contract records and every pinned instruction. */
 export function assignmentText(request: ProvisionRequest, instructions: readonly { path: string }[]): string {
   const terms = [
+    `Acknowledgment (before any tool call, send one short message restating the task, revision and scope below; it is separate from your final reply and does not count toward its format or length limits):\n- Task: ${request.taskId}\n- Revision: ${request.revision}\n- Scope: the brief above, in ${request.cwd}`,
     `Pinned instructions (before starting, read each file in full with the read tool, using the exact path below; they apply within the limits of this brief):\n${instructions.map(({ path }) => `- ${path}:raw`).join("\n")}`,
     request.artifacts?.length ? `Declared artifacts:\n${request.artifacts.map((artifact) => `- ${artifact}`).join("\n")}` : "",
     request.acceptance ? `Acceptance criteria:\n${request.acceptance}` : "",
