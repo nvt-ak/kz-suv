@@ -287,6 +287,7 @@ export class Gateway {
                   ...(operatorPrincipal
                     ? [
                         "task.intake",
+                        "task.observe",
                         "task.assess",
                         "policy.stop",
                         "policy.stop.query",
@@ -316,6 +317,24 @@ export class Gateway {
               }
               const request = payloadSchemas["task.intake"].parse(msg.payload);
               send("command.result", this.journal.intakeOmpTask(request.sessionId, request.prompt, request.terminalId), msg.messageId);
+              break;
+            }
+            case "task.observe": {
+              if (!operatorPrincipal) {
+                fail("FORBIDDEN_FAMILY", msg.messageId);
+                break;
+              }
+              const parsed = payloadSchemas["task.observe"].safeParse(msg.payload);
+              if (!parsed.success) {
+                send("error", { code: "OBSERVATION_REFUSED" }, msg.messageId);
+                break;
+              }
+              try {
+                const result = this.journal.observeOmpSession(parsed.data);
+                send("command.result", { ...result, status: "recorded" }, msg.messageId);
+              } catch (error) {
+                send("error", { code: "OBSERVATION_REFUSED", message: String(error) }, msg.messageId);
+              }
               break;
             }
             case "task.assess": {

@@ -193,3 +193,59 @@ it('expires unauthenticated and silent connections, enforces queue and client bo
   first.send('subscribe', { after: 1 }); await until(() => first.socket.destroyed);
   expect(first.messages.some(m => m.family === 'event.publish')).toBe(false);
 });
+
+it('accepts observed interactive OMP telemetry from operator only and never creates dispatch authority', async () => {
+  const { taskId } = journal.intakeOmpTask('session-observe', 'Review deployment');
+  const event = {
+    kind: 'session', sessionId: 'session-observe', epoch: 'epoch-1', sequence: 1,
+    observedAt: '2026-12-24T10:00:00.000Z', cwd: dir, terminalId: 'term-1', pid: 42,
+  };
+  const unprivileged = await raw();
+  await until(() => unprivileged.messages.some(m => m.family === 'hello'));
+  expect(unprivileged.messages[0]!.payload).toEqual(expect.objectContaining({
+    permissions: expect.not.arrayContaining(['task.observe']),
+  }));
+  unprivileged.send('task.observe', event);
+  await until(() => unprivileged.messages.some(m => m.family === 'error'));
+  expect(unprivileged.messages.at(-1)!.payload).toEqual({ code: 'FORBIDDEN_FAMILY' });
+
+  const operatorToken = 'c'.repeat(64);
+  writeFileSync(path.join(dir, OPERATOR_CREDENTIAL_FILE), JSON.stringify({ principal: 'operator', token: operatorToken }), { mode: 0o600 });
+  await gateway.close(); gateway = new Gateway(socketPath, journal, limits); await gateway.start();
+  const operator = await raw(operatorToken);
+  await until(() => operator.messages.some(m => m.family === 'hello'));
+  expect(operator.messages[0]!.payload).toEqual(expect.objectContaining({
+    permissions: expect.arrayContaining(['task.observe']),
+  }));
+  const replies = () => operator.messages.filter(m => m.family === 'command.result' || m.family === 'error');
+  operator.send('task.observe', event);
+  await until(() => replies().length > 0);
+  expect(replies().at(-1)!.payload).toEqual({ recorded: true, taskId, status: 'recorded' });
+  operator.send('task.observe', event);
+  await until(() => replies().length > 1);
+  expect(replies().at(-1)!.payload).toEqual({ recorded: false, taskId, status: 'recorded' });
+  operator.send('task.observe', { ...event, sessionId: 'no-such-session' });
+  await until(() => replies().length > 2);
+  expect(replies().at(-1)!.payload).toEqual(expect.objectContaining({
+    code: 'OBSERVATION_REFUSED', message: expect.stringContaining('intake task required'),
+  }));
+  operator.send('task.observe', { ...event, kind: 'unknown' });
+  await until(() => replies().length > 3);
+  expect(replies().at(-1)!.payload).toEqual({ code: 'OBSERVATION_REFUSED' });
+  operator.send('task.observe', {
+    kind: 'turn_end', sessionId: 'session-observe', epoch: 'epoch-1', sequence: 2,
+    observedAt: '2026-12-24T10:00:01.000Z', run: 1,
+  });
+  await until(() => replies().length > 4);
+  expect(replies().at(-1)!.payload).toEqual({ recorded: true, taskId, status: 'recorded' });
+  const snapshot = journal.webSnapshot() as unknown as {
+    tasks: { id: string; state: string }[];
+    rooms: { coordinator_id: string | null }[];
+    decisions: unknown[];
+    details: { acceptance: unknown[] };
+  };
+  expect(snapshot.tasks).toContainEqual(expect.objectContaining({ id: taskId, state: 'intake' }));
+  expect(snapshot.rooms[0]!.coordinator_id).toBeNull();
+  expect(snapshot.decisions).toEqual([]);
+  expect(snapshot.details.acceptance).toEqual([]);
+});

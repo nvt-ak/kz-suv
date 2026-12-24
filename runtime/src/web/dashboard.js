@@ -135,8 +135,13 @@ function renderTasks() {
   const options = tasks.map((item) =>
     `<option value="${escape(item.id)}" ${item.id === selectedTask ? "selected" : ""}>${escape(item.id)}</option>`,
   ).join("");
+  const observedSession = progress.some(
+    (item) => item.state === "observed_session",
+  );
   const intakeNotice = task.state === "intake"
-    ? `<p class="task-notice">Unverified OMP input · awaiting scoped brief and authority. This task has no coordinator, dispatch grant or owned terminal.</p>`
+    ? observedSession
+      ? `<p class="task-notice">Observed interactive OMP session · tool, usage and instruction evidence is recorded under this unverified intake task with partial coverage. No coordinator, dispatch grant, owned terminal, Human approval or acceptance is inferred.</p>`
+      : `<p class="task-notice">Unverified OMP input · awaiting scoped brief and authority. This task has no coordinator, dispatch grant or owned terminal.</p>`
     : "";
   return `<div class="task-detail">
     <section class="task-context" aria-label="Selected task">
@@ -177,7 +182,13 @@ const list = (records, label, describe) => records?.length
 function renderProvenance(task) {
   const p = account(task)?.provenance;
   if (!p) return empty("No task projection available; provenance unknown.");
-  const summary = `<p class="muted">Observed calls ${text(p.summary.observedCalls)} / denominator ${text(p.summary.denominator)} · attempts ${text(p.summary.observedAttempts)} · coverage ${text(p.summary.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.</p>`;
+  const observedInteractive = [
+    p.calls,
+    p.attempts,
+    p.sources,
+    p.exposures,
+  ].some((records) => records?.some((record) => record.source === "omp-observed-v1"));
+  const summary = `<p class="muted">Observed calls ${text(p.summary.observedCalls)} / denominator ${text(p.summary.denominator)} · attempts ${text(p.summary.observedAttempts)} · coverage ${text(p.summary.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.${observedInteractive ? " Interactive-session evidence is partial observation, not proof of an authorized dispatch task." : ""}</p>`;
   if (![p.calls, p.attempts, p.sources, p.exposures, p.claims, p.compliance, p.effectiveness].some((records) => records?.length))
     return `${summary}${empty("No tool calls, attempts, instruction sources or assessments retained; source completeness unknown.")}`;
   return `${summary}<h3>Tool calls &amp; attempts</h3>${list(p.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(p.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources / exposure / assessment</h3>${list(p.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(p.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(p.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(p.compliance, "compliance decisions", (r) => `${r.obligation} · ${r.action} · ${r.decision} by ${r.assessor}: ${r.rationale}${r.precedenceEvidence ? ` · precedence: ${r.precedenceEvidence}` : ""} · ${r.instruction}`)}${list(p.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}<p class="muted">Availability, loading, claimed use and verified compliance are distinct. Correlation is not causation.</p>`;

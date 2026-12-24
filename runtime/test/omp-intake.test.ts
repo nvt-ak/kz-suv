@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -89,4 +90,275 @@ it("replays the same task id for the same session at the same instant", () => {
   expect(replay.taskId).toBe(first.taskId);
   const snapshot = journal.webSnapshot();
   expect(snapshot.tasks).toEqual([expect.objectContaining({ id: first.taskId })]);
+});
+
+it("records observed interactive session telemetry under the intake task without granting authority", () => {
+  const instruction = path.join(directory, "AGENTS.md");
+  const rule = "Never deploy without approval.\n";
+  writeFileSync(instruction, rule);
+  const hash = createHash("sha256").update(rule).digest("hex");
+  const { taskId } = journal.intakeOmpTask("session-obs", "Review deployment");
+  const base = {
+    sessionId: "session-obs",
+    epoch: "epoch-1",
+    observedAt: "2026-12-24T10:00:00.000Z",
+  };
+  const session = {
+    ...base,
+    sequence: 1,
+    kind: "session" as const,
+    cwd: directory,
+    terminalId: "term-1",
+    pid: 1234,
+    instructions: [{ path: instruction, hash, scope: directory }],
+  };
+  expect(journal.observeOmpSession(session)).toEqual({ recorded: true, taskId });
+  expect(journal.observeOmpSession(session)).toEqual({ recorded: false, taskId });
+
+  expect(journal.observeOmpSession({
+    ...base,
+    sequence: 2,
+    kind: "tool",
+    toolCallId: "call-1",
+    toolName: "read",
+    startedAt: "2026-12-24T10:00:01.000Z",
+    endedAt: "2026-12-24T10:00:02.000Z",
+    outcome: "success",
+    run: 1,
+    instruction: { path: instruction, scope: directory, hash, coverage: "observed" },
+  })).toEqual({ recorded: true, taskId });
+  expect(journal.observeOmpSession({
+    ...base,
+    sequence: 3,
+    kind: "usage",
+    sampleId: "u0",
+    usageSequence: 0,
+    run: 1,
+    provider: "kz",
+    model: "room-peer",
+    timestamp: 1798095561433,
+    responseId: "resp-1",
+    costTotal: 0.25,
+    usage: { input: 3, output: 5, cacheRead: 7, cacheWrite: 11, reasoningTokens: 2 },
+  })).toEqual({ recorded: true, taskId });
+  expect(journal.observeOmpSession({
+    ...base,
+    sequence: 4,
+    kind: "turn_end",
+    run: 1,
+  })).toEqual({ recorded: true, taskId });
+
+  const snapshot = journal.webSnapshot() as unknown as {
+    tasks: { id: string; state: string; accepting_lead: string | null }[];
+    rooms: { task_id: string; coordinator_id: string | null }[];
+    decisions: unknown[];
+    details: {
+      progress: { task_id: string; state: string }[];
+      acceptance: unknown[];
+      acknowledgments: unknown[];
+    };
+    usage: { tasks: Record<string, { counters: Record<string, number | null>; estimate: Record<string, number> }> };
+    accountability: {
+      tasks: Record<string, {
+        provenance: {
+          calls: { tool: string; source: string }[];
+          attempts: { outcome: string; nativeCorrelation: string }[];
+          sources: { reference: string; hash: string; coverage: string }[];
+          exposures: { level: string; coverage: string }[];
+        };
+      }>;
+      usageSamples: { task: string | null; coverage: string; sourceSample: string }[];
+    };
+  };
+  expect(snapshot.tasks).toEqual([expect.objectContaining({ id: taskId, state: "intake", accepting_lead: null })]);
+  expect(snapshot.rooms).toEqual([expect.objectContaining({ task_id: taskId, coordinator_id: null })]);
+  expect(snapshot.decisions).toEqual([]);
+  expect(snapshot.details.acceptance).toEqual([]);
+  expect(snapshot.details.acknowledgments).toEqual([]);
+  expect(snapshot.details.progress.filter((row) => row.task_id === taskId).map((row) => row.state))
+    .toEqual(expect.arrayContaining(["intake", "observed_session", "turn_ended"]));
+  const provenance = snapshot.accountability.tasks[taskId]!.provenance;
+  expect(provenance.calls).toMatchObject([{ tool: "read", source: "omp-observed-v1" }]);
+  expect(provenance.attempts).toMatchObject([{ outcome: "success", nativeCorrelation: "call-1" }]);
+  expect(provenance.sources).toMatchObject([{ reference: instruction, hash, scope: directory, coverage: "partial" }]);
+  expect(provenance.exposures).toMatchObject([{ level: "loaded", coverage: "observed" }]);
+  expect(snapshot.usage.tasks[taskId]!.counters).toMatchObject({
+    input: 3, output: 5, cacheRead: 7, cacheWrite: 11, reasoning: 2,
+  });
+  expect(snapshot.usage.tasks[taskId]!.estimate.USD).toBe(250000);
+  expect(snapshot.accountability.usageSamples).toMatchObject([
+    { task: taskId, coverage: "partial", sourceSample: "observed:epoch-1:u0" },
+  ]);
+  expect(JSON.stringify(snapshot)).not.toContain(rule.trim());
+});
+
+it("refuses observed telemetry when no matching intake task exists", () => {
+  expect(() => journal.observeOmpSession({
+    sessionId: "unknown-session",
+    epoch: "epoch-1",
+    sequence: 1,
+    observedAt: "2026-12-24T10:00:00.000Z",
+    kind: "session",
+    cwd: directory,
+  })).toThrow(/intake task required/i);
+});
+
+it("isolates observed telemetry per intake session and records missing usage as explicit gaps", () => {
+  const first = journal.intakeOmpTask("session-a", "First request").taskId;
+  const second = journal.intakeOmpTask("session-b", "Second request").taskId;
+  const base = {
+    sessionId: "session-a",
+    epoch: "epoch-a",
+    observedAt: "2026-12-24T10:00:00.000Z",
+  };
+  journal.observeOmpSession({
+    ...base, sequence: 1, kind: "usage", sampleId: "u0", usageSequence: 0,
+    provider: "kz", model: "room-peer", timestamp: 1798095561433,
+    usage: { tokensMissing: true },
+  });
+  journal.observeOmpSession({
+    sessionId: "session-b", epoch: "epoch-b", observedAt: base.observedAt,
+    sequence: 1, kind: "tool", toolCallId: "b-1", toolName: "bash",
+    startedAt: base.observedAt, endedAt: base.observedAt, outcome: "failure",
+  });
+  const snapshot = journal.webSnapshot() as unknown as {
+    usage: { tasks: Record<string, { counters: Record<string, number | null>; gaps: string[] }> };
+    accountability: { tasks: Record<string, { provenance: { calls: { tool: string }[] } }> };
+  };
+  expect(snapshot.accountability.tasks[first]!.provenance.calls).toEqual([]);
+  expect(snapshot.accountability.tasks[second]!.provenance.calls).toMatchObject([{ tool: "bash" }]);
+  expect(snapshot.usage.tasks[first]!.counters).toMatchObject({
+    input: null, output: null, cacheRead: null, cacheWrite: null, reasoning: null,
+  });
+  expect(snapshot.usage.tasks[first]!.gaps).toEqual(expect.arrayContaining([
+    "missing:input", "missing:output", "missing:cost", "source:partial",
+  ]));
+});
+
+
+it("flags observed usage sequence gaps and leaves incomplete cost and counters unknown", () => {
+  const { taskId } = journal.intakeOmpTask("session-gaps", "Review deployment");
+  const base = {
+    sessionId: "session-gaps",
+    epoch: "epoch-gaps",
+    observedAt: "2026-12-24T10:00:00.000Z",
+  };
+  journal.observeOmpSession({
+    ...base, sequence: 1, kind: "usage", sampleId: "u0", usageSequence: 0,
+    usage: { tokensMissing: true },
+  });
+  journal.observeOmpSession({
+    ...base, sequence: 2, kind: "usage", sampleId: "u2", usageSequence: 2,
+    costTotal: 0.5, usage: { input: 4, output: 6 },
+  });
+  const snapshot = journal.webSnapshot() as unknown as {
+    usage: {
+      tasks: Record<string, {
+        counters: Record<string, number | null>;
+        estimate: Record<string, number>;
+        samples: number;
+        gaps: string[];
+      }>;
+      total: { gaps: string[] };
+    };
+  };
+  const usage = snapshot.usage.tasks[taskId]!;
+  expect(usage.samples).toBe(2);
+  expect(usage.gaps).toEqual(expect.arrayContaining([
+    "missing:cost", "missing:input", "missing:output",
+    "missing:cacheRead", "source:partial",
+  ]));
+  expect(usage.estimate).toEqual({});
+  expect(usage.counters.input).toBeNull();
+  expect(snapshot.usage.total.gaps).toContain("sequence:missing");
+});
+
+it("refuses conflicting observed usage sample identities atomically", () => {
+  journal.intakeOmpTask("session-conflict", "Review deployment");
+  const base = {
+    sessionId: "session-conflict",
+    epoch: "epoch-conflict",
+    observedAt: "2026-12-24T10:00:00.000Z",
+  };
+  journal.observeOmpSession({
+    ...base, sequence: 1, kind: "usage", sampleId: "u0", usageSequence: 0,
+    provider: "kz", model: "room-peer", timestamp: 1798095561433,
+    usage: { input: 1, output: 2 },
+  });
+  const watermark = journal.highWatermark();
+  expect(() => journal.observeOmpSession({
+    ...base, sequence: 2, kind: "usage", sampleId: "u0", usageSequence: 1,
+    provider: "kz", model: "room-peer", timestamp: 1798095561434,
+    usage: { input: 3, output: 4 },
+  })).toThrow(/Conflicting source sample/);
+  expect(journal.highWatermark()).toBe(watermark);
+});
+
+it("records repeated observed tool calls and instruction exposures as distinct evidence while deduplicating exact replays", () => {
+  const { taskId } = journal.intakeOmpTask("session-repeat", "Review deployment");
+  const instruction = path.join(directory, "AGENTS.md");
+  const rule = "Follow the deployment checklist.\n";
+  writeFileSync(instruction, rule);
+  const hash = createHash("sha256").update(rule).digest("hex");
+  const base = {
+    sessionId: "session-repeat",
+    epoch: "epoch-repeat",
+    observedAt: "2026-12-24T10:00:00.000Z",
+  };
+  const first = {
+    ...base, sequence: 1, kind: "tool" as const, toolCallId: "call-1",
+    toolName: "read", startedAt: "2026-12-24T10:00:01.000Z",
+    endedAt: "2026-12-24T10:00:02.000Z", outcome: "success" as const, run: 1,
+    instruction: { path: instruction, scope: directory, hash, coverage: "observed" as const },
+  };
+  expect(journal.observeOmpSession(first)).toEqual({ recorded: true, taskId });
+  expect(journal.observeOmpSession(first)).toEqual({ recorded: false, taskId });
+  expect(journal.observeOmpSession({
+    ...first,
+    sequence: 2,
+    startedAt: "2026-12-24T10:00:03.000Z",
+    endedAt: "2026-12-24T10:00:04.000Z",
+    instruction: { path: instruction, scope: directory, hash, coverage: "partial" },
+  })).toEqual({ recorded: true, taskId });
+  const snapshot = journal.webSnapshot() as unknown as {
+    accountability: {
+      tasks: Record<string, { provenance: {
+        calls: { subject: string }[];
+        sources: { subject: string }[];
+        exposures: { subject: string; level: string; coverage: string }[];
+      } }>;
+    };
+  };
+  const provenance = snapshot.accountability.tasks[taskId]!.provenance;
+  expect(provenance.calls).toHaveLength(2);
+  expect(new Set(provenance.calls.map((call) => call.subject)).size).toBe(2);
+  expect(provenance.sources).toHaveLength(1);
+  expect(provenance.exposures).toHaveLength(2);
+  expect(provenance.exposures.map((exposure) => exposure.coverage).sort())
+    .toEqual(["observed", "partial"]);
+  expect(provenance.exposures.every((exposure) => exposure.level === "loaded" && exposure.subject.endsWith(":loaded"))).toBe(true);
+});
+
+
+it("keeps observed execution and turn evidence distinct across session epochs", () => {
+  const { taskId } = journal.intakeOmpTask("session-resume", "Review deployment");
+  const observeEpoch = (epoch: string, observedAt: string) => {
+    const base = { sessionId: "session-resume", epoch, observedAt };
+    journal.observeOmpSession({ ...base, sequence: 1, kind: "session", cwd: directory });
+    journal.observeOmpSession({ ...base, sequence: 2, kind: "turn_end", run: 1 });
+  };
+  observeEpoch("epoch-1", "2026-12-24T10:00:00.000Z");
+  observeEpoch("epoch-2", "2026-12-24T11:00:00.000Z");
+  const snapshot = journal.webSnapshot() as unknown as {
+    details: { progress: { task_id: string; state: string; evidence: string }[] };
+    accountability: { tasks: Record<string, { provenance: { sources: { execution: string }[] } }> };
+  };
+  const turns = snapshot.details.progress.filter(
+    (row) => row.task_id === taskId && row.state === "turn_ended",
+  );
+  expect(turns).toHaveLength(2);
+  expect(turns.map((row) => row.evidence).sort()).toEqual([
+    "observed:session-resume:epoch-1:run:1: OMP interactive turn ended; coverage partial; not acceptance",
+    "observed:session-resume:epoch-2:run:1: OMP interactive turn ended; coverage partial; not acceptance",
+  ]);
 });

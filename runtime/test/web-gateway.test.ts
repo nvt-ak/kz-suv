@@ -303,6 +303,45 @@ it("renders selected task detail from its current contract and escapes observed 
   expect(html).toContain('value="task-a" selected');
 });
 
+it("distinguishes observed interactive session evidence from plain intake", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const html = runInNewContext(
+    `${script}\nsnapshot = input; renderTasks()`,
+    { ...browserSession, document, input: {
+      tasks: [{ id: "omp:observed", state: "intake", brief_revision: "r1", accepting_lead: null }],
+      rooms: [{ id: "room:omp:observed", task_id: "omp:observed", lifecycle: "created", coordinator_id: null }],
+      details: {
+        contracts: [{ task_id: "omp:observed", revision: "r1", contract: { objective: "Review <deployment>" } }],
+        progress: [{
+          task_id: "omp:observed", state: "observed_session", created_at: "2026-12-24T10:00:00Z",
+          evidence: "Interactive OMP session observed; coverage partial; no coordinator, grant or Human approval inferred",
+        }],
+      },
+      accountability: {
+        tasks: {
+          "omp:observed": {
+            provenance: {
+              summary: { observedCalls: 1, denominator: 1, observedAttempts: 1, coverage: "unknown" },
+              calls: [{
+                tool: "read", operation: "tool_execution", subject: "call-1", source: "omp-observed-v1",
+                evidence: "omp-observed:session:epoch:2", observed_at: "2026-12-24T10:00:01Z", coverage: "observed",
+              }],
+              attempts: [], sources: [], exposures: [], claims: [], compliance: [], effectiveness: [],
+            },
+          },
+        },
+      },
+    } },
+  ) as string;
+  expect(html).toContain("Review &lt;deployment&gt;");
+  expect(html).toContain("Observed interactive OMP session");
+  expect(html).toContain("partial coverage");
+  expect(html).toContain("No coordinator, dispatch grant, owned terminal, Human approval or acceptance is inferred");
+  expect(html).toContain("Interactive-session evidence is partial observation, not proof of an authorized dispatch task.");
+  expect(html).not.toContain("Unverified OMP input");
+});
+
 it("serves registered task contracts and progress to Task detail", async () => {
   const contract = {
     task: "task-a", workflow: "workflow", room: "room-a", revision: "r1",

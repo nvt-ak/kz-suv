@@ -28,6 +28,7 @@ export const envelopeSchema = z.strictObject({
     "command.submit",
     "task.provision",
     "task.intake",
+    "task.observe",
     "task.assess",
     "command.ack",
     "command.result",
@@ -43,6 +44,26 @@ export const envelopeSchema = z.strictObject({
 export type Envelope = z.infer<typeof envelopeSchema>;
 export type Source = Envelope["source"];
 const statement = z.string().trim().min(1).max(2048);
+const observedInstruction = z.strictObject({
+  path: statement,
+  scope: statement,
+  hash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+const observedBase = {
+  sessionId: id,
+  epoch: id,
+  sequence: z.number().int().min(1).safe(),
+  observedAt: z.iso.datetime(),
+};
+const observedUsageFields = z.strictObject({
+  input: z.number().int().nonnegative().safe().optional(),
+  output: z.number().int().nonnegative().safe().optional(),
+  cacheRead: z.number().int().nonnegative().safe().optional(),
+  cacheWrite: z.number().int().nonnegative().safe().optional(),
+  totalTokens: z.number().int().nonnegative().safe().optional(),
+  reasoningTokens: z.number().int().nonnegative().safe().optional(),
+  tokensMissing: z.boolean().optional(),
+});
 const grantScope = z.strictObject({
   id, revision: id, taskId: id, resource: z.string().trim().min(1).max(2048),
   action: z.enum(ACTIONS), candidate: id, planRevision: id,
@@ -59,6 +80,51 @@ export const payloadSchemas = {
     prompt: z.string().trim().min(1).max(32768),
     terminalId: id.optional(),
   }),
+  "task.observe": z.discriminatedUnion("kind", [
+    z.strictObject({
+      ...observedBase,
+      kind: z.literal("session"),
+      cwd: statement,
+      terminalId: id.optional(),
+      pid: z.number().int().positive().safe().optional(),
+      instructions: z.array(z.strictObject({
+        path: statement,
+        hash: z.string().regex(/^[0-9a-f]{64}$/),
+        scope: statement.optional(),
+      })).max(32).optional(),
+    }),
+    z.strictObject({
+      ...observedBase,
+      kind: z.literal("tool"),
+      toolCallId: id,
+      toolName: id,
+      startedAt: z.iso.datetime(),
+      endedAt: z.iso.datetime(),
+      outcome: z.enum(["success", "failure", "uncertain"]),
+      run: z.number().int().positive().safe().optional(),
+      instruction: observedInstruction.extend({
+        coverage: z.enum(["observed", "partial"]),
+      }).optional(),
+    }),
+    z.strictObject({
+      ...observedBase,
+      kind: z.literal("usage"),
+      sampleId: id,
+      usageSequence: z.number().int().nonnegative().safe(),
+      run: z.number().int().positive().safe().optional(),
+      provider: z.string().trim().min(1).optional(),
+      model: z.string().trim().min(1).optional(),
+      timestamp: z.number().int().positive().max(8.64e15).optional(),
+      responseId: z.string().trim().min(1).optional(),
+      costTotal: z.number().positive().max(1e9).optional(),
+      usage: observedUsageFields,
+    }),
+    z.strictObject({
+      ...observedBase,
+      kind: z.literal("turn_end"),
+      run: z.number().int().positive().safe(),
+    }),
+  ]),
   "task.assess": z.strictObject({
     task: id,
     instruction: statement,

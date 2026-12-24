@@ -113,9 +113,15 @@ export class ExecutionProvenance {
    source: `operator:${principal}`, observedAt: new Date().toISOString(), coverage: "partial" });
  }
 
+ currentRecord(kind: Row["kind"], subject: string): { id: string; data: Record<string, unknown> } | undefined {
+  const row = this.db.prepare(`SELECT id,data FROM execution_provenance r WHERE r.kind=? AND r.subject=?
+    AND NOT EXISTS(SELECT 1 FROM execution_provenance next WHERE next.supersedes=r.id)`).get(kind,subject) as
+    { id: string; data: string } | undefined;
+  return row ? { id: row.id, data: JSON.parse(row.data) as Record<string, unknown> } : undefined;
+ }
+
  private current(kind: Row["kind"], subject: string): boolean {
-  return !!this.db.prepare(`SELECT 1 FROM execution_provenance r WHERE r.kind=? AND r.subject=?
-    AND NOT EXISTS(SELECT 1 FROM execution_provenance next WHERE next.supersedes=r.id)`).get(kind,subject);
+  return !!this.currentRecord(kind, subject);
  }
 
  project(task: string) {

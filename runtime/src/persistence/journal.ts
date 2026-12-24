@@ -12,7 +12,7 @@ import { CommandLedger } from "./commands.js";
 import { ResourceRegistry } from "./resources.js";
 import { RoomRegistry } from "./rooms.js";
 import { WorkflowEngine, type TaskContract } from "./workflow.js";
-import { UsageLedger } from "./usage.js";
+import { UsageLedger, type UsageSample } from "./usage.js";
 import { TimeHealthLedger } from "./time-health.js";
 import { QualityLedger } from "./quality.js";
 import { ExecutionProvenance } from "./execution-provenance.js";
@@ -61,6 +61,28 @@ export interface CommandAttempt {
   readonly runEvidence: string;
   readonly payloadHash: string;
 }
+
+export type ObservedOmpEvent =
+  | {
+      kind: "session"; sessionId: string; epoch: string; sequence: number; observedAt: string;
+      cwd: string; terminalId?: string; pid?: number; instructions?: { path: string; hash: string; scope?: string }[];
+    }
+  | {
+      kind: "tool"; sessionId: string; epoch: string; sequence: number; observedAt: string;
+      toolCallId: string; toolName: string; startedAt: string; endedAt: string;
+      outcome: "success" | "failure" | "uncertain"; run?: number;
+      instruction?: { path: string; scope: string; hash: string; coverage: "observed" | "partial" };
+    }
+  | {
+      kind: "usage"; sessionId: string; epoch: string; sequence: number; observedAt: string;
+      sampleId: string; usageSequence: number; run?: number;
+      provider?: string; model?: string; timestamp?: number; responseId?: string; costTotal?: number;
+      usage: {
+        input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
+        totalTokens?: number; reasoningTokens?: number; tokensMissing?: boolean;
+      };
+    }
+  | { kind: "turn_end"; sessionId: string; epoch: string; sequence: number; observedAt: string; run: number };
 
 /** Owns its SQLite connection; all durable ingestion writes use one transaction. */
 export class Journal {
@@ -590,6 +612,206 @@ export class Journal {
       this.db.exec("ROLLBACK");
       throw error;
     }
+  }
+
+  /**
+   * Records partial execution evidence from an interactive OMP session attached to its
+   * unverified intake task. Never creates coordinator, ownership, grant or acceptance.
+   */
+  observeOmpSession(input: ObservedOmpEvent): { recorded: boolean; taskId: string } {
+    const key = createHash("sha256").update(input.sessionId).digest("hex");
+    const task = this.db
+      .prepare(`SELECT t.id,t.brief_revision FROM task_contracts c JOIN tasks t ON t.id=c.task_id
+        WHERE json_extract(c.contract,'$.source') LIKE ? ESCAPE '\\' ORDER BY c.created_at DESC LIMIT 1`)
+      .get(`omp-input:${key}%`) as { id: string; brief_revision: string | null } | undefined;
+    if (!task) throw new Error("Observed OMP intake task required");
+    const taskId = task.id;
+    const revision = task.brief_revision ?? "r1";
+    const assignment = `observed-session:${key}`;
+    const run = "run" in input && input.run !== undefined ? input.run : undefined;
+    const sessionExecution = `observed:${input.sessionId}:${input.epoch}`;
+    const execution = run !== undefined
+      ? `${sessionExecution}:run:${run}`
+      : sessionExecution;
+    const eventIdentity = `omp-observed:${input.sessionId}:${input.epoch}:${input.sequence}`;
+    const aggregateId = `omp-observed:${input.sessionId}:${input.epoch}`;
+    const payload = {
+      kind: `observed_${input.kind}`,
+      coverage: "partial",
+      sessionId: input.sessionId,
+      epoch: input.epoch,
+      taskId,
+      revision,
+      ...(input.kind === "session"
+        ? {
+            cwd: input.cwd,
+            terminalId: input.terminalId,
+            pid: input.pid,
+            instructions: input.instructions?.map(({ path: file, hash, scope }) => ({ path: file, hash, scope })),
+          }
+        : input.kind === "tool"
+          ? {
+              toolCallId: input.toolCallId,
+              toolName: input.toolName,
+              startedAt: input.startedAt,
+              endedAt: input.endedAt,
+              outcome: input.outcome,
+              run,
+              instruction: input.instruction
+                ? { path: input.instruction.path, scope: input.instruction.scope,
+                    hash: input.instruction.hash, coverage: input.instruction.coverage }
+                : undefined,
+            }
+          : input.kind === "usage"
+            ? {
+                sampleId: input.sampleId,
+                usageSequence: input.usageSequence,
+                run,
+                provider: input.provider,
+                model: input.model,
+                timestamp: input.timestamp,
+                responseId: input.responseId,
+                costTotal: input.costTotal,
+                usage: input.usage,
+              }
+            : { run: input.run }),
+    };
+    const event: Observation = {
+      id: `${aggregateId}:${input.sequence}`,
+      aggregateId,
+      aggregateSequence: input.sequence,
+      sourceId: "omp-observed-v1",
+      sourceSequence: input.sequence,
+      connectionEpoch: input.epoch,
+      lifetime: input.sessionId,
+      observedAt: input.observedAt,
+      payloadVersion: 1,
+      payload,
+    };
+    const result = this.ingest(event, { version: input.sequence, state: payload }, undefined, undefined, () => {
+      if (input.kind === "session") {
+        this.db.prepare(`INSERT INTO task_progress(task_id,revision,state,evidence,created_at)
+          SELECT ?,?,?,?,? WHERE NOT EXISTS (
+            SELECT 1 FROM task_progress WHERE task_id=? AND revision=? AND state='observed_session'
+          )`).run(
+          taskId, revision, "observed_session",
+          `Interactive OMP session observed in ${input.cwd}; coverage partial; no coordinator, grant or Human approval inferred`,
+          input.observedAt, taskId, revision,
+        );
+        for (const pin of input.instructions ?? [])
+          this.recordObservedInstructionSource(taskId, revision, key, input, pin.path, pin.scope ?? input.cwd, pin.hash);
+        return;
+      }
+      if (input.kind === "tool") {
+        const subject = `${eventIdentity}:${input.toolCallId}`;
+        const identity = {
+          task: taskId, briefRevision: revision, assignment, execution,
+          source: "omp-observed-v1", sourceIdentity: subject, evidence: eventIdentity,
+          observedAt: input.observedAt, occurredAt: input.startedAt, coverage: "observed" as const,
+        };
+        this.executionProvenance.record({
+          ...identity, kind: "call", subject, tool: input.toolName, operation: "tool_execution",
+        });
+        this.executionProvenance.record({
+          ...identity, kind: "attempt", subject: `${subject}:1`, call: subject, attempt: 1,
+          startedAt: input.startedAt, endedAt: input.endedAt, outcome: input.outcome,
+          attribution: "unknown", nativeCorrelation: input.toolCallId,
+        });
+        if (input.instruction) {
+          const source = this.recordObservedInstructionSource(
+            taskId, revision, key, input, input.instruction.path,
+            input.instruction.scope, input.instruction.hash,
+          );
+          const exposureSubject = `${subject}:loaded`;
+          if (!this.executionProvenance.currentRecord("exposure", exposureSubject))
+            this.executionProvenance.record({
+              ...identity, kind: "exposure", subject: exposureSubject,
+              instruction: source, level: "loaded",
+              coverage: input.instruction.coverage,
+            });
+        }
+        return;
+      }
+      if (input.kind === "usage") {
+        const missing = input.usage.tokensMissing === true;
+        const evidence = `${eventIdentity}:usage`;
+        const occurredAt = input.timestamp !== undefined
+          ? new Date(input.timestamp).toISOString()
+          : undefined;
+        const cost = input.costTotal !== undefined && input.provider && input.model &&
+          input.timestamp !== undefined && !missing &&
+          input.usage.input !== undefined && input.usage.output !== undefined
+          ? {
+              kind: "estimate" as const,
+              amountMicros: Math.round(input.costTotal * 1e6),
+              currency: "USD",
+              model: `${input.provider}/${input.model}`,
+              priceRevision: "not reported by OMP",
+              effectiveAt: new Date(input.timestamp).toISOString(),
+              method: "OMP usage.cost.total: server-reported when available, otherwise OMP model pricing",
+              evidence,
+            }
+          : undefined;
+        const sample: UsageSample = {
+          schemaVersion: 1,
+          provider: "omp",
+          nativeSession: input.sessionId,
+          sourceSample: `observed:${input.epoch}:${input.sampleId}`,
+          epoch: input.epoch,
+          sequence: input.usageSequence,
+          observedAt: input.observedAt,
+          ...(occurredAt ? { occurredAt } : {}),
+          semantics: "delta",
+          counters: {
+            input: missing ? null : (input.usage.input ?? null),
+            output: missing ? null : (input.usage.output ?? null),
+            reasoning: missing ? null : (input.usage.reasoningTokens ?? null),
+            cacheRead: missing ? null : (input.usage.cacheRead ?? null),
+            cacheWrite: missing ? null : (input.usage.cacheWrite ?? null),
+          },
+          tokenContract: {
+            cache: "disjoint",
+            reasoning: "included-in-output",
+            evidence: "OMP 19.8.6 Usage contract: input excludes cache; reasoningTokens included in output",
+          },
+          ...(cost ? { cost } : {}),
+          attribution: {
+            taskId, assignmentId: assignment, executionId: execution,
+            briefRevision: revision, evidence,
+          },
+          evidence,
+          coverage: "partial",
+        };
+        this.usage.record(sample);
+        return;
+      }
+      this.recordDispatchTurnEnd(
+        taskId,
+        revision,
+        execution,
+        "OMP interactive turn ended; coverage partial; not acceptance",
+      );
+    });
+    return { recorded: result.inserted, taskId };
+  }
+
+  private recordObservedInstructionSource(
+    taskId: string, revision: string, key: string,
+    event: { sessionId: string; epoch: string; sequence: number; observedAt: string },
+    file: string, scope: string, hash: string,
+  ): string {
+    const subject = `instruction:${key}:${file}`;
+    const existing = this.executionProvenance.currentRecord("source", subject);
+    if (existing?.data.hash === hash) return subject;
+    this.executionProvenance.record({
+      kind: "source", subject, instructionKind: "rule", reference: file, hash, scope,
+      task: taskId, briefRevision: revision, assignment: `observed-session:${key}`,
+      execution: `observed:${event.sessionId}:${event.epoch}`, source: "omp-observed-v1",
+      evidence: `omp-observed:${event.sessionId}:${event.epoch}:${event.sequence}:instruction:${file}`,
+      observedAt: event.observedAt, coverage: "partial",
+      ...(existing ? { supersedes: existing.id } : {}),
+    });
+    return subject;
   }
 
   /** Authenticated provisioner intake; duplicate task IDs fail atomically. */
