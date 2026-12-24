@@ -144,7 +144,7 @@ export class QualityLedger {
   }
   return { findings, decisions: [...latest.values()], confirmedDefects: defects.length,
    confirmedIncidents: incidents.size, rejectionDecisions: rejections.length, severity,
-   coverage: findings.some(f => f.coverage !== "observed") || decisions.some(d => d.coverage !== "observed") ? "partial" : "observed",
+   coverage: !findings.length && !decisions.length ? "unknown" : findings.some(f => f.coverage !== "observed") || decisions.some(d => d.coverage !== "observed") ? "partial" : "observed",
    bugFree: null, agentQualityScore: null };
  }
 }

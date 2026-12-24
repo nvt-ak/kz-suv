@@ -38,6 +38,11 @@ it("retains corrections, disputed and dismissed findings, and does not retroacti
  expect(j.quality.rebuild("task").decisions).toHaveLength(1);
  j.close();
 });
+it("returns unknown coverage when quality ledger is empty", () => {
+ const j=setup();
+ expect(j.quality.rebuild("task").coverage).toBe("unknown");
+ j.close();
+});
 it("separates unknown impact, detection phase, pre-existing from escaped and records observation history",() => {
  const j=setup();
  const observation=j.quality.observation(base);
