@@ -11,6 +11,7 @@ import {
   existsSync,
   mkdtempSync,
   mkdirSync,
+  readFileSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -648,6 +649,11 @@ it.each(["explicit close", "daemon shutdown"])("retains daemon ownership when an
     if (mode === "explicit close") expect(() => owned.close()).toThrow(/mapping changed/);
     await f.daemon!.shutdown("identity drift");
     expect(await f.daemon!.stopped).toMatchObject({ failed: true });
+    const failures = readFileSync(f.paths.logFile, "utf8").trim().split("\n").map((line) => JSON.parse(line))
+      .filter((entry) => entry.event === "omp.close_failed");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]).toMatchObject({ paneId: "p", terminalId: "t" });
+    expect(JSON.stringify(failures[0])).toContain("mapping changed");
     expect(control.close).not.toHaveBeenCalled();
     const inspect = new Journal({ file: f.paths.db, busyTimeoutMs: 1000 });
     try { expect(() => inspect.ownership.acquireDaemon("next owner")).toThrow(/disposition/); }

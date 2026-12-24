@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { DaemonHandle } from "../daemon.js";
 import type { CanonicalRegistry } from "../persistence/canonical.js";
+import { isProcessAlive } from "../lifecycle/identity.js";
 import { nativeIdentity, type NativeIdentity } from "./omp-native.js";
 import type { OmpTarget } from "./omp.js";
 
@@ -278,6 +279,16 @@ export async function launchOwnedOmp(options: {
         close() {
           if (closed) return;
           try {
+            const present = listing.parse(control.list()).spaces.some((space) =>
+              space.tabs.some((tab) => tab.terminals.some(
+                (t) => t.pane === receipt!.pane || t.terminal === receipt!.terminal)));
+            if (!present) {
+              // Already closed in App: settled only once the worker process is gone too.
+              if (isProcessAlive(identity!.pid))
+                throw new Error("Herdr pane is gone but its OMP process is still alive");
+              closed = true;
+              return;
+            }
             // The worker may have exited before shutdown; only close its still-bound pane.
             const current = location(control, receipt!.terminal);
             if (current.space !== expected.space || current.tab !== expected.tab || current.pane !== expected.pane)
@@ -287,7 +298,9 @@ export async function launchOwnedOmp(options: {
               assertLive();
             } else {
               const finished = z.object({ address: z.literal(receipt!.terminal), pid: z.literal(identity!.pid),
-                created_ms: z.literal(incarnation!), state: z.literal("finished"), foreground: z.null() }).safeParse(observed);
+                created_ms: z.literal(incarnation!), state: z.literal("finished"),
+                // Core omits foreground once the program has exited.
+                foreground: z.null().optional() }).safeParse(observed);
               if (!finished.success) throw new Error("Herdr foreground incarnation changed");
             }
             control.close(receipt!.pane);

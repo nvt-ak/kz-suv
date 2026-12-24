@@ -246,9 +246,6 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
             removeState(paths.state, record);
           } finally {
             try {
-              if (createdLogger || options.loggerOwnership === "daemon")
-                await logger.close();
-            } finally {
               try {
                 try {
                   await provisioner?.drain();
@@ -259,10 +256,14 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
                   for (const binding of [...ownedOmp]) {
                     try {
                       binding.close();
-                    } catch {
+                    } catch (err) {
                       // The pane may have moved; close() still revokes the local channel and key.
                       failed = true;
                       unresolvedOmp = true;
+                      logger.warn(
+                        { event: "omp.close_failed", paneId: binding.paneId, terminalId: binding.terminalId, err },
+                        "owned OMP pane not closed; daemon ownership retained",
+                      );
                     }
                   }
                   ownedOmp.clear();
@@ -270,14 +271,18 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
                   if (unresolvedOmp) failed = true;
                   for (const bridge of ompBridges.values()) bridge.close();
                 } finally {
-                  if (journal && daemonFence && !unresolvedOmp)
-                    journal.ownership.releaseDaemon(daemonFence);
+                  // After pane cleanup, so its failures reach the log.
+                  if (createdLogger || options.loggerOwnership === "daemon")
+                    await logger.close();
                 }
               } finally {
-                journal?.close();
-                journal = undefined;
-                releaseLock(paths.lock, record);
+                if (journal && daemonFence && !unresolvedOmp)
+                  journal.ownership.releaseDaemon(daemonFence);
               }
+            } finally {
+              journal?.close();
+              journal = undefined;
+              releaseLock(paths.lock, record);
             }
           }
         }
@@ -435,15 +440,25 @@ export function startDaemon(options: DaemonOptions): DaemonHandle {
             registry: journal.canonical,
           });
         } catch (error) {
-          if (error instanceof UnboundOmpLaunchError) unresolvedOwnedOmp = true;
+          if (error instanceof UnboundOmpLaunchError) {
+            unresolvedOwnedOmp = true;
+            logger.warn(
+              { event: "omp.launch_unbound", paneId: error.paneId, terminalId: error.terminalId, err: error },
+              "OMP launch unbound; daemon ownership will be retained",
+            );
+          }
           throw error;
         }
         if (phase !== "ready" || shuttingDown) {
           try {
             binding.close();
-          } catch {
+          } catch (err) {
             // The pane's disposition is unknown even though its local channel was revoked.
             unresolvedOwnedOmp = true;
+            logger.warn(
+              { event: "omp.close_failed", paneId: binding.paneId, terminalId: binding.terminalId, err },
+              "owned OMP pane not closed; daemon ownership retained",
+            );
           }
           throw new Error("Daemon stopped during OMP launch");
         }

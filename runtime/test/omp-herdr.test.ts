@@ -32,7 +32,7 @@ it.each(["throws after split", "invalid receipt"]) ("quarantines %s as an unreso
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-it.each(["bound", "finished", "finished moved", "moved", "foreground", "incarnation", "source moved", "wrong canonical", "close retry"])(
+it.each(["bound", "finished", "finished moved", "gone", "gone but alive", "moved", "foreground", "incarnation", "source moved", "wrong canonical", "close retry"])(
   "validates owned launcher %s",
   async (scenario) => {
     const temp = mkdtempSync(join(tmpdir(), "kz16-launch-test-"));
@@ -65,7 +65,7 @@ it.each(["bound", "finished", "finished moved", "moved", "foreground", "incarnat
         ],
       }),
       terminal: () => scenario.startsWith("finished") && foreground === -1
-        ? { address: "worker-terminal", pid: process.pid, created_ms: created, state: "finished", foreground: null }
+        ? { address: "worker-terminal", pid: process.pid, created_ms: created, state: "finished" }
         : ({
           address: "worker-terminal",
           pid: foreground,
@@ -175,6 +175,22 @@ it.each(["bound", "finished", "finished moved", "moved", "foreground", "incarnat
         if (scenario === "incarnation") created++;
         if (scenario.startsWith("finished")) foreground = -1;
         if (scenario === "finished moved") pane = "elsewhere";
+        if (scenario.startsWith("gone")) split = false;
+        if (scenario === "gone") {
+          const kill = vi.spyOn(process, "kill").mockImplementation(() => {
+            throw Object.assign(new Error("no such process"), { code: "ESRCH" });
+          });
+          try {
+            result.close();
+            result.close();
+          } finally {
+            kill.mockRestore();
+          }
+          expect(control.close).not.toHaveBeenCalled();
+          expect(bridge.close).toHaveBeenCalledOnce();
+          expect(existsSync(launchKeyFile!)).toBe(false);
+          return;
+        }
         if (scenario !== "bound" && scenario !== "close retry" && scenario !== "finished") {
           expect(assertLive).toThrow();
           expect(() => result.close()).toThrow();
