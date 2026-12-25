@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { auditExecution, type ToolAudit } from "./execution-audit.js";
 
 export const EXECUTION_PROVENANCE_SCHEMA = `
 CREATE TABLE execution_provenance (
@@ -23,7 +24,7 @@ type Identity = {
  source: string; sourceIdentity?: string; evidence: string; observedAt: string; occurredAt?: string;
  coverage: Coverage; supersedes?: string;
 };
-type ToolCall = Identity & { kind: "call"; subject: string; tool: string; version?: string; operation: string };
+type ToolCall = Identity & { kind: "call"; subject: string; tool: string; version?: string; operation: string; audit?: ToolAudit };
 type ToolAttempt = Identity & { kind: "attempt"; subject: string; call: string; attempt: number;
  startedAt?: string; endedAt?: string; outcome: "success" | "failure" | "uncertain";
  error?: "invalid_arguments" | "permission_denied" | "timeout" | "transport" | "execution" | "output_contract";
@@ -137,6 +138,7 @@ export class ExecutionProvenance {
    ? "unknown"
    : rows.some(r => r.coverage === "partial") ? "partial" : "observed";
   return { calls, attempts, sources, exposures, claims, compliance, effectiveness, interpretations,
+   audit: auditExecution(calls, attempts),
    summary: { observedCalls: observed.length, observedAttempts: attempts.filter(a => a.coverage === "observed").length,
     firstAttemptSuccess: observed.filter(c => attemptsFor(c.subject).some(a => a.attempt === 1 && a.outcome === "success")).length,
     retryRecovery: observed.filter(c => attemptsFor(c.subject).some(a => a.attempt > 1 && a.outcome === "success")).length,

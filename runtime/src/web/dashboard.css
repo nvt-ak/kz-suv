@@ -674,6 +674,90 @@ td {
   display: block;
   margin-top: 4px;
 }
+.audit-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.audit-fact {
+  min-width: 0;
+  padding: 12px;
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  border-radius: 8px;
+}
+.audit-fact dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+.audit-fact dd {
+  margin: 4px 0 0;
+}
+.audit-fact strong {
+  display: block;
+  font-size: 16px;
+}
+.audit-fact small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.audit-fact.good strong,
+.tool-call.pass > summary .tool-result {
+  color: var(--success);
+}
+.audit-fact.warn strong,
+.tool-call.unknown > summary .tool-result {
+  color: var(--warning);
+}
+.audit-fact.bad strong,
+.tool-call.fail > summary .tool-result {
+  color: var(--error);
+}
+.tool-run h4 {
+  margin: 16px 0 4px;
+}
+.tool-run h4 small,
+.tool-group > summary {
+  color: var(--muted);
+}
+.tool-run summary {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: 8px;
+  padding: 8px 4px;
+  border-top: 1px solid var(--outline-variant);
+  font-size: 13px;
+  cursor: pointer;
+}
+.tool-run summary:hover {
+  background: var(--surface-high);
+}
+.tool-name {
+  overflow-wrap: anywhere;
+}
+.tool-name small,
+.tool-evidence small {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.tool-result,
+.tool-time {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.tool-group > .tool-call {
+  margin-left: 16px;
+}
+.tool-evidence {
+  padding: 4px 4px 12px 76px;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+}
+.tool-evidence button {
+  margin-left: 8px;
+}
 .provenance-filter-bar {
   gap: 8px;
   display: flex;
@@ -1155,7 +1239,10 @@ button.kpi:hover {
 }
 
 .usage-time-scroll {
+  max-height: 480px;
   overflow-x: auto;
+  overflow-y: auto;
+  padding-right: 6px;
   overscroll-behavior: contain;
   scrollbar-color: var(--outline-variant) var(--surface-low);
 }
@@ -1797,6 +1884,11 @@ button.kpi:hover {
   color: var(--on-warning-container);
 }
 
+.quality-status.failed {
+  border: 1px solid var(--error);
+  color: var(--error);
+}
+
 .quality-status.unknown {
   background: var(--surface-container);
   border: 1px solid var(--outline-variant);
@@ -1875,6 +1967,14 @@ button.kpi:hover {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.quality-trace-scroll {
+  max-height: 480px;
+  overflow: auto;
+  padding-right: 6px;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--outline-variant) var(--surface-low);
 }
 
 .quality-detail h3 {

@@ -319,6 +319,11 @@ it("renders retained provenance evidence in Quality & audit without inventing fi
     startedAt: "2026-12-24T10:00:01.000Z", endedAt: "2026-12-24T10:00:02.000Z",
     outcome: "success",
   });
+  journal.observeOmpSession({
+    ...base, sequence: 3, kind: "tool", toolCallId: "call-2", toolName: "grep",
+    startedAt: "2026-12-24T10:00:03.000Z", endedAt: "2026-12-24T10:00:04.000Z",
+    outcome: "failure",
+  });
   const snapshot = journal.webSnapshot() as {
     accountability: {
       tasks: Record<string, {
@@ -336,7 +341,10 @@ it("renders retained provenance evidence in Quality & audit without inventing fi
     { ...browserSession, document, input: snapshot, taskId },
   ) as string;
   expect(html).toContain(`${taskId} · quality unknown · provenance partial`);
-  expect(html).toContain("Observed calls 1 / denominator 1");
+  expect(html).toContain("Observed calls 2 / denominator 2");
+  expect(html).toContain('<span class="quality-status healthy">pass</span>');
+  expect(html).toContain('<span class="quality-status failed">fail</span>');
+  expect(html).toContain("<strong>1/2</strong>");
   expect(html).toContain("read · tool_execution");
   expect(html).toContain("Interactive-session evidence is partial observation");
   expect(html).toContain("No retained quality findings or decisions; quality coverage unknown.");
@@ -399,6 +407,7 @@ it("distinguishes observed interactive session evidence from plain intake", () =
   expect(html).toContain("partial coverage");
   expect(html).toContain("No coordinator, dispatch grant, owned terminal, Human approval or acceptance is inferred");
   expect(html).toContain("Interactive-session evidence is partial observation, not proof of an authorized dispatch task.");
+  expect(html).toContain("Outside a run / unknown");
   expect(html).not.toContain("Unverified OMP input");
 });
 

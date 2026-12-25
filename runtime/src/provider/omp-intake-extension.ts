@@ -1,10 +1,12 @@
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { defaultDataDir, resolvePaths } from "../config/paths.js";
 import { LocalClient } from "../ipc/client.js";
 import { OPERATOR_CREDENTIAL_FILE, readOperator } from "../ipc/gateway.js";
+import type { ToolAudit } from "../persistence/execution-audit.js";
+import { classifyToolCall, completeToolAudit, findRepoRoot, type AuditScope } from "./tool-audit.js";
 
 type Context = {
   sessionManager: {
@@ -60,6 +62,7 @@ type ObservedEvent = ObservedBase &
         endedAt: string;
         outcome: "success" | "failure" | "uncertain";
         run?: number;
+        audit?: ToolAudit;
         instruction?: {
           path: string;
           scope: string;
@@ -93,6 +96,7 @@ type ObservedEvent = ObservedBase &
 type RunningTool = {
   toolName: string;
   startedAt: string;
+  audit: ToolAudit;
   run?: number;
   instruction?: InstructionPin;
 };
@@ -108,6 +112,7 @@ type SessionState = {
   run: number;
   activeRun: number;
   cwd: string;
+  auditScope: AuditScope;
   instructions: InstructionPin[];
   queue: ObservedEvent[];
   flushing: boolean;
@@ -154,21 +159,6 @@ function canonicalPath(file: string): string {
     const parent = path.dirname(resolved);
     if (parent === resolved) return resolved;
     return path.join(canonicalPath(parent), path.basename(resolved));
-  }
-}
-
-function findRepoRoot(cwd: string): string | undefined {
-  let directory = path.resolve(cwd);
-  while (true) {
-    try {
-      lstatSync(path.join(directory, ".git"));
-      return directory;
-    } catch {
-      // Keep walking up.
-    }
-    const parent = path.dirname(directory);
-    if (parent === directory) return undefined;
-    directory = parent;
   }
 }
 
@@ -728,6 +718,7 @@ export default function activate(pi: Extension): void {
         run: 0,
         activeRun: 0,
         cwd,
+        auditScope: { cwd, repoRoot: findRepoRoot(cwd), salt: randomBytes(32) },
         instructions,
         queue: [],
         flushing: false,
@@ -803,6 +794,7 @@ export default function activate(pi: Extension): void {
         startedAt: running.startedAt,
         endedAt,
         outcome: "uncertain",
+        audit: running.audit,
         ...(running.run ? { run: running.run } : {}),
       });
     }
@@ -842,6 +834,7 @@ export default function activate(pi: Extension): void {
     state.runningTools.set(boundedId(toolCallId), {
       toolName: boundedId(toolName),
       startedAt: new Date().toISOString(),
+      audit: classifyToolCall(toolName, args, state.auditScope),
       ...(state.activeRun > 0 ? { run: state.activeRun } : {}),
       ...(pin ? { instruction: pin } : {}),
     });
@@ -871,6 +864,7 @@ export default function activate(pi: Extension): void {
       startedAt: running.startedAt,
       endedAt: new Date().toISOString(),
       outcome: isError ? "failure" : "success",
+      audit: completeToolAudit(running.audit, result),
       ...(running.run ? { run: running.run } : {}),
       ...(running.instruction && coverage
         ? {

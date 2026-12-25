@@ -397,6 +397,166 @@ const provenanceFilterState = (task) => {
   if (!provenanceFilters[taskId]) provenanceFilters[taskId] = "all";
   return provenanceFilters[taskId];
 };
+const elapsed = (ms) =>
+  !Number.isFinite(ms) || ms < 0
+    ? "duration unknown"
+    : ms < 1000
+      ? `${Math.round(ms)} ms`
+      : ms < 60000
+        ? `${(ms / 1000).toFixed(1)} s`
+        : `${Math.floor(ms / 60000)}m ${Math.floor((ms % 60000) / 1000)}s`;
+const targetLabel = (target) =>
+  target.path.startsWith("hidden:")
+    ? "path hidden"
+    : `${target.path}${target.location === "cwd" ? "" : ` (${target.location === "repo" ? "outside working directory" : "outside repository"})`}`;
+function auditSummary(audit) {
+  if (!audit) return "";
+  const { verification, failures, changes, risks, loops, time } = audit;
+  const complete = audit.total > 0 && audit.classified === audit.total;
+  const count = (state) => failures.filter((f) => f.state === state).length;
+  const outside = changes.files.filter((f) => f.location !== "cwd").length;
+  const unread = changes.files.filter((f) => f.read === "not_observed").length;
+  const riskCounts = {};
+  for (const { risk } of risks) riskCounts[risk] = (riskCounts[risk] || 0) + 1;
+  const none = complete ? "0 observed" : "unknown";
+  const facts = [
+    [
+      "Verification",
+      verification.status.replace("_", " "),
+      `${verification.reason}${verification.checks.length ? ` (${verification.checks.join(", ")})` : ""}`,
+      { verified: "good", failing: "bad", stale: "warn", none: "warn" }[verification.status],
+    ],
+    [
+      "Failures",
+      num(failures.length),
+      failures.length
+        ? `${count("recovered")} with a later pass · ${count("unresolved")} without · ${count("unknown")} unknown`
+        : "No failed calls observed",
+      count("unresolved") ? "warn" : "",
+    ],
+    [
+      "Files changed",
+      changes.files.length ? num(changes.files.length) : changes.untracked ? "unknown" : none,
+      `${outside} outside working directory · ${unread} edited with no read observed${changes.untracked ? ` · ${changes.untracked} calls changed files not listed` : ""}`,
+      outside || unread ? "warn" : "",
+    ],
+    [
+      "Risky actions",
+      risks.length ? num(risks.length) : none,
+      Object.entries(riskCounts)
+        .map(([risk, total]) => `${risk.replace("_", " ")} ×${total}`)
+        .join(" · ") || "Shell labels are heuristic",
+      risks.length ? "warn" : "",
+    ],
+    [
+      "Repeated calls",
+      loops.length ? num(loops.length) : none,
+      loops.map((loop) => `${loop.tool} ×${loop.count}`).join(" · ") ||
+        "Same call 3+ times with no change between",
+      loops.length ? "warn" : "",
+    ],
+    [
+      "Slowest call",
+      time.slowest ? elapsed(time.slowest.ms) : "unknown",
+      time.tools
+        .slice(0, 3)
+        .map((t) => `${t.tool} ${elapsed(t.ms)}`)
+        .join(" · "),
+      "",
+    ],
+  ];
+  return `<dl class="audit-summary">${facts
+    .map(
+      ([label, value, hint, level]) =>
+        `<div class="audit-fact ${level || ""}"><dt>${escape(label)}</dt><dd><strong>${escape(value)}</strong><small>${escape(hint)}</small></dd></div>`,
+    )
+    .join("")}</dl><p class="muted">Audit metadata on ${num(audit.classified)} of ${num(audit.total)} calls. Signals for review, not a quality verdict.</p>`;
+}
+const callResult = (p, call, lastAttempt) =>
+  p.audit?.results?.[call.id] ||
+  { success: "pass", failure: "fail" }[lastAttempt?.outcome] ||
+  "unknown";
+function renderToolRuns(p, alertsOnly) {
+  const attempts = new Map();
+  for (const attempt of p.attempts || []) {
+    if (!attempts.has(attempt.call)) attempts.set(attempt.call, []);
+    attempts.get(attempt.call).push(attempt);
+  }
+  const failures = new Map((p.audit?.failures || []).map((f) => [f.call, f]));
+  const items = (p.calls || [])
+    .map((call) => {
+      const tries = (attempts.get(call.subject) || []).sort((a, b) => a.attempt - b.attempt);
+      const last = tries.at(-1);
+      const result = callResult(p, call, last);
+      const start = Date.parse(last?.startedAt || call.occurred_at || call.observed_at);
+      return { call, tries, result, start, ms: Date.parse(last?.endedAt) - Date.parse(last?.startedAt), failure: failures.get(call.id) };
+    })
+    .sort((a, b) => (a.start || 0) - (b.start || 0));
+  const position = new Map(items.map((item, index) => [item.call.id, index + 1]));
+  const runs = new Map();
+  for (const item of items) {
+    const alert =
+      item.result === "unknown" ||
+      (item.result === "fail" && item.failure?.state !== "recovered") ||
+      item.call.audit?.risks?.length;
+    if (alertsOnly && !alert) continue;
+    const execution = item.call.execution || "";
+    // An observed session without a run suffix ran outside any known turn.
+    const key = execution.startsWith("observed:") && !/:run:\d+$/.test(execution) ? "" : execution;
+    if (!runs.has(key)) runs.set(key, []);
+    runs.get(key).push(item);
+  }
+  if (!runs.size)
+    return empty(alertsOnly ? "No unresolved tool calls observed." : "No calls retained; source completeness unknown.");
+  const renderCall = ({ call, tries, result, ms, failure }) => {
+    const audit = call.audit;
+    const what = [
+      audit?.checks?.join(" + "),
+      (audit?.targets || []).map(targetLabel).join(", "),
+      audit?.risks?.map((risk) => risk.replace("_", " ")).join(", "),
+    ].filter(Boolean);
+    const notes = [
+      audit?.exitCode !== undefined ? `exit ${audit.exitCode}` : "",
+      audit?.background ? "still running when the call returned" : "",
+      audit?.checks && !audit.conclusive ? "check result not visible" : "",
+      failure?.state === "recovered" ? `later pass at call #${position.get(failure.laterSuccess)}` : "",
+      failure?.state === "unresolved" ? "no later pass observed" : "",
+      tries.length > 1 ? `${tries.length} attempts` : "",
+    ].filter(Boolean);
+    const id = call.id || call.subject;
+    return `<details class="tool-call ${result}" data-detail="${escape(id)}"><summary><span class="tool-result">${result}</span><span class="tool-name"><strong>#${position.get(call.id)} ${escape(call.tool)}</strong> ${escape(what.join(" · "))}${notes.length ? `<small>${escape(notes.join(" · "))}</small>` : ""}</span><span class="tool-time">${elapsed(ms)}</span></summary><div class="tool-evidence"><code>${escape(call.subject)}</code><button class="secondary" type="button" data-copy="${escape(call.subject)}">Copy ID</button><small>${escape(evidence(call))}</small>${tries.map((t) => `<small>attempt ${t.attempt} · ${escape(t.error || t.outcome)} · ${escape(evidence(t))}</small>`).join("")}</div></details>`;
+  };
+  const routine = ({ call, result }) =>
+    result === "pass" && ["read", "search"].includes(call.audit?.action);
+  return [...runs]
+    .reverse()
+    .map(([execution, calls]) => {
+      const [, session, run] = /^observed:(.+):[^:]+:run:(\d+)$/.exec(execution) || [];
+      const title = run
+        ? `Run ${run} · session ${session.slice(0, 8)}`
+        : execution
+          ? `Attempt ${execution.slice(0, 40)}`
+          : "Outside a run / unknown";
+      const blocks = [];
+      for (let index = 0; index < calls.length; ) {
+        let end = index;
+        while (end < calls.length && routine(calls[end])) end++;
+        if (end - index < 2) {
+          blocks.push(renderCall(calls[index++]));
+          continue;
+        }
+        const group = calls.slice(index, end);
+        const tools = {};
+        for (const { call } of group) tools[call.tool] = (tools[call.tool] || 0) + 1;
+        blocks.push(
+          `<details class="tool-group" data-detail="group:${escape(group[0].call.id)}"><summary><span class="tool-result">pass</span><span class="tool-name">${escape(Object.entries(tools).map(([tool, total]) => `${tool} ×${total}`).join(" · "))}</span><span class="tool-time">${elapsed(group.reduce((sum, item) => sum + item.ms, 0))}</span></summary>${group.map(renderCall).join("")}</details>`,
+        );
+        index = end;
+      }
+      return `<section class="tool-run"><h4 title="${escape(execution)}">${escape(title)} <small>${calls.length} calls</small></h4>${blocks.join("")}</section>`;
+    })
+    .join("");
+}
 function renderProvenance(task) {
   const taskId = typeof task === "object" && task !== null ? task.id : task;
   const p = account(taskId)?.provenance;
@@ -430,8 +590,6 @@ function renderProvenance(task) {
   );
   const filterBar = `<div class="provenance-filter-bar" style="display:flex;gap:8px;padding-bottom:12px;align-items:center;flex-wrap:wrap;"><span class="label">Provenance view</span><button class="secondary ${filter === "all" ? "active" : ""}" type="button" data-provenance-filter="all" data-task-id="${escape(taskId)}">All (${totalCount})</button><button class="secondary ${filter === "unresolved" ? "active" : ""}" type="button" data-provenance-filter="unresolved" data-task-id="${escape(taskId)}">Unresolved / Alerts</button></div>`;
 
-  const calls = maybeFilter(p.calls);
-  const attempts = maybeFilter(p.attempts);
   const sources = maybeFilter(p.sources);
   const exposures = maybeFilter(p.exposures);
   const claims = maybeFilter(p.claims);
@@ -440,10 +598,10 @@ function renderProvenance(task) {
   const interpretations = maybeFilter(p.interpretations);
 
   const content = `<div class="task-provenance-scroll">
-    ${p.calls?.length || p.attempts?.length ? `<h3>Tool calls &amp; attempts</h3>${list(calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}` : ""}
+    ${p.calls?.length || p.attempts?.length ? `<h3>Tool calls by run</h3>${renderToolRuns(p, filter === "unresolved")}` : ""}
     ${p.sources?.length || p.exposures?.length || p.claims?.length || p.compliance?.length || p.effectiveness?.length || p.interpretations?.length ? `<h3>Instruction sources / exposure / assessment</h3>${list(sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(compliance, "compliance decisions", (r) => `${r.obligation} · ${r.action} · ${r.decision} by ${r.assessor}: ${r.rationale}${r.precedenceEvidence ? ` · precedence: ${r.precedenceEvidence}` : ""} · ${r.instruction}`)}${list(effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${num(r.sampleSize)}`)}${list(interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}: ${r.rationale}`)}` : ""}
   </div>`;
-  return `${summary}${filterBar}${content}`;
+  return `${auditSummary(p.audit)}${summary}${filterBar}${content}`;
 }
 const pick = (id, values, all = "All") =>
   `<label class="label" for="${id}">${id.replace("filter-", "")}</label> <select id="${id}"><option value="">${all}</option>${values.map((v) => `<option value="${escape(v)}" ${filters[id] === v ? "selected" : ""}>${escape(v)}</option>`).join("")}</select>`;
@@ -454,9 +612,19 @@ const unique = (rows, key) =>
 function renderUsage() {
   const samples = snapshot.accountability?.usageSamples || [];
   const facets = snapshot.accountability?.usageFacets || {};
+  const capped = Boolean(snapshot.accountability?.limits?.usageSamples);
   const keys = ["task", "execution", "provider", "model"];
   const optionsFor = (key) =>
-    Array.isArray(facets[key]) ? facets[key] : unique(samples, key);
+    key === "task"
+      ? [
+          ...new Set([
+            ...(Array.isArray(facets.task) ? facets.task : unique(samples, "task")),
+            ...Object.keys(snapshot.accountability?.tasks || {}),
+          ]),
+        ].sort()
+      : Array.isArray(facets[key])
+        ? facets[key]
+        : unique(samples, key);
   const filtered = samples.filter((r) =>
     keys.every(
       (key) => !filters[`filter-${key}`] || r[key] === filters[`filter-${key}`],
@@ -514,7 +682,7 @@ function renderUsage() {
         )}</div>${costItems.length ? `<div class="cost-grid">${costItems.join("")}</div>` : `<div class="inset-empty">No billed or estimated cost retained in this aggregate. Absent cost is not zero cost.</div>`}${row("Shared / unallocated samples", usage.shared?.samples ?? "unknown")}<div class="usage-gaps"><span class="label">Gaps</span>${totals.gaps.map((gap) => badge(gap)).join("") || badge("completeness unknown")}</div>`
     : empty("Usage unavailable: no retained source sample; not zero.");
   const filteredPanel = filterActive
-    ? `<article class="card wide"><h2>Filtered selection · ${num(filtered.length)} of ${num(samples.length)} samples</h2><p class="muted">Token counters are not exposed per sample; only per-sample cost can be summed here.</p>${Object.entries(
+    ? `<article class="card wide"><h2>Filtered selection · ${num(filtered.length)} of ${num(samples.length)} loaded samples${capped ? ` (capped projection, ${num(totals?.samples ?? samples.length)} retained total)` : ""}</h2><p class="muted">Token counters are not exposed per sample; only per-sample cost can be summed here.${capped ? " Loaded samples are a capped projection of the retained total; this sum can undercount true filtered cost." : ""}</p>${Object.entries(
         filteredCost.billed,
       )
         .map(([k, v]) => row(`Billed ${k}`, amount(v)))
@@ -557,9 +725,15 @@ function renderUsage() {
     (r) =>
       `<tr><td>${text(r.task)} / ${text(r.execution)}</td><td>${text(r.provider)} / ${text(r.nativeSession)}</td><td>${text(r.model)} / ${r.cost ? `${text(r.cost.kind)} ${amount(r.cost.amountMicros)} ${text(r.cost.currency)}` : "unknown"}</td><td>${text(r.evidence)} · ${text(r.at)} · ${text(r.coverage)}</td></tr>`,
   );
+  const realTotal = totals?.samples ?? samples.length;
+  const loadedNote = capped
+    ? ` (${num(samples.length)} loaded of ${num(realTotal)} retained total, capped projection)`
+    : filtered.length !== samples.length
+      ? ` (${num(samples.length)} retained total)`
+      : "";
   const sampleStatus = filtered.length
-    ? `Showing ${num(samplePage.start + 1)}–${num(samplePage.start + sampleRows.length)} of ${num(filtered.length)} source sample${filtered.length === 1 ? "" : "s"}${filtered.length !== samples.length ? ` (${num(samples.length)} retained total)` : ""}`
-    : `Showing 0 of ${num(filtered.length)} source samples${samples.length ? ` (${num(samples.length)} retained total)` : ""}`;
+    ? `Showing ${num(samplePage.start + 1)}–${num(samplePage.start + sampleRows.length)} of ${num(filtered.length)} source sample${filtered.length === 1 ? "" : "s"}${loadedNote}`
+    : `Showing 0 of ${num(filtered.length)} source samples${samples.length ? loadedNote : ""}`;
   const scope = filters["filter-task"]
     ? "Selected task"
     : "All projected tasks";
@@ -612,30 +786,30 @@ const qualityCallTime = (record) =>
   record?.occurred_at ??
   record?.occurredAt ??
   "";
-function qualityCallRow(record) {
+function qualityCallRow(record, result) {
   const tool = qualityMark(record?.tool);
   const operation = qualityMark(record?.operation);
-  const coverage = qualityMark(record?.coverage);
-  const status = coverage === "observed" ? "recorded" : coverage;
-  const tone =
-    coverage === "observed"
-      ? "healthy"
-      : coverage === "unknown"
-        ? "unknown"
-        : "partial";
-  const trace =
+  const tone = { pass: "healthy", fail: "failed" }[result] || "unknown";
+  const trace = `${
     [record?.source, record?.evidence].filter(Boolean).join(" · ") ||
-    "source/evidence unknown";
+    "source/evidence unknown"
+  } · coverage ${qualityMark(record?.coverage)}`;
   return `<tr>
     <td><span class="quality-tool-chip${tool === "read" ? " secondary" : ""}" title="${escape(`${tool} · ${operation}`)}">${escape(tool)}</span></td>
     <td><div class="quality-trace-stack"><span class="quality-trace-id">${escape(qualityMark(record?.subject ?? record?.id))}</span><span class="quality-trace-meta">${escape(trace)}</span></div></td>
     <td class="quality-time">${escape(qualityMark(record?.observed_at ?? record?.observedAt))}</td>
-    <td><span class="quality-status ${tone}">${escape(status)}</span></td>
+    <td><span class="quality-status ${tone}">${escape(result)}</span></td>
   </tr>`;
 }
 function renderQualityProvenance(taskId, provenance, index) {
   const calls = Array.isArray(provenance?.calls) ? provenance.calls : [];
   const summary = provenance?.summary || {};
+  const lastAttempts = new Map();
+  for (const attempt of provenance?.attempts || [])
+    if (attempt.attempt >= (lastAttempts.get(attempt.call)?.attempt ?? 0))
+      lastAttempts.set(attempt.call, attempt);
+  const resultOf = (call) =>
+    callResult(provenance, call, lastAttempts.get(call.subject));
   const state = qualityState(taskId);
   const tools = [
     ...new Set(calls.map((call) => call?.tool).filter(Boolean)),
@@ -662,6 +836,7 @@ function renderQualityProvenance(taskId, provenance, index) {
       call?.evidence,
       call?.execution,
       call?.coverage,
+      resultOf(call),
       qualityCallTime(call),
     ]
       .filter((value) => value !== null && value !== undefined)
@@ -681,7 +856,7 @@ function renderQualityProvenance(taskId, provenance, index) {
         `<button type="button" class="quality-filter${state.tool === tool ? " is-active" : ""}" data-quality-tool="${escape(taskId)}" data-tool-filter="${escape(tool)}" aria-pressed="${state.tool === tool}">${escape(tool)}</button>`,
     ),
   ].join("");
-  const rows = shown.map(qualityCallRow).join("");
+  const rows = shown.map((call) => qualityCallRow(call, resultOf(call))).join("");
   const emptyMessage = calls.length
     ? "No observed tool calls match this filter."
     : "No tool calls, attempts, instruction sources or assessments retained; source completeness unknown.";
@@ -706,10 +881,11 @@ function renderQualityProvenance(taskId, provenance, index) {
       </div>
       <div class="quality-metrics" role="group" aria-label="Provenance summary">
         <div class="quality-metric-tile"><span>Observed</span><strong>${escape(qualityMark(summary.observedCalls) === "unknown" ? "unknown" : num(summary.observedCalls))}</strong></div>
-        <div class="quality-metric-tile"><span>Denominator</span><strong>${escape(qualityMark(summary.denominator) === "unknown" ? "unknown" : num(summary.denominator))}</strong></div>
+        <div class="quality-metric-tile"><span>First-try pass</span><strong>${summary.denominator ? `${num(summary.firstAttemptSuccess)}/${num(summary.denominator)}` : "unknown"}</strong></div>
         <div class="quality-metric-tile"><span>Attempts</span><strong>${escape(qualityMark(summary.observedAttempts) === "unknown" ? "unknown" : num(summary.observedAttempts))}</strong></div>
       </div>
     </header>
+    ${calls.length ? auditSummary(provenance.audit) : ""}
     <div class="quality-toolbar">
       <div class="quality-tool-filters" role="group" aria-label="Filter tool calls by tool name">${filterButtons}</div>
       <div class="quality-search">
@@ -719,7 +895,7 @@ function renderQualityProvenance(taskId, provenance, index) {
     </div>
     <div class="quality-table-scroll">
       <table class="quality-table">
-        <thead><tr><th scope="col">TOOL</th><th scope="col">EXECUTION &amp; TRACE ID</th><th scope="col">TIMESTAMP</th><th scope="col">STATUS</th></tr></thead>
+        <thead><tr><th scope="col">TOOL</th><th scope="col">EXECUTION &amp; TRACE ID</th><th scope="col">TIMESTAMP</th><th scope="col">RESULT</th></tr></thead>
         <tbody>${rows || `<tr><td colspan="4" class="quality-table-empty">${escape(emptyMessage)}</td></tr>`}</tbody>
       </table>
     </div>
@@ -758,12 +934,12 @@ function renderQualityDetails(quality) {
     </article>
   </div>`;
 }
-function renderProvenanceDetails(provenance) {
+function renderProvenanceDetails(taskId, provenance, index) {
   if (!hasProvenanceEvidence(provenance)) return "";
   return `<div class="quality-details-grid two">
     <article class="quality-card quality-detail">
-      <header class="quality-detail-head"><h3>Tool attempts &amp; trace</h3><span class="quality-count">${num(Array.isArray(provenance.attempts) ? provenance.attempts.length : 0)}</span></header>
-      ${list(provenance.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}
+      <header class="quality-detail-head"><h3 id="tool-trace-title-${index}">Tool attempts &amp; trace</h3><span class="quality-count">${num(Array.isArray(provenance.attempts) ? provenance.attempts.length : 0)}</span></header>
+      <div id="tool-trace-${index}" class="quality-trace-scroll" data-scroll-key="${escape(taskId)}" role="region" aria-labelledby="tool-trace-title-${index}" tabindex="0">${renderToolRuns(provenance, false)}</div>
     </article>
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Instruction sources &amp; exposure</h3></header>
@@ -845,7 +1021,7 @@ function renderQualityTask(id, account, index) {
     </div>
     ${renderQualityProvenance(id, provenance, index)}
     ${renderQualityDetails(quality)}
-    ${renderProvenanceDetails(provenance)}
+    ${renderProvenanceDetails(id, provenance, index)}
   </section>`;
 }
 function renderQualityAudit(audit) {
@@ -951,6 +1127,9 @@ function patchTasks(picker, html) {
   const provEl = document.querySelector(".task-provenance-scroll");
   const eventsScroll = eventsEl?.scrollTop;
   const provScroll = provEl?.scrollTop;
+  const opened = new Set(
+    [...(provEl?.querySelectorAll("details[open]") || [])].map((el) => el.dataset.detail),
+  );
 
   const template = document.createElement("template");
   template.innerHTML = html;
@@ -968,6 +1147,9 @@ function patchTasks(picker, html) {
   body.forEach((element) => element.remove());
   context.after(...[...next.children].slice(1));
 
+  document.querySelectorAll(".task-provenance-scroll details").forEach((el) => {
+    el.open = opened.has(el.dataset.detail);
+  });
   if (eventsScroll && document.querySelector(".task-events")) {
     document.querySelector(".task-events").scrollTop = eventsScroll;
   }
@@ -1008,7 +1190,26 @@ function render() {
     typeof active?.selectionStart === "number" ? active.selectionStart : null;
   const selectionEnd =
     typeof active?.selectionEnd === "number" ? active.selectionEnd : null;
+  const traces = new Map(
+    [...document.querySelectorAll("[data-scroll-key]")].map((el) => [
+      el.dataset.scrollKey,
+      {
+        top: el.scrollTop,
+        open: new Set(
+          [...el.querySelectorAll("details[open]")].map((d) => d.dataset.detail),
+        ),
+      },
+    ]),
+  );
   $("content").innerHTML = html;
+  document.querySelectorAll("[data-scroll-key]").forEach((el) => {
+    const previous = traces.get(el.dataset.scrollKey);
+    if (!previous) return;
+    el.querySelectorAll("details").forEach((d) => {
+      d.open = previous.open.has(d.dataset.detail);
+    });
+    el.scrollTop = previous.top;
+  });
   document
     .querySelectorAll('#content select[id^="filter-"]')
     .forEach((select) =>
@@ -1146,6 +1347,14 @@ $("content").addEventListener("click", (event) => {
     document
       .querySelector(`nav [data-view="${button.dataset.openView}"]`)
       ?.click();
+  const copyButton = event.target.closest("[data-copy]");
+  if (copyButton) {
+    navigator.clipboard.writeText(copyButton.dataset.copy).then(
+      () => (copyButton.textContent = "Copied"),
+      () => (copyButton.textContent = "Copy failed"),
+    );
+    return;
+  }
   const provenanceBtn = event.target.closest("[data-provenance-filter]");
   if (provenanceBtn) {
     const taskId = provenanceBtn.getAttribute("data-task-id");

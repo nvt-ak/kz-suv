@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { ACTIONS } from "../persistence/policy.js";
+import { CHECK_KINDS, TOOL_RISKS } from "../persistence/execution-audit.js";
 
 export const VERSION = 1;
 export const limitsSchema = z.strictObject({
@@ -48,6 +49,23 @@ const observedInstruction = z.strictObject({
   path: statement,
   scope: statement,
   hash: z.string().regex(/^[0-9a-f]{64}$/),
+});
+/** Labels, bounded paths and keyed hashes only; strict so raw arguments or output cannot ride along. */
+export const observedAudit = z.strictObject({
+  action: z.enum(["read", "search", "edit", "shell", "other"]),
+  effect: z.enum(["none", "write", "unknown"]),
+  fingerprint: z.string().regex(/^[0-9a-f]{32}$/),
+  targets: z.array(z.strictObject({
+    path: z.string().min(1).max(512),
+    location: z.enum(["cwd", "repo", "outside"]),
+    existed: z.boolean(),
+  })).min(1).max(32).optional(),
+  targetsTruncated: z.boolean().optional(),
+  checks: z.array(z.enum(CHECK_KINDS)).min(1).max(CHECK_KINDS.length).optional(),
+  conclusive: z.boolean().optional(),
+  risks: z.array(z.enum(TOOL_RISKS)).min(1).max(TOOL_RISKS.length).optional(),
+  exitCode: z.number().int().min(0).max(255).optional(),
+  background: z.boolean().optional(),
 });
 const observedBase = {
   sessionId: id,
@@ -102,6 +120,7 @@ export const payloadSchemas = {
       endedAt: z.iso.datetime(),
       outcome: z.enum(["success", "failure", "uncertain"]),
       run: z.number().int().positive().safe().optional(),
+      audit: observedAudit.optional(),
       instruction: observedInstruction.extend({
         coverage: z.enum(["observed", "partial"]),
       }).optional(),

@@ -150,6 +150,9 @@ it("records observed tool, usage and instruction evidence under the intake task 
     expect(snapshot.details.acceptance).toEqual([]);
     const provenance = snapshot.accountability.tasks[taskId]!.provenance;
     expect(provenance.calls.map((call) => call.tool).sort()).toEqual(["bash", "read"]);
+    expect(provenance.calls).toContainEqual(expect.objectContaining({
+      tool: "read", audit: expect.objectContaining({ action: "read", targets: [{ path: "AGENTS.md", location: "cwd", existed: true }] }),
+    }));
     expect(provenance.sources).toContainEqual(expect.objectContaining({
       reference: instruction, hash, coverage: "partial",
     }));

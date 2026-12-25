@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import { z } from "zod";
-import { Frames } from "../ipc/protocol.js";
+import { Frames, observedAudit } from "../ipc/protocol.js";
 import type { Journal, Observation } from "../persistence/journal.js";
 import type { UsageSample } from "../persistence/usage.js";
 import { payloadHash, type CommandContract } from "../persistence/commands.js";
@@ -35,6 +35,7 @@ const nativeTool = z.strictObject({
   startedAt: z.iso.datetime(),
   endedAt: z.iso.datetime().optional(),
   outcome: z.enum(["success", "failure", "uncertain"]),
+  audit: observedAudit.optional(),
   instruction: z
     .strictObject({
       subject: z.string().min(1),
@@ -628,7 +629,7 @@ export class OmpBridge {
   }
 
   private recordTool(call: z.infer<typeof nativeTool>): void {
-    const { attemptId, toolCallId, toolName, startedAt, endedAt, outcome, instruction } = call;
+    const { attemptId, toolCallId, toolName, startedAt, endedAt, outcome, instruction, audit } = call;
     const evidence = `${this.aggregateId}:${this.sequence + 1}`;
     // Providers may reuse call IDs; the journal sequence keeps each execution distinct.
     const subject = `${evidence}:${toolCallId}`;
@@ -652,6 +653,7 @@ export class OmpBridge {
         subject,
         tool: toolName,
         operation: "tool_execution",
+        ...(audit ? { audit } : {}),
       });
       provenance.record({
         ...identity,

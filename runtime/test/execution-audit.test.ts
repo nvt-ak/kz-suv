@@ -1,0 +1,132 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { auditExecution, type ToolAudit } from "../src/persistence/execution-audit.js";
+import { observedAudit } from "../src/ipc/protocol.js";
+import { classifyToolCall, completeToolAudit, type AuditScope } from "../src/provider/tool-audit.js";
+
+let root: string, scope: AuditScope;
+beforeEach(() => {
+  root = realpathSync(mkdtempSync(path.join(tmpdir(), "audit-")));
+  mkdirSync(path.join(root, "app"));
+  writeFileSync(path.join(root, "app", "a.ts"), "");
+  scope = { cwd: path.join(root, "app"), repoRoot: root, salt: Buffer.alloc(32, 1) };
+});
+afterEach(() => rmSync(root, { recursive: true, force: true }));
+
+const bash = (command: string) => classifyToolCall("bash", { command }, scope);
+type Spec = [tool: string, args: object, start: number, end: number, outcome?: "success" | "failure" | "uncertain", result?: unknown];
+const run = (...specs: Spec[]) => {
+  const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
+  return auditExecution(
+    specs.map(([tool, args, , , , result], index) => ({
+      id: `c${index}`, subject: `s${index}`, tool, execution: null,
+      audit: completeToolAudit(classifyToolCall(tool, args, scope), result),
+    })),
+    specs.map(([, , start, end, outcome = "success"], index) => ({
+      call: `s${index}`, attempt: 1, startedAt: at(start), endedAt: at(end), outcome,
+    })),
+  );
+};
+const edit = { input: "@@:open a.ts\n@@:find\nx\n@@:rep\ny" };
+const test = { command: "npm test" };
+
+it("never emits commands, contents or outside paths", () => {
+  const audits = [
+    bash("curl -H 'x: hush-1' https://hush-2 && rm hush-3"),
+    classifyToolCall("write", { path: "/hush-4/file", content: "hush-5" }, scope),
+    classifyToolCall("edit", { input: "@@:open a.ts\n@@:find\nhush-6\n@@:rep\nhush-7" }, scope),
+    classifyToolCall("grep", { pattern: "hush-8", path: "hush-9" }, scope),
+    completeToolAudit(bash("npm test"), { content: [{ text: "hush-10\n\n[exit code 3]" }] }),
+  ];
+  for (const audit of audits) expect(observedAudit.safeParse(audit).success).toBe(true);
+  expect(JSON.stringify(audits)).not.toContain("hush-");
+  expect(audits[4]!.exitCode).toBe(3);
+});
+
+it("locates edit targets relative to the working directory and repository", () => {
+  const { targets } = classifyToolCall("edit", { input: "@@:open a.ts\n@@:open ../b.ts\n@@:open ../../c.ts" }, scope);
+  expect(targets).toEqual([
+    { path: "a.ts", location: "cwd", existed: true },
+    { path: "../b.ts", location: "repo", existed: false },
+    { path: expect.stringMatching(/^hidden:[0-9a-f]{32}$/), location: "outside", existed: false },
+  ]);
+  expect(classifyToolCall("read", { path: "a.ts:10-20:raw" }, scope).targets?.[0]?.path).toBe("a.ts");
+  expect(classifyToolCall("write", { path: "local://note.md", content: "" }, scope).effect).toBe("none");
+});
+
+it.each<[string, Partial<ToolAudit>]>([
+  ["cd app && npm test", { effect: "none", checks: ["test"], conclusive: true }],
+  ["npm run build && npx vitest run a.test.ts", { checks: ["build", "test"], conclusive: true }],
+  ["npm test 2>&1 | tail -5", { effect: "none", checks: ["test"], conclusive: false }],
+  ["npm test || true", { checks: ["test"], conclusive: false }],
+  ["npm test; echo done", { checks: ["test"], conclusive: false }],
+  ["npm test &", { checks: ["test"], conclusive: false }],
+  ["false || npm test", { checks: ["test"], conclusive: false }],
+  ["echo hi > out.txt", { effect: "write" }],
+  ["echo 'npm test > x'", { effect: "none" }],
+  ["grep x a.ts 2>/dev/null", { effect: "none" }],
+  ["sed -i s/a/b/ a.ts", { effect: "write" }],
+  ["rm -rf dist", { effect: "write", risks: ["destructive"] }],
+  ["git push origin main", { effect: "none", risks: ["git_push"] }],
+  ["git reset --hard", { effect: "write", risks: ["destructive"] }],
+  ["kubectl apply -f x", { effect: "unknown", risks: ["deploy"] }],
+  ["python script.py", { effect: "unknown" }],
+  ["echo $(npm test)", { effect: "unknown" }],
+  ["constructor", { effect: "unknown" }],
+])("classifies %s", (command, expected) => {
+  const audit = bash(command);
+  expect(audit).toMatchObject(expected);
+  if (!expected.checks) expect(audit.checks).toBeUndefined();
+  if (!expected.risks) expect(audit.risks).toBeUndefined();
+});
+
+it("derives verification from check start and last edit end", () => {
+  const status = (...specs: Spec[]) => run(...specs).verification.status;
+  expect(status(["edit", edit, 1, 2], ["bash", test, 2, 5])).toBe("verified");
+  expect(status(["bash", test, 1, 5], ["edit", edit, 6, 7])).toBe("stale");
+  // Overlap: the check began before the edit finished.
+  expect(status(["edit", edit, 1, 4], ["bash", test, 3, 9])).toBe("stale");
+  expect(status(["edit", edit, 1, 2])).toBe("none");
+  expect(status(["edit", edit, 1, 2], ["bash", test, 3, 4, "failure"])).toBe("failing");
+  expect(status(["edit", edit, 1, 2], ["bash", { command: "npm test | tail" }, 3, 4])).toBe("unknown");
+  expect(status(["edit", edit, 1, 2], ["bash", { command: "./check.sh" }, 3, 4])).toBe("unknown");
+  expect(status(["edit", edit, 1, 2], ["bash", test, 3, 4], ["bash", { command: "./gen.sh" }, 5, 6])).toBe("unknown");
+  expect(status(["edit", edit, 1, 2], ["bash", test, 3, 4, "success", { details: { async: { state: "running" } } }])).toBe("unknown");
+  // A rejected edit changed nothing.
+  expect(status(["edit", edit, 1, 2], ["bash", test, 3, 4], ["edit", edit, 5, 6, "failure"])).toBe("verified");
+  expect(status(["read", { path: "a.ts" }, 1, 2])).toBe("no_edits");
+  expect(status()).toBe("unknown");
+});
+
+it("treats calls recorded before audit metadata as unknown", () => {
+  const audit = auditExecution(
+    [{ id: "c", subject: "s", tool: "edit", execution: null }],
+    [{ call: "s", attempt: 1, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:00:01Z", outcome: "failure" }],
+  );
+  expect(audit).toMatchObject({ classified: 0, total: 1, verification: { status: "unknown" }, failures: [{ state: "unknown" }] });
+});
+
+it("matches recovery on action and target, not on arguments", () => {
+  const retry = { input: "@@:open a.ts\n@@:find\nother\n@@:rep\ny" };
+  const other = { input: "@@:open b.ts\n@@:find\nx\n@@:rep\ny" };
+  expect(run(["edit", edit, 1, 2, "failure"], ["edit", retry, 3, 4]).failures).toEqual([{ call: "c0", state: "recovered", laterSuccess: "c1" }]);
+  expect(run(["edit", edit, 1, 2, "failure"], ["edit", other, 3, 4]).failures[0]!.state).toBe("unresolved");
+  expect(run(["bash", test, 1, 2, "failure"], ["bash", { command: "npx vitest run a" }, 3, 4]).failures[0]!.state).toBe("recovered");
+  expect(run(["bash", { command: "./x.sh" }, 1, 2, "failure"], ["bash", { command: "./x.sh" }, 3, 4]).failures[0]!.state).toBe("unknown");
+});
+
+it("reports loops only for identical calls without a change between", () => {
+  const grep = (i: string): [string, object] => ["grep", { pattern: "x", i }];
+  expect(run([...grep("a"), 1, 2], [...grep("b"), 3, 4], [...grep("c"), 5, 6]).loops).toEqual([{ call: "c2", tool: "grep", count: 3 }]);
+  expect(run([...grep("a"), 1, 2], [...grep("b"), 3, 4], ["edit", edit, 5, 6], [...grep("c"), 7, 8]).loops).toEqual([]);
+});
+
+it("flags edits without an observed read only when no other reader could explain it", () => {
+  const read = (...specs: Spec[]) => run(...specs).changes.files[0]!.read;
+  expect(read(["edit", edit, 1, 2])).toBe("not_observed");
+  expect(read(["read", { path: "a.ts:1-5" }, 1, 2], ["edit", edit, 3, 4])).toBe("observed");
+  expect(read(["bash", { command: "cat a.ts" }, 1, 2], ["edit", edit, 3, 4])).toBe("unknown");
+  expect(read(["write", { path: "new.ts", content: "" }, 1, 2])).toBe("new_file");
+});

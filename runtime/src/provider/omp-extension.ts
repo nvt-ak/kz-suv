@@ -1,8 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { chmodSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { Frames } from "../ipc/protocol.js";
+import type { ToolAudit } from "../persistence/execution-audit.js";
+import { classifyToolCall, completeToolAudit, findRepoRoot } from "./tool-audit.js";
 import {
   dispatchInstruction,
   type DispatchInstruction,
@@ -108,10 +110,12 @@ function native(pi: Extension, path: string, key: string): void {
   const runningTools = new Map<
     string,
     {
-      call: { attemptId: string; toolName: string; startedAt: string };
+      call: { attemptId: string; toolName: string; startedAt: string; audit: ToolAudit };
       pin?: DispatchInstruction;
     }
   >();
+  const cwd = process.cwd();
+  const auditScope = { cwd, repoRoot: findRepoRoot(cwd), salt: randomBytes(32) };
   let runningAttempt: string | undefined;
   /** The first assistant text of the attempt; sent once as the worker's acknowledgment. */
   let assignmentAckPending: string | undefined;
@@ -164,7 +168,8 @@ function native(pi: Extension, path: string, key: string): void {
   });
 
   // Arguments and results stay in OMP: they can hold secrets and file contents.
-  // Only the fact that a read returned a pinned instruction is reported.
+  // Only labels, relative paths, keyed hashes and exit codes are reported,
+  // plus the fact that a read returned a pinned instruction.
   pi.on("tool_execution_start", (event, ctx) => {
     if (
       !active ||
@@ -187,6 +192,7 @@ function native(pi: Extension, path: string, key: string): void {
         attemptId: runningAttempt,
         toolName,
         startedAt: new Date().toISOString(),
+        audit: classifyToolCall(toolName, args, auditScope),
       },
       // OMP read paths may carry a ":" selector.
       pin: instructions.find(
@@ -211,6 +217,7 @@ function native(pi: Extension, path: string, key: string): void {
       toolCallId,
       endedAt: new Date().toISOString(),
       outcome: isError ? "failure" : "success",
+      audit: completeToolAudit(call.audit, result),
       ...(pin && coverage
         ? { instruction: { subject: pin.subject, coverage } }
         : {}),

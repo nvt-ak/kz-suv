@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { types } from "node:util";
 import { Policy, type GrantScope } from "./policy.js";
+import type { ToolAudit } from "./execution-audit.js";
 import { redactText, redactValue } from "../logging/redact.js";
 import { migrate } from "./migrations.js";
 import { backupDatabase, type BackupManifest } from "./backup.js";
@@ -81,7 +82,7 @@ export type ObservedOmpEvent =
   | {
       kind: "tool"; sessionId: string; epoch: string; sequence: number; observedAt: string;
       toolCallId: string; toolName: string; startedAt: string; endedAt: string;
-      outcome: "success" | "failure" | "uncertain"; run?: number;
+      outcome: "success" | "failure" | "uncertain"; run?: number; audit?: ToolAudit;
       instruction?: { path: string; scope: string; hash: string; coverage: "observed" | "partial" };
     }
   | {
@@ -797,6 +798,7 @@ export class Journal {
               endedAt: input.endedAt,
               outcome: input.outcome,
               run,
+              audit: input.audit,
               instruction: input.instruction
                 ? { path: input.instruction.path, scope: input.instruction.scope,
                     hash: input.instruction.hash, coverage: input.instruction.coverage }
@@ -862,6 +864,7 @@ export class Journal {
         };
         this.executionProvenance.record({
           ...identity, kind: "call", subject, tool: input.toolName, operation: "tool_execution",
+          ...(input.audit ? { audit: input.audit } : {}),
         });
         this.executionProvenance.record({
           ...identity, kind: "attempt", subject: `${subject}:1`, call: subject, attempt: 1,

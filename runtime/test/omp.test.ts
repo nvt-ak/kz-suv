@@ -989,7 +989,7 @@ it.each([
         await vi.waitFor(() => expect(f.journal.usage.rebuild().total.samples).toBe(2));
         expect(f.journal.usage.rebuild().tasks[f.command.taskId]?.counters).toMatchObject({ input: 11, output: 4 });
         // Parallel calls finish out of order; a reused provider ID is still a separate call.
-        tool("start", "a", { args: { path: "secret-argument" } });
+        tool("start", "a", { args: { path: "notes.md", extra: "secret-argument" } });
         tool("start", "b");
         tool("end", "b", { isError: true, result: "secret-result" });
         tool("end", "a", { isError: false });
@@ -1016,7 +1016,7 @@ it.each([
         expect(loads.map((e) => [String(e.subject).split(":").at(-2), e.instruction, e.coverage])).toEqual([
           ["whole", pin.subject, "observed"], ["excerpt", pin.subject, "partial"],
         ]);
-        expect(provenance().calls[0]).toMatchObject({ tool: "read", task: f.command.taskId, execution: `KZ-OMP-${f.command.id}`, coverage: "observed" });
+        expect(provenance().calls[0]).toMatchObject({ tool: "read", task: f.command.taskId, execution: `KZ-OMP-${f.command.id}`, coverage: "observed", audit: { action: "read" } });
         expect(JSON.stringify(f.journal.snapshot(binding.aggregateId)) + JSON.stringify(provenance())).not.toContain("secret-");
         // A paused run is not a turn end; usage after it resumes still belongs to the task.
         endEvent = { willContinue: true };
