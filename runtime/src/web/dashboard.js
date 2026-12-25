@@ -68,74 +68,142 @@ const detail = (key) =>
 const badge = (label) => `<span class="chip">${text(label)}</span>`;
 function tokenBreakdown(counters) {
   const entries = Object.entries(counters || {}).filter(
-    ([, value]) => typeof value === "number" && Number.isFinite(value) && value > 0,
+    ([, value]) =>
+      typeof value === "number" && Number.isFinite(value) && value > 0,
   );
   const volume = entries.reduce((sum, [, value]) => sum + value, 0);
   if (volume <= 0) return "";
   let offset = 0;
-  const segments = entries.map(([key, value], index) => {
-    const width = (value / volume) * 1000;
-    const segment = `<rect class="token-segment token-segment-${index % 5}" x="${offset}" y="0" width="${width}" height="12"><title>${text(key)}: ${num(value)}</title></rect>`;
-    offset += width;
-    return segment;
-  }).join("");
-  const summary = entries.map(([key, value]) => `${text(key)} ${num(value)}`).join(", ");
+  const segments = entries
+    .map(([key, value], index) => {
+      const width = (value / volume) * 1000;
+      const segment = `<rect class="token-segment token-segment-${index % 5}" x="${offset}" y="0" width="${width}" height="12"><title>${text(key)}: ${num(value)}</title></rect>`;
+      offset += width;
+      return segment;
+    })
+    .join("");
+  const summary = entries
+    .map(([key, value]) => `${text(key)} ${num(value)}`)
+    .join(", ");
   return `<div class="token-volume"><span class="label">Token volume breakdown (${num(volume)} observed)</span><svg class="token-bar" viewBox="0 0 1000 12" preserveAspectRatio="none" role="img" aria-label="Token volume proportions: ${summary}">${segments}</svg><p class="note">Observed counters only; unknown values are excluded. Totals are not exact invoices.</p></div>`;
 }
-const tone = (state) => ["healthy", "reconciled"].includes(state)
-  ? "healthy" : ["unknown", "unavailable", undefined, null].includes(state)
-    ? "unknown" : "partial";
+const tone = (state) =>
+  ["healthy", "reconciled"].includes(state)
+    ? "healthy"
+    : ["unknown", "unavailable", undefined, null].includes(state)
+      ? "unknown"
+      : "partial";
 function renderOverview() {
-  const tasks = available("tasks"), rooms = available("rooms");
+  const tasks = available("tasks"),
+    rooms = available("rooms");
   const blocked = tasks.filter((task) => task.state === "blocked");
-  const pending = available("decisions").filter((decision) =>
-    !decision.revoked_at && !decision.approval_actor &&
-    Date.parse(decision.expires_at) > Date.now());
+  const pending = available("decisions").filter(
+    (decision) =>
+      !decision.revoked_at &&
+      !decision.approval_actor &&
+      Date.parse(decision.expires_at) > Date.now(),
+  );
   const coverage = snapshot.coverage || {};
   const observations = available("observations");
   const usage = snapshot.usage;
   const total = usage?.total;
   const hasUsage = Boolean(total?.samples);
-  const pill = (state) => `<span class="pill ${tone(state)}">${text(state)}</span>`;
-  const heading = (title, status = "") => `<header class="panel-heading"><h2>${escape(title)}</h2>${status}</header>`;
+  const pill = (state) =>
+    `<span class="pill ${tone(state)}">${text(state)}</span>`;
+  const heading = (title, status = "") =>
+    `<header class="panel-heading"><h2>${escape(title)}</h2>${status}</header>`;
   const metric = (label, value, hint, target) => {
     const tag = target ? "button" : "article";
     return `<${tag} class="card kpi"${target ? ` type="button" data-open-view="${target}"` : ""}><span class="label">${label}</span><strong class="metric">${value}</strong><span class="hint">${hint}</span></${tag}>`;
   };
-  const cell = (label, value) => `<div class="status-cell"><span>${label}</span><span class="${tone(value)}">${text(value)}</span></div>`;
+  const cell = (label, value) =>
+    `<div class="status-cell"><span>${label}</span><span class="${tone(value)}">${text(value)}</span></div>`;
   const signals = [
-    ["Herdr", observations.length ? observations.every((source) => source.state === "healthy") ? "healthy" : observations[0].state : "unavailable"],
-    ["Topology", coverage.topology], ["Usage", coverage.usage], ["Audit", coverage.qualityAudit],
+    [
+      "Herdr",
+      observations.length
+        ? observations.every((source) => source.state === "healthy")
+          ? "healthy"
+          : observations[0].state
+        : "unavailable",
+    ],
+    ["Topology", coverage.topology],
+    ["Usage", coverage.usage],
+    ["Audit", coverage.qualityAudit],
   ];
   const signalTones = signals.map(([, state]) => tone(state));
-  const healthySignals = signalTones.filter((state) => state === "healthy").length;
-  const evidenceTone = signalTones.every((state) => state === signalTones[0]) ? signalTones[0] : "partial";
-  const [attentionTone, attentionLabel] = blocked.length ? ["partial", "Needs attention"]
-    : pending.length ? ["partial", "Approvals pending"]
-      : coverage.attentionTruncated ? ["partial", "Incomplete projection"]
-        : tasks.length ? ["healthy", "No blockers"] : ["unknown", "No tasks recorded"];
-  const observationPanel = observations.length ? observations.map((source) => {
-    const observation = source.observation;
-    return `<article class="card observation">${heading("Herdr · read-only observation", pill(source.state))}
+  const healthySignals = signalTones.filter(
+    (state) => state === "healthy",
+  ).length;
+  const evidenceTone = signalTones.every((state) => state === signalTones[0])
+    ? signalTones[0]
+    : "partial";
+  const [attentionTone, attentionLabel] = blocked.length
+    ? ["partial", "Needs attention"]
+    : pending.length
+      ? ["partial", "Approvals pending"]
+      : coverage.attentionTruncated
+        ? ["partial", "Incomplete projection"]
+        : tasks.length
+          ? ["healthy", "No blockers"]
+          : ["unknown", "No tasks recorded"];
+  const observationPanel = observations.length
+    ? observations
+        .map((source) => {
+          const observation = source.observation;
+          return `<article class="card observation">${heading("Herdr · read-only observation", pill(source.state))}
       <div class="observation-status">${cell("State", source.state)}${cell("Reconciliation", observation?.reconciliation)}${cell("Terminal coverage", observation?.terminalHealth)}${cell("Topology coverage", observation?.topologyHealth)}</div>
       ${row("Observed terminal records", observation?.terminals?.length ?? "unknown")}${row("Observed panes", observation?.panes?.length ?? "unknown")}
-      <div class="generation-grid">${[["Refresh gen", observation?.generation], ["Terminal gen", observation?.terminalGeneration], ["Document gen", observation?.documentGeneration]].map(([label, value]) => `<div class="generation"><span>${label}</span><strong>${num(value)}</strong></div>`).join("")}</div>
+      <div class="generation-grid">${[
+        ["Refresh gen", observation?.generation],
+        ["Terminal gen", observation?.terminalGeneration],
+        ["Document gen", observation?.documentGeneration],
+      ]
+        .map(
+          ([label, value]) =>
+            `<div class="generation"><span>${label}</span><strong>${num(value)}</strong></div>`,
+        )
+        .join("")}</div>
       <p class="note">Issue: ${text(source.issue || "none recorded; health may still be degraded")}</p>
       <p class="note">Inventory only. Stale records are not current connectivity or authorized mappings. Provider usage collection and dispatch authorization are separate.</p></article>`;
-  }).join("") : `<article class="card observation">${heading("Herdr · read-only observation", pill("unavailable"))}<div class="inset-empty">No read-only Core source configured.</div><p class="note">Inventory is unavailable, not proof of absence.</p></article>`;
-  const money = (label, amounts) => `<div class="cost-item"><span class="label">${label}</span>${Object.entries(amounts || {}).map(([currency, value]) => `<strong>${text(amount(value))} <small>${text(currency)}</small></strong>`).join("") || `<strong class="unknown">unknown</strong>`}</div>`;
-  const usagePanel = `<article class="card usage-card">${heading("Usage / cost", pill(hasUsage ? "partial" : "unavailable"))}${hasUsage ? `
-    ${tokenBreakdown(total.counters)}<div class="token-grid">${Object.entries(total.counters || {}).map(([key, value]) => `<div class="token-cell"><span>${text(key)}</span><strong>${num(value)}</strong></div>`).join("")}</div>
+        })
+        .join("")
+    : `<article class="card observation">${heading("Herdr · read-only observation", pill("unavailable"))}<div class="inset-empty">No read-only Core source configured.</div><p class="note">Inventory is unavailable, not proof of absence.</p></article>`;
+  const money = (label, amounts) =>
+    `<div class="cost-item"><span class="label">${label}</span>${
+      Object.entries(amounts || {})
+        .map(
+          ([currency, value]) =>
+            `<strong>${text(amount(value))} <small>${text(currency)}</small></strong>`,
+        )
+        .join("") || `<strong class="unknown">unknown</strong>`
+    }</div>`;
+  const usagePanel = `<article class="card usage-card">${heading("Usage / cost", pill(hasUsage ? "partial" : "unavailable"))}${
+    hasUsage
+      ? `
+    ${tokenBreakdown(total.counters)}<div class="token-grid">${Object.entries(
+      total.counters || {},
+    )
+      .map(
+        ([key, value]) =>
+          `<div class="token-cell"><span>${text(key)}</span><strong>${num(value)}</strong></div>`,
+      )
+      .join("")}</div>
     <div class="cost-grid">${money("Billed cost", total.billed)}${money("Estimated cost", total.estimate)}</div>
     <p class="note">${num(usage.sourceRecords)} retained source records · coverage ${text(total.coverage)}. OMP per-message samples are ingested when available; other providers and resumed-session dedup remain unverified. Totals are not exact invoices.</p>
-    ${row("Unallocated samples", usage.shared?.samples ?? "unknown")}` : `<div class="inset-empty">No normalized provider observations. Legacy source records, if any, are not projected as zero usage.</div>`}
+    ${row("Unallocated samples", usage.shared?.samples ?? "unknown")}`
+      : `<div class="inset-empty">No normalized provider observations. Legacy source records, if any, are not projected as zero usage.</div>`
+  }
     ${total?.gaps?.length ? row("Gaps", total.gaps.join(", ")) : ""}</article>`;
-  const qualityTasks = Object.values(snapshot.accountability?.tasks || {})
-    .filter((task) => hasQualityAuditEvidence(task)).length;
+  const qualityTasks = Object.values(
+    snapshot.accountability?.tasks || {},
+  ).filter((task) => hasQualityAuditEvidence(task)).length;
   const audits = snapshot.accountability?.audits?.length || 0;
-  const qualityPanel = `<article class="card quality-card">${heading("Quality & audit", pill(coverage.qualityAudit || "unknown"))}${qualityTasks || audits
-    ? `${row("Tasks with quality/provenance data", qualityTasks)}${row("Audit cases", audits)}<button class="panel-link" type="button" data-open-view="quality">View findings, decisions &amp; tool provenance →</button>`
-    : `<div class="inset-empty">No collected quality or audit findings. Absence of records is not a pass result.</div>`}</article>`;
+  const qualityPanel = `<article class="card quality-card">${heading("Quality & audit", pill(coverage.qualityAudit || "unknown"))}${
+    qualityTasks || audits
+      ? `${row("Tasks with quality/provenance data", qualityTasks)}${row("Audit cases", audits)}<button class="panel-link" type="button" data-open-view="quality">View findings, decisions &amp; tool provenance →</button>`
+      : `<div class="inset-empty">No collected quality or audit findings. Absence of records is not a pass result.</div>`
+  }</article>`;
   return `<div class="overview-grid">
     <section class="triage" aria-label="Task summary and attention">
       <div class="kpi-grid">${metric("Tracked tasks", num(tasks.length), coverage.attentionTruncated === false ? "All recorded tasks" : "List may be incomplete", "tasks")}${metric("Registered rooms", num(rooms.length), "Not a pane layout", "topology")}${metric("Blocked tasks", num(blocked.length), "Only recorded state")}</div>
@@ -152,19 +220,35 @@ function renderOverview() {
 function renderTasks() {
   const tasks = available("tasks");
   if (!tasks.length) return empty("No task records in this snapshot.");
-  if (!tasks.some((task) => task.id === selectedTask)) selectedTask = tasks[0].id;
+  if (!tasks.some((task) => task.id === selectedTask))
+    selectedTask = tasks[0].id;
   const task = tasks.find((item) => item.id === selectedTask);
   const contract = detail("contracts").find(
-    (item) => item.task_id === selectedTask && item.revision === task.brief_revision,
+    (item) =>
+      item.task_id === selectedTask && item.revision === task.brief_revision,
   )?.contract;
-  const rooms = available("rooms").filter((room) => room.task_id === selectedTask);
-  const members = detail("members").filter((member) => rooms.some((room) => room.id === member.room_id));
-  const dependencies = detail("dependencies").filter((item) => item.task_id === selectedTask);
-  const progress = detail("progress").filter((item) => item.task_id === selectedTask);
-  const acceptance = detail("acceptance").filter((item) => item.task_id === selectedTask);
+  const rooms = available("rooms").filter(
+    (room) => room.task_id === selectedTask,
+  );
+  const members = detail("members").filter((member) =>
+    rooms.some((room) => room.id === member.room_id),
+  );
+  const dependencies = detail("dependencies").filter(
+    (item) => item.task_id === selectedTask,
+  );
+  const progress = detail("progress").filter(
+    (item) => item.task_id === selectedTask,
+  );
+  const acceptance = detail("acceptance").filter(
+    (item) => item.task_id === selectedTask,
+  );
   const usage = snapshot.usage?.tasks?.[selectedTask];
   const events = [
-    ...progress.map((item) => ({ at: item.created_at, kind: `Progress · ${item.state}`, evidence: item.evidence })),
+    ...progress.map((item) => ({
+      at: item.created_at,
+      kind: `Progress · ${item.state}`,
+      evidence: item.evidence,
+    })),
     ...acceptance.map((item) => ({
       at: item.created_at,
       kind: `${item.stage} · ${item.invalidated ? "invalidated" : "recorded"}`,
@@ -176,17 +260,21 @@ function renderTasks() {
   const source = contract?.source?.startsWith("omp-input:")
     ? `OMP input · terminal ${contract.source.endsWith(";terminal observed") ? "observed, not owned" : "not observed"}`
     : contract?.source;
-  const options = tasks.map((item) =>
-    `<option value="${escape(item.id)}" ${item.id === selectedTask ? "selected" : ""}>${escape(item.id)}</option>`,
-  ).join("");
+  const options = tasks
+    .map(
+      (item) =>
+        `<option value="${escape(item.id)}" ${item.id === selectedTask ? "selected" : ""}>${escape(item.id)}</option>`,
+    )
+    .join("");
   const observedSession = progress.some(
     (item) => item.state === "observed_session",
   );
-  const intakeNotice = task.state === "intake"
-    ? observedSession
-      ? `<p class="task-notice">Observed interactive OMP session · tool, usage and instruction evidence is recorded under this unverified intake task with partial coverage. No coordinator, dispatch grant, owned terminal, Human approval or acceptance is inferred.</p>`
-      : `<p class="task-notice">Unverified OMP input · awaiting scoped brief and authority. This task has no coordinator, dispatch grant or owned terminal.</p>`
-    : "";
+  const intakeNotice =
+    task.state === "intake"
+      ? observedSession
+        ? `<p class="task-notice">Observed interactive OMP session · tool, usage and instruction evidence is recorded under this unverified intake task with partial coverage. No coordinator, dispatch grant, owned terminal, Human approval or acceptance is inferred.</p>`
+        : `<p class="task-notice">Unverified OMP input · awaiting scoped brief and authority. This task has no coordinator, dispatch grant or owned terminal.</p>`
+      : "";
   return `<div class="task-detail">
     <section class="task-context" aria-label="Selected task">
       <div class="task-picker"><label class="label" for="task-picker">Selected task</label><select id="task-picker">${options}</select></div>
@@ -195,7 +283,24 @@ function renderTasks() {
     ${intakeNotice}
     <div class="task-grid">
       <article class="card task-intent"><header class="task-card-heading"><h2>Intent &amp; brief</h2><span class="label">Current contract</span></header>
-        ${(() => { const acks = snapshot.details?.acknowledgments?.filter((a) => a.task_id === task.id && a.revision === task.brief_revision) ?? []; return acks.length ? acks.map((a) => field("Assignment acknowledgment", `${a.actor} · ${a.evidence}`, "task-objective")).join("") : ""; })()}
+        ${(() => {
+          const acks =
+            snapshot.details?.acknowledgments?.filter(
+              (a) =>
+                a.task_id === task.id && a.revision === task.brief_revision,
+            ) ?? [];
+          return acks.length
+            ? acks
+                .map((a) =>
+                  field(
+                    "Assignment acknowledgment",
+                    `${a.actor} · ${a.evidence}`,
+                    "task-objective",
+                  ),
+                )
+                .join("")
+            : "";
+        })()}
         ${field("Objective", contract?.objective, "task-objective")}
         <div class="task-field-grid">${field("Scope", contract?.scope)}${field("Constraints", contract?.constraints)}${field("Acceptance criteria", contract?.acceptance)}${field("Completion", contract?.completion)}</div>
         <div class="task-facts">${row("Accepting lead", task.accepting_lead || "Not assigned")}${row("Author", contract?.author)}${row("Source", source)}</div>
@@ -212,23 +317,60 @@ function renderTasks() {
         ${events.length ? `<ol class="task-events">${events.map((event) => `<li><span class="task-event-dot" aria-hidden="true"></span><div><strong>${text(event.kind)}</strong><p>${text(event.evidence)}</p><time>${text(event.at)}</time></div></li>`).join("")}</ol>` : empty("No recorded progress or acceptance.")}
       </article>
       <article class="card task-usage"><header class="task-card-heading"><h2>Attributed usage${usage ? " · partial" : ""}</h2></header>
-        ${usage ? `${Object.entries(usage.counters).map(([name, value]) => row(name, value === null ? "unknown" : value)).join("")}${["billed", "estimate"].flatMap((kind) => Object.entries(usage[kind]).map(([currency, micros]) => row(`${kind} cost`, `${amount(micros)} ${currency}`))).join("")}${row("Coverage", usage.coverage)}${row("Gaps", usage.gaps.join(", ") || "completeness unverified")}` : empty("No evidence-backed attribution for this task. Shared usage is not allocated equally.")}
+        ${
+          usage
+            ? `${Object.entries(usage.counters)
+                .map(([name, value]) =>
+                  row(name, value === null ? "unknown" : value),
+                )
+                .join(
+                  "",
+                )}${["billed", "estimate"].flatMap((kind) => Object.entries(usage[kind]).map(([currency, micros]) => row(`${kind} cost`, `${amount(micros)} ${currency}`))).join("")}${row("Coverage", usage.coverage)}${row("Gaps", usage.gaps.join(", ") || "completeness unverified")}`
+            : empty(
+                "No evidence-backed attribution for this task. Shared usage is not allocated equally.",
+              )
+        }
       </article>
       <article class="card task-provenance"><header class="task-card-heading"><h2>Tools &amp; instruction provenance</h2></header>${renderProvenance(selectedTask)}</article>
     </div>
   </div>`;
 }
 const account = (task) => snapshot.accountability?.tasks?.[task];
-const evidence = (record) => `${record.source || "source unknown"} · ${record.evidence || "evidence unknown"} · ${record.observed_at || record.observedAt || "time unknown"} · ${record.coverage || "coverage unknown"}`;
-const list = (records, label, describe) => records?.length
-  ? records.map((record) => row(describe(record), record.status || record.outcome || record.verdict || record.level || "recorded", evidence(record))).join("")
-  : empty(`No ${label} retained; source completeness unknown.`);
-const provenanceCollections = (p) => p ? [
-  p.calls, p.attempts, p.sources, p.exposures, p.claims, p.compliance,
-  p.effectiveness, p.interpretations,
-] : [];
+const evidence = (record) =>
+  `${record.source || "source unknown"} · ${record.evidence || "evidence unknown"} · ${record.observed_at || record.observedAt || "time unknown"} · ${record.coverage || "coverage unknown"}`;
+const list = (records, label, describe) =>
+  records?.length
+    ? records
+        .map((record) =>
+          row(
+            describe(record),
+            record.status ||
+              record.outcome ||
+              record.verdict ||
+              record.level ||
+              "recorded",
+            evidence(record),
+          ),
+        )
+        .join("")
+    : empty(`No ${label} retained; source completeness unknown.`);
+const provenanceCollections = (p) =>
+  p
+    ? [
+        p.calls,
+        p.attempts,
+        p.sources,
+        p.exposures,
+        p.claims,
+        p.compliance,
+        p.effectiveness,
+        p.interpretations,
+      ]
+    : [];
 const hasProvenanceEvidence = (p) =>
-  provenanceCollections(p).some((records) => Array.isArray(records) && records.length > 0);
+  provenanceCollections(p).some(
+    (records) => Array.isArray(records) && records.length > 0,
+  );
 const hasQualityAuditEvidence = (task) => {
   const quality = task?.quality || {};
   return Boolean(
@@ -239,71 +381,188 @@ const hasQualityAuditEvidence = (task) => {
   );
 };
 function provenanceSummary(p) {
-  const observedInteractive = [p.calls, p.attempts, p.sources, p.exposures]
-    .some((records) => records?.some((record) => record.source === "omp-observed-v1"));
-  return `<p class="muted">Observed calls ${num(p.summary?.observedCalls)} / denominator ${num(p.summary?.denominator)} · attempts ${num(p.summary?.observedAttempts)} · coverage ${text(p.summary?.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.${observedInteractive ? " Interactive-session evidence is partial observation, not proof of an authorized dispatch task." : ""}</p>`;
+  const observedInteractive = [
+    p.calls,
+    p.attempts,
+    p.sources,
+    p.exposures,
+  ].some((records) =>
+    records?.some((record) => record.source === "omp-observed-v1"),
+  );
+  return `<p class="muted">Observed calls ${num(p.summary?.observedCalls)} / denominator ${num(p.summary?.denominator)} · attempts ${num(p.summary?.observedAttempts)} · coverage ${text(p.summary?.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults. Availability, loading, claimed use and verified compliance are distinct provenance tiers; source completeness is not execution proof.${observedInteractive ? " Interactive-session evidence is partial observation, not proof of an authorized dispatch task." : ""}</p>`;
 }
+const provenanceFilters = {};
+const provenanceFilterState = (task) => {
+  const taskId = typeof task === "object" && task !== null ? task.id : task;
+  if (!provenanceFilters[taskId]) provenanceFilters[taskId] = "all";
+  return provenanceFilters[taskId];
+};
 function renderProvenance(task) {
-  const p = account(task)?.provenance;
+  const taskId = typeof task === "object" && task !== null ? task.id : task;
+  const p = account(taskId)?.provenance;
   if (!p) return empty("No task projection available; provenance unknown.");
   const summary = provenanceSummary(p);
   if (!hasProvenanceEvidence(p))
     return `${summary}${empty("No tool calls, attempts, instruction sources or assessments retained; source completeness unknown.")}`;
-  return `${summary}<h3>Tool calls &amp; attempts</h3>${list(p.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(p.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources / exposure / assessment</h3>${list(p.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(p.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(p.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(p.compliance, "compliance decisions", (r) => `${r.obligation} · ${r.action} · ${r.decision} by ${r.assessor}: ${r.rationale}${r.precedenceEvidence ? ` · precedence: ${r.precedenceEvidence}` : ""} · ${r.instruction}`)}${list(p.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${num(r.sampleSize)}`)}${list(p.interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}: ${r.rationale}`)}<p class="muted">Availability, loading, claimed use and verified compliance are distinct. Correlation is not causation.</p>`;
+  const filter = provenanceFilterState(taskId);
+  const isUnresolved = (r) =>
+    [
+      "unresolved",
+      "uncertain",
+      "violation",
+      "misinterpreted",
+      "failed",
+      "failure",
+      "error",
+    ].includes(
+      String(
+        r.status || r.outcome || r.verdict || r.level || r.decision || "",
+      ).toLowerCase(),
+    );
+  const maybeFilter = (records) => {
+    if (!Array.isArray(records)) return [];
+    if (filter === "unresolved") return records.filter(isUnresolved);
+    return records;
+  };
+  const totalCount = provenanceCollections(p).reduce(
+    (acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0),
+    0,
+  );
+  const filterBar = `<div class="provenance-filter-bar" style="display:flex;gap:8px;padding-bottom:12px;align-items:center;flex-wrap:wrap;"><span class="label">Provenance view</span><button class="secondary ${filter === "all" ? "active" : ""}" type="button" data-provenance-filter="all" data-task-id="${escape(taskId)}">All (${totalCount})</button><button class="secondary ${filter === "unresolved" ? "active" : ""}" type="button" data-provenance-filter="unresolved" data-task-id="${escape(taskId)}">Unresolved / Alerts</button></div>`;
+
+  const calls = maybeFilter(p.calls);
+  const attempts = maybeFilter(p.attempts);
+  const sources = maybeFilter(p.sources);
+  const exposures = maybeFilter(p.exposures);
+  const claims = maybeFilter(p.claims);
+  const compliance = maybeFilter(p.compliance);
+  const effectiveness = maybeFilter(p.effectiveness);
+  const interpretations = maybeFilter(p.interpretations);
+
+  const content = `<div class="task-provenance-scroll">
+    ${p.calls?.length || p.attempts?.length ? `<h3>Tool calls &amp; attempts</h3>${list(calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}` : ""}
+    ${p.sources?.length || p.exposures?.length || p.claims?.length || p.compliance?.length || p.effectiveness?.length || p.interpretations?.length ? `<h3>Instruction sources / exposure / assessment</h3>${list(sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(compliance, "compliance decisions", (r) => `${r.obligation} · ${r.action} · ${r.decision} by ${r.assessor}: ${r.rationale}${r.precedenceEvidence ? ` · precedence: ${r.precedenceEvidence}` : ""} · ${r.instruction}`)}${list(effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${num(r.sampleSize)}`)}${list(interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}: ${r.rationale}`)}` : ""}
+  </div>`;
+  return `${summary}${filterBar}${content}`;
 }
-const pick = (id, values, all = "All") => `<label class="label" for="${id}">${id.replace("filter-", "")}</label> <select id="${id}"><option value="">${all}</option>${values.map((v) => `<option value="${escape(v)}" ${filters[id] === v ? "selected" : ""}>${escape(v)}</option>`).join("")}</select>`;
+const pick = (id, values, all = "All") =>
+  `<label class="label" for="${id}">${id.replace("filter-", "")}</label> <select id="${id}"><option value="">${all}</option>${values.map((v) => `<option value="${escape(v)}" ${filters[id] === v ? "selected" : ""}>${escape(v)}</option>`).join("")}</select>`;
 const filters = {};
 const usagePages = { samples: 0, time: 0 };
-const unique = (rows, key) => [...new Set(rows.map((r) => r[key]).filter(Boolean))].sort();
+const unique = (rows, key) =>
+  [...new Set(rows.map((r) => r[key]).filter(Boolean))].sort();
 function renderUsage() {
   const samples = snapshot.accountability?.usageSamples || [];
   const facets = snapshot.accountability?.usageFacets || {};
   const keys = ["task", "execution", "provider", "model"];
-  const optionsFor = (key) => Array.isArray(facets[key]) ? facets[key] : unique(samples, key);
-  const filtered = samples.filter((r) => keys.every((key) => !filters[`filter-${key}`] || r[key] === filters[`filter-${key}`]));
-  const tasks = Object.entries(snapshot.accountability?.tasks || {}).filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
+  const optionsFor = (key) =>
+    Array.isArray(facets[key]) ? facets[key] : unique(samples, key);
+  const filtered = samples.filter((r) =>
+    keys.every(
+      (key) => !filters[`filter-${key}`] || r[key] === filters[`filter-${key}`],
+    ),
+  );
+  const tasks = Object.entries(snapshot.accountability?.tasks || {}).filter(
+    ([id]) => !filters["filter-task"] || id === filters["filter-task"],
+  );
   const usage = snapshot.usage;
   const totals = usage?.total;
   const filterActive = keys.some((key) => filters[`filter-${key}`]);
   const filteredCost = filtered.reduce(
     (acc, r) => {
       if (r.cost) {
-        const bucket = r.cost.kind === "billed" ? acc.billed : r.cost.kind === "estimate" ? acc.estimate : null;
-        if (bucket) bucket[r.cost.currency] = (bucket[r.cost.currency] || 0) + r.cost.amountMicros;
+        const bucket =
+          r.cost.kind === "billed"
+            ? acc.billed
+            : r.cost.kind === "estimate"
+              ? acc.estimate
+              : null;
+        if (bucket)
+          bucket[r.cost.currency] =
+            (bucket[r.cost.currency] || 0) + r.cost.amountMicros;
       }
       return acc;
     },
     { billed: {}, estimate: {} },
   );
-  const controls = keys.map((key) => `<div class="usage-filter">${pick(`filter-${key}`, optionsFor(key))}</div>`).join("");
-  const costItem = (kind, currency, micros) => `<div class="cost-item"><span class="label">${kind} · ${text(currency)}</span><strong>${text(amount(micros))}</strong></div>`;
+  const controls = keys
+    .map(
+      (key) =>
+        `<div class="usage-filter">${pick(`filter-${key}`, optionsFor(key))}</div>`,
+    )
+    .join("");
+  const costItem = (kind, currency, micros) =>
+    `<div class="cost-item"><span class="label">${kind} · ${text(currency)}</span><strong>${text(amount(micros))}</strong></div>`;
   const costItems = [
-    ...Object.entries(totals?.billed || {}).map(([currency, micros]) => costItem("Billed", currency, micros)),
-    ...Object.entries(totals?.estimate || {}).map(([currency, micros]) => costItem("Estimate", currency, micros)),
+    ...Object.entries(totals?.billed || {}).map(([currency, micros]) =>
+      costItem("Billed", currency, micros),
+    ),
+    ...Object.entries(totals?.estimate || {}).map(([currency, micros]) =>
+      costItem("Estimate", currency, micros),
+    ),
   ];
   const aggregate = totals?.samples
-    ? `${row("Samples", totals.samples, `coverage ${totals.coverage}`)}${tokenBreakdown(totals.counters)}<div class="token-grid">${Object.entries(totals.counters).map(([key, value]) => `<div class="token-cell"><span>${text(key)}</span><strong>${num(value)}</strong></div>`).join("")}</div>${costItems.length ? `<div class="cost-grid">${costItems.join("")}</div>` : `<div class="inset-empty">No billed or estimated cost retained in this aggregate. Absent cost is not zero cost.</div>`}${row("Shared / unallocated samples", usage.shared?.samples ?? "unknown")}<div class="usage-gaps"><span class="label">Gaps</span>${totals.gaps.map((gap) => badge(gap)).join("") || badge("completeness unknown")}</div>`
+    ? `${row("Samples", totals.samples, `coverage ${totals.coverage}`)}${tokenBreakdown(totals.counters)}<div class="token-grid">${Object.entries(
+        totals.counters,
+      )
+        .map(
+          ([key, value]) =>
+            `<div class="token-cell"><span>${text(key)}</span><strong>${num(value)}</strong></div>`,
+        )
+        .join(
+          "",
+        )}</div>${costItems.length ? `<div class="cost-grid">${costItems.join("")}</div>` : `<div class="inset-empty">No billed or estimated cost retained in this aggregate. Absent cost is not zero cost.</div>`}${row("Shared / unallocated samples", usage.shared?.samples ?? "unknown")}<div class="usage-gaps"><span class="label">Gaps</span>${totals.gaps.map((gap) => badge(gap)).join("") || badge("completeness unknown")}</div>`
     : empty("Usage unavailable: no retained source sample; not zero.");
   const filteredPanel = filterActive
-    ? `<article class="card wide"><h2>Filtered selection · ${num(filtered.length)} of ${num(samples.length)} samples</h2><p class="muted">Token counters are not exposed per sample; only per-sample cost can be summed here.</p>${Object.entries(filteredCost.billed).map(([k, v]) => row(`Billed ${k}`, amount(v))).join("")}${Object.entries(filteredCost.estimate).map(([k, v]) => row(`Estimate ${k}`, amount(v))).join("")}${Object.keys(filteredCost.billed).length || Object.keys(filteredCost.estimate).length ? "" : empty("No costed sample in this selection.")}</article>`
+    ? `<article class="card wide"><h2>Filtered selection · ${num(filtered.length)} of ${num(samples.length)} samples</h2><p class="muted">Token counters are not exposed per sample; only per-sample cost can be summed here.</p>${Object.entries(
+        filteredCost.billed,
+      )
+        .map(([k, v]) => row(`Billed ${k}`, amount(v)))
+        .join("")}${Object.entries(filteredCost.estimate)
+        .map(([k, v]) => row(`Estimate ${k}`, amount(v)))
+        .join(
+          "",
+        )}${Object.keys(filteredCost.billed).length || Object.keys(filteredCost.estimate).length ? "" : empty("No costed sample in this selection.")}</article>`
     : "";
   const timePage = pageSlice(tasks, usagePages.time);
   usagePages.time = timePage.page;
-  const timeHealth = timePage.rows.map(([id, a]) => {
-    const time = a.time || {};
-    const coverage = time.coverage?.join(", ") || "coverage unknown";
-    return `<section class="usage-entity"><h3>${text(id)}</h3>${row("Elapsed", duration(time.wallElapsedMs), coverage)}${row("Technical acceptance", duration(time.timeToTechnicalAcceptMs))}${row("Human acceptance", duration(time.timeToHumanAcceptMs))}${Object.entries(time.dimensionsMs || {}).map(([k, v]) => row(k, duration(v))).join("")}${Object.entries(time.health || {}).map(([k, v]) => row(k, v ? JSON.stringify(v.value) : "unknown", v ? `${v.source} · ${v.observedAt} · ${v.evidence}` : "no evidence")).join("")}</section>`;
-  }).join("") || empty("No selected task projection.");
+  const timeHealth =
+    timePage.rows
+      .map(([id, a]) => {
+        const time = a.time || {};
+        const coverage = time.coverage?.join(", ") || "coverage unknown";
+        return `<section class="usage-entity"><h3>${text(id)}</h3>${row("Elapsed", duration(time.wallElapsedMs), coverage)}${row("Technical acceptance", duration(time.timeToTechnicalAcceptMs))}${row("Human acceptance", duration(time.timeToHumanAcceptMs))}${Object.entries(
+          time.dimensionsMs || {},
+        )
+          .map(([k, v]) => row(k, duration(v)))
+          .join("")}${Object.entries(time.health || {})
+          .map(([k, v]) =>
+            row(
+              k,
+              v ? JSON.stringify(v.value) : "unknown",
+              v
+                ? `${v.source} · ${v.observedAt} · ${v.evidence}`
+                : "no evidence",
+            ),
+          )
+          .join("")}</section>`;
+      })
+      .join("") || empty("No selected task projection.");
   const timeStatus = tasks.length
     ? `Showing ${num(timePage.start + 1)}–${num(timePage.start + timePage.rows.length)} of ${num(tasks.length)} tracked task${tasks.length === 1 ? "" : "s"}`
     : "Showing 0 of 0 tracked tasks";
   const samplePage = pageSlice(filtered, usagePages.samples);
   usagePages.samples = samplePage.page;
-  const sampleRows = samplePage.rows.map((r) => `<tr><td>${text(r.task)} / ${text(r.execution)}</td><td>${text(r.provider)} / ${text(r.nativeSession)}</td><td>${text(r.model)} / ${r.cost ? `${text(r.cost.kind)} ${amount(r.cost.amountMicros)} ${text(r.cost.currency)}` : "unknown"}</td><td>${text(r.evidence)} · ${text(r.at)} · ${text(r.coverage)}</td></tr>`);
+  const sampleRows = samplePage.rows.map(
+    (r) =>
+      `<tr><td>${text(r.task)} / ${text(r.execution)}</td><td>${text(r.provider)} / ${text(r.nativeSession)}</td><td>${text(r.model)} / ${r.cost ? `${text(r.cost.kind)} ${amount(r.cost.amountMicros)} ${text(r.cost.currency)}` : "unknown"}</td><td>${text(r.evidence)} · ${text(r.at)} · ${text(r.coverage)}</td></tr>`,
+  );
   const sampleStatus = filtered.length
     ? `Showing ${num(samplePage.start + 1)}–${num(samplePage.start + sampleRows.length)} of ${num(filtered.length)} source sample${filtered.length === 1 ? "" : "s"}${filtered.length !== samples.length ? ` (${num(samples.length)} retained total)` : ""}`
     : `Showing 0 of ${num(filtered.length)} source samples${samples.length ? ` (${num(samples.length)} retained total)` : ""}`;
-  const scope = filters["filter-task"] ? "Selected task" : "All projected tasks";
+  const scope = filters["filter-task"]
+    ? "Selected task"
+    : "All projected tasks";
   return `<div class="card usage-controls"><p class="usage-caveat">Retained records only · provider ingestion and complete source coverage not established. Null tokens differ from zero. Billed amounts and estimates are separate; neither implies invoice completeness.</p><div class="usage-filter-grid" role="group" aria-label="Usage filters">${controls}</div></div>
   <div class="grid usage-grid"><article class="card wide usage-aggregate"><header class="panel-heading"><h2>Aggregate usage &amp; cost</h2><span class="label">All retained samples · filters do not apply</span></header>${aggregate}</article><article class="card usage-time"><header class="panel-heading"><h2 id="usage-time-title">Time &amp; health</h2><span class="label">${scope} · ${num(tasks.length)} tracked</span></header><div class="usage-time-scroll" role="region" aria-labelledby="usage-time-title" tabindex="0">${timeHealth}</div>${pagerFooter("usage-time", timeStatus, timePage.page, timePage.pageCount)}</article>${filteredPanel}</div>
   <section class="card usage-samples" aria-labelledby="usage-samples-title">
@@ -327,7 +586,9 @@ const coverageTone = (value) =>
 const qualityBadge = (label, value) =>
   `<span class="quality-badge ${coverageTone(value)}">${escape(label)}</span>`;
 const qualityMark = (value) =>
-  value === null || value === undefined || value === "" ? "unknown" : String(value);
+  value === null || value === undefined || value === ""
+    ? "unknown"
+    : String(value);
 const qualityCount = (count, singular, plural = `${singular}s`) =>
   `${num(count)} ${count === 1 ? singular : plural}`;
 const qualityIcons = {
@@ -336,8 +597,7 @@ const qualityIcons = {
     '<path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
   bug_report:
     '<rect x="8" y="8" width="8" height="11" rx="4"/><path d="M5 11h3M16 11h3M5 17h3M16 17h3M8 6L6 4M16 6l2-2M12 8V4"/>',
-  gavel:
-    '<path d="M14 4l6 6M11 7l6 6M4 20l7-7M9 6l4 4M5 10l4 4"/>',
+  gavel: '<path d="M14 4l6 6M11 7l6 6M4 20l7-7M9 6l4 4M5 10l4 4"/>',
   visibility:
     '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   terminal:
@@ -347,7 +607,11 @@ const qualityIcons = {
 const qualityIcon = (name, tone = "") =>
   `<svg class="quality-icon${tone ? ` ${tone}` : ""}" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${qualityIcons[name] || ""}</svg>`;
 const qualityCallTime = (record) =>
-  record?.observed_at ?? record?.observedAt ?? record?.occurred_at ?? record?.occurredAt ?? "";
+  record?.observed_at ??
+  record?.observedAt ??
+  record?.occurred_at ??
+  record?.occurredAt ??
+  "";
 function qualityCallRow(record) {
   const tool = qualityMark(record?.tool);
   const operation = qualityMark(record?.operation);
@@ -380,7 +644,10 @@ function renderQualityProvenance(taskId, provenance, index) {
   const sorted = [...calls].sort((a, b) => {
     const first = Date.parse(qualityCallTime(a));
     const second = Date.parse(qualityCallTime(b));
-    return (Number.isFinite(second) ? second : 0) - (Number.isFinite(first) ? first : 0);
+    return (
+      (Number.isFinite(second) ? second : 0) -
+      (Number.isFinite(first) ? first : 0)
+    );
   });
   const query = state.query.trim().toLowerCase();
   const filtered = sorted.filter((call) => {
@@ -460,7 +727,9 @@ function renderQualityProvenance(taskId, provenance, index) {
   </article>`;
 }
 function renderQualityDetails(quality) {
-  const observations = Array.isArray(quality.observations) ? quality.observations : [];
+  const observations = Array.isArray(quality.observations)
+    ? quality.observations
+    : [];
   const findings = Array.isArray(quality.findings) ? quality.findings : [];
   const decisions = Array.isArray(quality.decisions) ? quality.decisions : [];
   if (!observations.length && !findings.length && !decisions.length) return "";
@@ -524,7 +793,9 @@ function renderProvenanceDetails(provenance) {
 function renderQualityTask(id, account, index) {
   const quality = account?.quality || {};
   const provenance = account?.provenance || {};
-  const observations = Array.isArray(quality.observations) ? quality.observations : [];
+  const observations = Array.isArray(quality.observations)
+    ? quality.observations
+    : [];
   const findings = Array.isArray(quality.findings) ? quality.findings : [];
   const decisions = Array.isArray(quality.decisions) ? quality.decisions : [];
   const qualityCoverage = qualityMark(quality.coverage);
@@ -590,10 +861,25 @@ function renderQualityAudit(audit) {
 function renderQuality() {
   const tasks = Object.entries(snapshot.accountability?.tasks || {});
   const audits = snapshot.accountability?.audits || [];
-  const selected = tasks.filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
-  const scopeOptions = tasks.map(([id]) => `<option value="${escape(id)}" ${filters["filter-task"] === id ? "selected" : ""}>${escape(id)}</option>`).join("");
-  const cards = selected.map(([id, account], index) => renderQualityTask(id, account, index)).join("");
-  const auditList = audits.filter((audit) => !filters["filter-task"] || audit.taskId === filters["filter-task"]).map(renderQualityAudit).join("");
+  const selected = tasks.filter(
+    ([id]) => !filters["filter-task"] || id === filters["filter-task"],
+  );
+  const scopeOptions = tasks
+    .map(
+      ([id]) =>
+        `<option value="${escape(id)}" ${filters["filter-task"] === id ? "selected" : ""}>${escape(id)}</option>`,
+    )
+    .join("");
+  const cards = selected
+    .map(([id, account], index) => renderQualityTask(id, account, index))
+    .join("");
+  const auditList = audits
+    .filter(
+      (audit) =>
+        !filters["filter-task"] || audit.taskId === filters["filter-task"],
+    )
+    .map(renderQualityAudit)
+    .join("");
   return `<div class="quality-view">
     <section class="quality-caveat" aria-label="Quality and audit scope">
       <div class="quality-caveat-copy">${qualityIcon("info", "warning")}<p>Findings are not rejection decisions; severity is ordinal, not a score. Empty evidence is unknown, never bug-free. Audit actions require later verification; pending is not success.</p></div>
@@ -607,13 +893,22 @@ function renderTopology() {
   const panes = available("topology"),
     links = detail("links"),
     gaps = detail("gaps");
-  const observed = available("observations").map((source) => {
-    const state = source.observation;
-    const records = state?.panes || [];
-    const status = `${source.state || "unknown"} · terminal ${state?.terminalHealth || "unknown"} · document ${state?.topologyHealth || "unknown"} · reconciliation ${state?.reconciliation || "unknown"}`;
-    const rows = records.slice(0, 256).map((pane) => `<tr><td><code>${text(pane.workspace)}</code></td><td><code>${text(pane.tab)}</code></td><td><code>${text(pane.id)}</code></td><td>${text(pane.content)} · ${text(pane.terminal)}</td></tr>`);
-    return `<article class="card full"><h2>Herdr observed inventory · ${text(state?.machineId)}</h2><p class="muted">Read-only, partial source evidence; ${text(status)}. Core ${text(state?.coreId)} · document version ${text(state?.documentVersion)} · terminal sequence ${text(state?.terminalSequence)}. These panes are not workflow mappings or provider executions.</p>${table(["Workspace", "Tab", "Observed pane", "Content / terminal address"], rows)}${records.length > 256 ? `<p class="muted">Showing 256 of ${records.length} observed panes.</p>` : ""}${source.issue ? row("Source issue", source.issue) : ""}</article>`;
-  }).join("") || empty("No Herdr observer configured; observed inventory unavailable.");
+  const observed =
+    available("observations")
+      .map((source) => {
+        const state = source.observation;
+        const records = state?.panes || [];
+        const status = `${source.state || "unknown"} · terminal ${state?.terminalHealth || "unknown"} · document ${state?.topologyHealth || "unknown"} · reconciliation ${state?.reconciliation || "unknown"}`;
+        const rows = records
+          .slice(0, 256)
+          .map(
+            (pane) =>
+              `<tr><td><code>${text(pane.workspace)}</code></td><td><code>${text(pane.tab)}</code></td><td><code>${text(pane.id)}</code></td><td>${text(pane.content)} · ${text(pane.terminal)}</td></tr>`,
+          );
+        return `<article class="card full"><h2>Herdr observed inventory · ${text(state?.machineId)}</h2><p class="muted">Read-only, partial source evidence; ${text(status)}. Core ${text(state?.coreId)} · document version ${text(state?.documentVersion)} · terminal sequence ${text(state?.terminalSequence)}. These panes are not workflow mappings or provider executions.</p>${table(["Workspace", "Tab", "Observed pane", "Content / terminal address"], rows)}${records.length > 256 ? `<p class="muted">Showing 256 of ${records.length} observed panes.</p>` : ""}${source.issue ? row("Source issue", source.issue) : ""}</article>`;
+      })
+      .join("") ||
+    empty("No Herdr observer configured; observed inventory unavailable.");
   const rows = panes.map((p) => {
     const active = links.filter((l) => l.pane_id === p.id && !l.valid_until);
     return `<tr><td><code>${text(p.workspace_id)}</code></td><td><code>${text(p.tab_id)}</code></td><td><code>${text(p.external_id)}</code><br><span class="muted">${text(p.kind)}</span></td><td>${active.length ? active.map((l) => `<div>${text(l.terminal_session_id)} / ${text(l.provider)} / ${text(l.execution_state)}</div>`).join("") : badge("unmapped / unknown")}</td></tr>`;
@@ -652,18 +947,33 @@ function renderDecisions() {
 }
 /** Keep the live <select> so a refresh neither drops focus nor closes an open list. */
 function patchTasks(picker, html) {
+  const eventsEl = document.querySelector(".task-events");
+  const provEl = document.querySelector(".task-provenance-scroll");
+  const eventsScroll = eventsEl?.scrollTop;
+  const provScroll = provEl?.scrollTop;
+
   const template = document.createElement("template");
   template.innerHTML = html;
   const next = template.content.querySelector(".task-detail");
   const options = next.querySelector("#task-picker");
-  const ids = (select) => [...select.options].map((option) => option.value).join("\n");
+  const ids = (select) =>
+    [...select.options].map((option) => option.value).join("\n");
   if (ids(picker) !== ids(options)) picker.replaceChildren(...options.children);
   picker.value = selectedTask;
   const current = picker.closest(".task-detail");
-  current.querySelector(".task-meta").replaceWith(next.querySelector(".task-meta"));
+  current
+    .querySelector(".task-meta")
+    .replaceWith(next.querySelector(".task-meta"));
   const [context, ...body] = current.children;
   body.forEach((element) => element.remove());
   context.after(...[...next.children].slice(1));
+
+  if (eventsScroll && document.querySelector(".task-events")) {
+    document.querySelector(".task-events").scrollTop = eventsScroll;
+  }
+  if (provScroll && document.querySelector(".task-provenance-scroll")) {
+    document.querySelector(".task-provenance-scroll").scrollTop = provScroll;
+  }
 }
 function render() {
   if (!snapshot) return;
@@ -673,9 +983,14 @@ function render() {
   const accounting = snapshot.coverage?.usage || "unknown";
   const audit = snapshot.coverage?.qualityAudit || "unknown";
   $("evidence-state").textContent = `Usage ${accounting} · Audit ${audit}`;
-  $("evidence-state").className = tone(accounting) === tone(audit) ? tone(audit) : "partial";
+  $("evidence-state").className =
+    tone(accounting) === tone(audit) ? tone(audit) : "partial";
   $("coverage").textContent =
-    `Topology ${snapshot.coverage?.topology || "unknown"} · Herdr ${available("observations").map((source) => source.state).join(", ") || "unavailable"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
+    `Topology ${snapshot.coverage?.topology || "unknown"} · Herdr ${
+      available("observations")
+        .map((source) => source.state)
+        .join(", ") || "unavailable"
+    }${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
   const html = {
     overview: renderOverview,
     tasks: renderTasks,
@@ -684,7 +999,8 @@ function render() {
     topology: renderTopology,
     decisions: renderDecisions,
   }[view]();
-  const picker = view === "tasks" && available("tasks").length ? $("task-picker") : null;
+  const picker =
+    view === "tasks" && available("tasks").length ? $("task-picker") : null;
   if (picker) return patchTasks(picker, html);
   const active = document.activeElement;
   const activeId = active?.id;
@@ -693,12 +1009,16 @@ function render() {
   const selectionEnd =
     typeof active?.selectionEnd === "number" ? active.selectionEnd : null;
   $("content").innerHTML = html;
-  document.querySelectorAll('#content select[id^="filter-"]').forEach((select) => select.addEventListener("change", (e) => {
-    filters[e.target.id] = e.target.value;
-    usagePages.samples = 0;
-    usagePages.time = 0;
-    render();
-  }));
+  document
+    .querySelectorAll('#content select[id^="filter-"]')
+    .forEach((select) =>
+      select.addEventListener("change", (e) => {
+        filters[e.target.id] = e.target.value;
+        usagePages.samples = 0;
+        usagePages.time = 0;
+        render();
+      }),
+    );
   $("task-picker")?.addEventListener("change", (e) => {
     selectedTask = e.target.value;
     render();
@@ -707,9 +1027,15 @@ function render() {
     const field = $(activeId);
     if (field && field !== $("content")) {
       field.focus?.({ preventScroll: true });
-      if (selectionStart !== null && typeof field.setSelectionRange === "function") {
+      if (
+        selectionStart !== null &&
+        typeof field.setSelectionRange === "function"
+      ) {
         try {
-          field.setSelectionRange(selectionStart, selectionEnd ?? selectionStart);
+          field.setSelectionRange(
+            selectionStart,
+            selectionEnd ?? selectionStart,
+          );
         } catch {}
       }
     }
@@ -724,8 +1050,10 @@ async function refresh() {
     }
     if (!response.ok) throw Error("Snapshot unavailable");
     snapshot = await response.json();
-    $("connection").textContent = `Connected · freshness ${snapshot.coverage?.freshness || "unknown"}`;
-    const health = view === "usage" ? document.querySelector(".usage-time-scroll") : null;
+    $("connection").textContent =
+      `Connected · freshness ${snapshot.coverage?.freshness || "unknown"}`;
+    const health =
+      view === "usage" ? document.querySelector(".usage-time-scroll") : null;
     const scrollTop = health?.scrollTop;
     const focused = health && document.activeElement === health;
     render();
@@ -814,7 +1142,20 @@ $("content").addEventListener("click", (event) => {
     return;
   }
   const button = event.target.closest("[data-open-view]");
-  if (button) document.querySelector(`nav [data-view="${button.dataset.openView}"]`)?.click();
+  if (button)
+    document
+      .querySelector(`nav [data-view="${button.dataset.openView}"]`)
+      ?.click();
+  const provenanceBtn = event.target.closest("[data-provenance-filter]");
+  if (provenanceBtn) {
+    const taskId = provenanceBtn.getAttribute("data-task-id");
+    const val = provenanceBtn.getAttribute("data-provenance-filter");
+    if (taskId) {
+      provenanceFilters[taskId] = val;
+      render();
+    }
+    return;
+  }
 });
 $("content").addEventListener("input", (event) => {
   const input = event.target.closest?.("[data-quality-search]");

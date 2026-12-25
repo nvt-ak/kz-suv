@@ -57,3 +57,11 @@ it("T42: safety denial and interpretation are independent; native timeout does n
  expect(p.project("task")).toMatchObject({interpretations:[{verdict:"misinterpreted"}],summary:{firstAttemptSuccess:1,unresolved:1}});
  j.close();
 });
+it("T43: provenance projection correctly tracks unresolved and failure outcomes for filtering", () => {
+ const j = setup(), p = j.executionProvenance;
+ p.record({...base, kind:"call", subject:"call-f", tool:"read", operation:"open"});
+ p.record({...base, kind:"attempt", subject:"att-f", call:"call-f", attempt:1, outcome:"failure", error:"network"});
+ const proj = p.project("task");
+ expect(proj.attempts).toContainEqual(expect.objectContaining({ outcome: "failure" }));
+ j.close();
+});
