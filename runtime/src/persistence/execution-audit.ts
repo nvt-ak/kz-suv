@@ -11,6 +11,8 @@ export type ToolAudit = {
   targets?: ToolTarget[] | undefined;
   targetsTruncated?: boolean | undefined;
   checks?: CheckKind[] | undefined;
+  /** Directory the checks ran in; absent when the command does not show it. */
+  checkScope?: Pick<ToolTarget, "path" | "location"> | undefined;
   /** False when the exit code may belong to another command, e.g. `npm test | tail`. */
   conclusive?: boolean | undefined;
   risks?: ToolRisk[] | undefined;
@@ -35,6 +37,16 @@ function resultOf(audit: ToolAudit | undefined, outcome: Attempt["outcome"]): St
   return audit.exitCode ? "fail" : "pass";
 }
 
+/** Paths are relative to one working directory; hashed outside paths cannot prove containment. */
+function covers(scope: ToolAudit["checkScope"], file: ToolTarget): boolean {
+  if (!scope || scope.path.startsWith("hidden:") || file.path.startsWith("hidden:")) return false;
+  const directory = scope.path === "." ? [] : scope.path.split("/");
+  const target = file.path.split("/");
+  let shared = 0;
+  while (shared < directory.length && directory[shared] === target[shared]) shared++;
+  return directory.slice(shared).every((part) => part === "..") && target[shared] !== "..";
+}
+
 function verify(steps: Step[]) {
   const known = steps.every((step) => step.audit && Number.isFinite(step.start) && Number.isFinite(step.end));
   // A rejected edit changes nothing; a failed shell command may still have written before failing.
@@ -42,8 +54,10 @@ function verify(steps: Step[]) {
   const opaque = steps.filter((s) => s.audit?.effect === "unknown");
   const checks = steps.filter((s) => s.audit?.checks);
   const lastEdit = edits.reduce<Step | undefined>((last, s) => (!last || s.end > last.end ? s : last), undefined);
+  const files = edits.flatMap((s) => s.audit!.targets ?? []);
+  const unlisted = edits.some((s) => !s.audit!.targets || s.audit!.targetsTruncated);
   const passes = checks.filter((s) => s.result === "pass");
-  const lastPass = passes.at(-1);
+  const lastPass = passes.findLast((s) => files.some((file) => covers(s.audit!.checkScope, file)));
   const base = {
     lastEditAt: lastEdit ? new Date(lastEdit.end).toISOString() : null,
     lastPassAt: lastPass && Number.isFinite(lastPass.start) ? new Date(lastPass.start).toISOString() : null,
@@ -56,31 +70,39 @@ function verify(steps: Step[]) {
   if (!lastEdit)
     return opaque.length ? as("unknown", "Some calls may have changed files") : as("no_edits", "No edits observed");
 
-  const latest = new Map<CheckKind, Step>();
+  const latest = new Map<string, { kind: CheckKind; step: Step }>();
   for (const step of checks)
-    if (step.start >= lastEdit.end && step.result !== "unknown")
-      for (const kind of step.audit!.checks!) latest.set(kind, step);
-  const failing = [...latest].filter(([, s]) => s.result === "fail").map(([kind]) => kind);
+    if (step.start >= lastEdit.end && step.result !== "unknown" && files.some((file) => covers(step.audit!.checkScope, file)))
+      for (const kind of step.audit!.checks!) latest.set(`${kind}:${step.audit!.checkScope!.path}`, { kind, step });
+  const kinds = (result: Step["result"]) =>
+    [...new Set([...latest.values()].filter(({ step }) => step.result === result).map(({ kind }) => kind))];
+  const failing = kinds("fail");
   if (failing.length) return as("failing", "Latest check command after the last edit failed", failing);
-  const passing = [...latest].map(([kind]) => kind);
+  const passing = kinds("pass");
   if (passing.length) {
-    const since = Math.max(...[...latest.values()].map((s) => s.start));
+    if (unlisted || !files.every((file) => [...latest.values()].some(({ step }) => covers(step.audit!.checkScope, file))))
+      return as("unknown", "The passing check is not known to cover every edited file", passing);
+    const since = Math.max(...[...latest.values()].map(({ step }) => step.start));
     return opaque.some((s) => s.end > since)
       ? as("unknown", "An unclassified call ran after the passing check", passing)
       : as("verified", "Check passed after the last edit", passing);
   }
-  if (checks.some((s) => s.start >= lastEdit.end)) return as("unknown", "A check ran after the last edit but its result is not visible");
+  const after = checks.filter((s) => s.start >= lastEdit.end);
+  if (after.some((s) => s.result !== "unknown"))
+    return as("unknown", "A check ran after the last edit but is not known to cover the edited files");
+  if (after.length) return as("unknown", "A check ran after the last edit but its result is not visible");
   if (lastEdit.audit?.checks) return as("unknown", "The last edit and a check ran in the same command; their order is not visible");
   if (opaque.some((s) => s.end > lastEdit.end)) return as("unknown", "An unclassified call after the last edit may have been a check");
-  return lastPass
-    ? as("stale", "Last passing check started before the last edit ended", lastPass.audit!.checks!)
+  if (lastPass) return as("stale", "Last passing check started before the last edit ended", lastPass.audit!.checks!);
+  return passes.length
+    ? as("unknown", "A check passed before the last edit but is not known to cover the edited files")
     : as("none", "Files were edited but no passing check was observed");
 }
 
 /** What a later success must cover to count as following up a failure. */
 function recoveryKeys(audit: ToolAudit | undefined): string[] {
   if (!audit) return [];
-  if (audit.checks) return audit.checks.map((kind) => `check:${kind}`);
+  if (audit.checks) return audit.checkScope ? audit.checks.map((kind) => `check:${kind}:${audit.checkScope!.path}`) : [];
   if (audit.action !== "read" && audit.action !== "edit") return [];
   if (audit.targetsTruncated) return [];
   return (audit.targets ?? []).map((file) => `${audit.action}:${file.path}`);
@@ -96,7 +118,14 @@ function trackFailures(steps: Step[]) {
     .map((step) => {
       const keys = recoveryKeys(step.audit);
       const later = keys.map((key) => successes.get(key)?.find((s) => s.start >= step.end));
-      const state: FailureState = !keys.length ? "unknown" : later.every(Boolean) ? "recovered" : "unresolved";
+      // A later pass of the same kind in an unknown directory may or may not be the follow-up.
+      const ambiguous = steps.some(
+        (s) => s.result === "pass" && s.start >= step.end && s.audit?.checks && !s.audit.checkScope &&
+          s.audit.checks.some((kind) => step.audit?.checks?.includes(kind)),
+      );
+      const state: FailureState = !keys.length
+        ? "unknown"
+        : later.every(Boolean) ? "recovered" : ambiguous ? "unknown" : "unresolved";
       return { call: step.call.id, state, laterSuccess: state === "recovered" ? later.at(-1)!.call.id : null };
     });
 }

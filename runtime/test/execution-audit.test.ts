@@ -100,6 +100,48 @@ it("derives verification from check start and last edit end", () => {
   expect(status()).toBe("unknown");
 });
 
+it.each<[string, ToolAudit["checkScope"]]>([
+  ["npm test", { path: ".", location: "cwd" }],
+  ["cd sub && npm test", { path: "sub", location: "cwd" }],
+  ["cd .. && npm test", { path: "..", location: "repo" }],
+  ["cd /elsewhere && npm test", { path: expect.stringMatching(/^hidden:/) as string, location: "outside" }],
+  ["cd sub; npm test", undefined],
+  ["cd $DIR && npm test", undefined],
+  ["cd a && npm test && cd ../b && npm run build", undefined],
+  ["npm --prefix ../b test", undefined],
+  ["npx tsc -p ../b/tsconfig.json", undefined],
+  ["npx tsc -p tsconfig.json", { path: ".", location: "cwd" }],
+])("scopes the check in %s", (command, expected) => {
+  const audit = bash(command);
+  expect(audit.checkScope).toEqual(expected);
+  expect(observedAudit.safeParse(audit).success).toBe(true);
+});
+
+it("counts a check only for the files its directory covers", () => {
+  const verification = (...specs: Spec[]) => run(...specs).verification.status;
+  const after = (command: string, outcome: Spec[4] = "success"): Spec => ["bash", { command }, 3, 4, outcome];
+  const at = (file: string): Spec => ["write", { path: file, content: "" }, 1, 2];
+  expect(verification(at("a.ts"), after("cd /elsewhere && npm test"))).toBe("unknown");
+  expect(verification(at("a.ts"), after("cd /elsewhere && npm test", "failure"))).toBe("unknown");
+  expect(verification(at("a.ts"), after("cd sub && npm test"))).toBe("unknown");
+  expect(verification(["bash", { command: "cd /elsewhere && npm test" }, 0, 1], at("a.ts"))).toBe("unknown");
+  expect(verification(at("sub/a.ts"), after("cd sub && npm test"))).toBe("verified");
+  expect(verification(at("a.ts"), after("cd .. && npm test"))).toBe("verified");
+  expect(verification(at("../b.ts"), after("npm test"))).toBe("unknown");
+  expect(verification(at("a.ts"), at("../b.ts"), after("npm test"))).toBe("unknown");
+  expect(verification(at("a.ts"), at("/elsewhere/b.ts"), after("npm test"))).toBe("unknown");
+  expect(verification(at("a.ts"), ["bash", { command: "sed -i s/a/b/ a.ts" }, 1, 2], after("npm test"))).toBe("unknown");
+});
+
+it("recovers a failed check only from a pass in the same directory", () => {
+  const state = (failed: string, passed: string) =>
+    run(["bash", { command: failed }, 1, 2, "failure"], ["bash", { command: passed }, 3, 4]).failures[0]!.state;
+  expect(state("npm test", "npm test")).toBe("recovered");
+  expect(state("npm test", "cd /elsewhere && npm test")).toBe("unresolved");
+  expect(state("cd /elsewhere && npm test", "cd /elsewhere && npm test")).toBe("recovered");
+  expect(state("npm test", "cd $DIR && npm test")).toBe("unknown");
+});
+
 it("treats calls recorded before audit metadata as unknown", () => {
   const audit = auditExecution(
     [{ id: "c", subject: "s", tool: "edit", execution: null }],

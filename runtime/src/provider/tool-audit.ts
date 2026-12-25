@@ -259,7 +259,34 @@ function classifyCommand(input: string[]): Command {
   return unknown;
 }
 
-function classifyShell(command: string): Pick<ToolAudit, "effect" | "checks" | "conclusive" | "risks"> {
+const RELOCATING_FLAG =
+  /^(?:-C|-w|--(?:prefix|dir|cwd|root|rootDir|filter|workspace|workspaces|manifest-path|package|project-directory))(?:=|$)/;
+const ELSEWHERE = /(?:^|=)[/~]|(?:^|[/=])\.\.(?:\/|$)|\$/;
+
+/** The one directory every check ran in; undefined when the command leaves that open. */
+function checkDirectory(parts: Segment[], commands: Command[], start: string): string | undefined {
+  let directory = start;
+  let moved = false;
+  let found: string | undefined;
+  for (const [index, { words }] of parts.entries()) {
+    if (commands[index]!.check) {
+      // Unless everything is chained with &&, a failed or skipped cd leaves the check elsewhere.
+      if (moved && !parts.slice(1, index + 1).every((part) => part.before === "&&")) return undefined;
+      if (words.some((word) => RELOCATING_FLAG.test(word) || ELSEWHERE.test(word))) return undefined;
+      if (found !== undefined && found !== directory) return undefined;
+      found = directory;
+    } else if (words.some((word) => word === "cd" || word === "pushd" || word === "popd")) {
+      if (words[0] !== "cd" || words.length !== 2 || /^[-~]|[$*?[{]/.test(words[1]!)) return undefined;
+      directory = path.resolve(directory, words[1]!);
+      moved = true;
+    }
+  }
+  return found;
+}
+
+function classifyShell(
+  command: string, scope: AuditScope, start: string,
+): Pick<ToolAudit, "effect" | "checks" | "checkScope" | "conclusive" | "risks"> {
   const parts = segments(command);
   if (!parts) return { effect: "unknown" };
   const commands = parts.map((part) => {
@@ -275,9 +302,12 @@ function classifyShell(command: string): Pick<ToolAudit, "effect" | "checks" | "
   const conclusive =
     firstCheck >= 0 &&
     parts.every((part, index) => (index > firstCheck ? part.before === "&&" : part.before !== "||"));
+  const directory = checkDirectory(parts, commands, start);
+  const ranIn = directory === undefined ? undefined : target(scope, directory);
   return {
     effect: effects.includes("write") ? "write" : effects.includes("unknown") ? "unknown" : "none",
     ...(checks.length ? { checks, conclusive } : {}),
+    ...(ranIn ? { checkScope: { path: ranIn.path, location: ranIn.location } } : {}),
     ...(risks.length ? { risks } : {}),
   };
 }
@@ -289,7 +319,11 @@ export function classifyToolCall(toolName: string, args: unknown, scope: AuditSc
   const fingerprint = keyed(scope, JSON.stringify([toolName, identity]));
   if (toolName === "bash")
     return typeof record.command === "string"
-      ? { action: "shell", ...classifyShell(record.command), fingerprint }
+      ? {
+          action: "shell",
+          ...classifyShell(record.command, scope, path.resolve(scope.cwd, typeof record.cwd === "string" ? record.cwd : ".")),
+          fingerprint,
+        }
       : { action: "shell", effect: "unknown", fingerprint };
   if (READ_TOOLS.has(toolName)) {
     const raw = typeof record.path === "string" ? record.path : "";

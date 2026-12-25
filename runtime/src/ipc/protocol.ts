@@ -62,6 +62,10 @@ export const observedAudit = z.strictObject({
   })).min(1).max(32).optional(),
   targetsTruncated: z.boolean().optional(),
   checks: z.array(z.enum(CHECK_KINDS)).min(1).max(CHECK_KINDS.length).optional(),
+  checkScope: z.strictObject({
+    path: z.string().min(1).max(512),
+    location: z.enum(["cwd", "repo", "outside"]),
+  }).optional(),
   conclusive: z.boolean().optional(),
   risks: z.array(z.enum(TOOL_RISKS)).min(1).max(TOOL_RISKS.length).optional(),
   exitCode: z.number().int().min(0).max(255).optional(),
