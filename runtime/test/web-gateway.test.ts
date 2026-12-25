@@ -303,6 +303,65 @@ it("renders selected task detail from its current contract and escapes observed 
   expect(html).toContain('value="task-a" selected');
 });
 
+it("renders retained provenance evidence in Quality & audit without inventing findings or assessments", () => {
+  const { taskId } = journal.intakeOmpTask("session-quality", "Review deployment");
+  const base = {
+    sessionId: "session-quality", epoch: "epoch-quality",
+    observedAt: "2026-12-24T10:00:00.000Z",
+  };
+  journal.observeOmpSession({
+    ...base, sequence: 1, kind: "session", cwd: dir,
+    instructions: [{ path: "AGENTS.md", hash: "abc", scope: dir }],
+  });
+  journal.observeOmpSession({
+    ...base, sequence: 2, kind: "tool", toolCallId: "call-1", toolName: "read",
+    startedAt: "2026-12-24T10:00:01.000Z", endedAt: "2026-12-24T10:00:02.000Z",
+    outcome: "success",
+  });
+  const snapshot = journal.webSnapshot() as {
+    accountability: {
+      tasks: Record<string, {
+        provenance: { summary: { coverage: string } };
+      }>;
+    };
+    coverage: { qualityAudit: string };
+  };
+  expect(snapshot.coverage.qualityAudit).toBe("partial");
+  expect(snapshot.accountability.tasks[taskId]?.provenance.summary.coverage).toBe("partial");
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const html = runInNewContext(
+    `${script}\nsnapshot = input; filters["filter-task"] = taskId; renderQuality()`,
+    { ...browserSession, document, input: snapshot, taskId },
+  ) as string;
+  expect(html).toContain(`${taskId} · quality unknown · provenance partial`);
+  expect(html).toContain("Observed calls 1 / denominator 1");
+  expect(html).toContain("read · tool_execution");
+  expect(html).toContain("Interactive-session evidence is partial observation");
+  expect(html).toContain("No retained quality findings or decisions; quality coverage unknown.");
+  expect(html).toContain("No findings retained");
+  expect(html).toContain("No decisions retained");
+  expect(html).toContain("No compliance assessments retained");
+  expect(html).toContain("No effectiveness assessments retained");
+});
+
+it("counts source-only provenance as quality/audit coverage", () => {
+  const { taskId } = journal.intakeOmpTask("session-source", "Review deployment");
+  journal.executionProvenance.record({
+    kind: "source", subject: "rule-1", instructionKind: "rule",
+    reference: "AGENTS.md", hash: "abc", scope: dir,
+    task: taskId, briefRevision: "r1", source: "test",
+    evidence: "source-test", observedAt: "2026-12-24T10:00:00.000Z",
+    coverage: "partial",
+  });
+  const snapshot = journal.webSnapshot() as {
+    coverage: { qualityAudit: string };
+    accountability: { tasks: Record<string, { provenance: { summary: { coverage: string } } }> };
+  };
+  expect(snapshot.accountability.tasks[taskId]?.provenance.summary.coverage).toBe("partial");
+  expect(snapshot.coverage.qualityAudit).toBe("partial");
+});
+
 it("distinguishes observed interactive session evidence from plain intake", () => {
   const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
   const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };

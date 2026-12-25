@@ -43,6 +43,14 @@ it("returns unknown coverage when quality ledger is empty", () => {
  expect(j.quality.rebuild("task").coverage).toBe("unknown");
  j.close();
 });
+it("projects retained quality observations separately from findings and decisions", () => {
+ const j=setup();
+ j.quality.observation(base);
+ expect(j.quality.rebuild("task")).toMatchObject({
+  observations:[{source:"review",coverage:"observed"}], findings:[], decisions:[], coverage:"observed",
+ });
+ j.close();
+});
 it("separates unknown impact, detection phase, pre-existing from escaped and records observation history",() => {
  const j=setup();
  const observation=j.quality.observation(base);

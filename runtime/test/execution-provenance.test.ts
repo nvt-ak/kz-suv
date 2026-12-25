@@ -21,6 +21,17 @@ it("T40: replay is deduplicated and attempts do not multiply calls; incomplete t
  expect(p.project("task").summary).toMatchObject({observedCalls:1,observedAttempts:2,firstAttemptSuccess:0,retryRecovery:1,denominator:1,coverage:"unknown",blockedMs:1000});
  j.close();
 });
+it("keeps partial provenance coverage partial while observed calls remain counted", () => {
+ const j=setup(), p=j.executionProvenance;
+ p.record({...base,kind:"call",subject:"call-1",tool:"read",operation:"open"});
+ p.record({...base,kind:"attempt",subject:"a1",call:"call-1",attempt:1,outcome:"success"});
+ p.record({...base,kind:"source",subject:"rule-1",instructionKind:"rule",reference:"AGENTS.md",hash:"abc",scope:"/work",coverage:"partial"});
+ expect(p.project("task")).toMatchObject({
+  summary:{observedCalls:1,observedAttempts:1,denominator:1,coverage:"partial"},
+  calls:[{tool:"read"}], sources:[{reference:"AGENTS.md",coverage:"partial"}],
+ });
+ j.close();
+});
 it("T41 and T43: exposure, claim and assessment remain distinct; override is not violation",() => {
  const j=setup(), p=j.executionProvenance;
  p.record({...base,kind:"source",subject:"skill-1",instructionKind:"skill",reference:"skill://review",hash:"sha256:abc",scope:"task"});
