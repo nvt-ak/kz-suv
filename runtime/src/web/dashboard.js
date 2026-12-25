@@ -39,12 +39,12 @@ function pageSlice(rows, page, size = PAGE_SIZE) {
     rows: rows.slice(start, start + size),
   };
 }
-const pagerFooter = (list, status, page, pageCount) =>
+const pagerFooter = (list, status, page, pageCount, size = PAGE_SIZE) =>
   `<footer class="quality-table-footer">
     <span class="quality-table-count">${escape(status)}</span>
     <div class="quality-pagination">
       <button type="button" class="quality-page-btn" data-page-list="${escape(list)}" data-page-index="${page - 1}" ${page <= 0 ? "disabled" : ""}>Previous</button>
-      <button type="button" class="quality-page-btn" data-page-list="${escape(list)}" data-page-index="${page + 1}" ${page >= pageCount - 1 ? "disabled" : ""}>Next ${PAGE_SIZE}</button>
+      <button type="button" class="quality-page-btn" data-page-list="${escape(list)}" data-page-index="${page + 1}" ${page >= pageCount - 1 ? "disabled" : ""}>Next${size > 1 ? ` ${size}` : ""}</button>
     </div>
   </footer>`;
 const row = (title, value, hint = "") =>
@@ -338,22 +338,35 @@ function renderTasks() {
 const account = (task) => snapshot.accountability?.tasks?.[task];
 const evidence = (record) =>
   `${record.source || "source unknown"} · ${record.evidence || "evidence unknown"} · ${record.observed_at || record.observedAt || "time unknown"} · ${record.coverage || "coverage unknown"}`;
-const list = (records, label, describe) =>
-  records?.length
-    ? records
-        .map((record) =>
-          row(
-            describe(record),
-            record.status ||
-              record.outcome ||
-              record.verdict ||
-              record.level ||
-              "recorded",
-            evidence(record),
-          ),
-        )
-        .join("")
-    : empty(`No ${label} retained; source completeness unknown.`);
+const listPages = {};
+/** With `scope`, lists longer than a page get their own pager. */
+const list = (records, label, describe, scope) => {
+  if (!records?.length)
+    return empty(`No ${label} retained; source completeness unknown.`);
+  const key = `list:${scope}:${label}`;
+  const paged = scope !== undefined && records.length > PAGE_SIZE;
+  const slice = pageSlice(
+    records,
+    listPages[key],
+    paged ? PAGE_SIZE : records.length,
+  );
+  const rows = slice.rows
+    .map((record) =>
+      row(
+        describe(record),
+        record.status ||
+          record.outcome ||
+          record.verdict ||
+          record.level ||
+          "recorded",
+        evidence(record),
+      ),
+    )
+    .join("");
+  return paged
+    ? `${rows}${pagerFooter(key, `${slice.start + 1}–${slice.start + slice.rows.length} of ${records.length}`, slice.page, slice.pageCount)}`
+    : rows;
+};
 const provenanceCollections = (p) =>
   p
     ? [
@@ -745,6 +758,8 @@ function renderUsage() {
     ${pagerFooter("usage-samples", sampleStatus, samplePage.page, samplePage.pageCount)}
   </section>`;
 }
+/** Task shown while the scope is All; an id, so new tasks do not shift the page. */
+let qualityTask = "";
 const qualityFilters = {};
 const qualityState = (taskId) => {
   if (!qualityFilters[taskId])
@@ -902,7 +917,7 @@ function renderQualityProvenance(taskId, provenance, index) {
     ${pagerFooter(`quality:${taskId}`, showingText, state.page, pageCount)}
   </article>`;
 }
-function renderQualityDetails(quality) {
+function renderQualityDetails(taskId, quality) {
   const observations = Array.isArray(quality.observations)
     ? quality.observations
     : [];
@@ -920,17 +935,17 @@ function renderQualityDetails(quality) {
   return `<div class="quality-details-grid">
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Quality observations</h3><span class="quality-count">${num(observations.length)}</span></header>
-      ${list(observations, "quality observations", (r) => `${r.source} · ${r.evidence}`)}
+      ${list(observations, "quality observations", (r) => `${r.source} · ${r.evidence}`, taskId)}
     </article>
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Findings</h3><span class="quality-count">${num(findings.length)}</span></header>
       ${findingFacts}
-      ${list(findings, "findings", (r) => `${r.kind} · ${r.incident} · ${r.requirement || "requirement unknown"}`)}
+      ${list(findings, "findings", (r) => `${r.kind} · ${r.incident} · ${r.requirement || "requirement unknown"}`, taskId)}
     </article>
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Adjudication</h3><span class="quality-count">${num(decisions.length)}</span></header>
       ${decisionFacts}
-      ${list(decisions, "decisions", (r) => `${r.kind} · ${r.subject} · ${r.severity || "severity unknown"} · ${r.actor}`)}
+      ${list(decisions, "decisions", (r) => `${r.kind} · ${r.subject} · ${r.severity || "severity unknown"} · ${r.actor}`, taskId)}
     </article>
   </div>`;
 }
@@ -944,25 +959,25 @@ function renderProvenanceDetails(taskId, provenance, index) {
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Instruction sources &amp; exposure</h3></header>
       <h4>Instruction sources</h4>
-      ${list(provenance.sources, "instruction sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}
+      ${list(provenance.sources, "instruction sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`, taskId)}
       <h4>Exposure</h4>
-      ${list(provenance.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}
+      ${list(provenance.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`, taskId)}
       <h4>Claims</h4>
-      ${list(provenance.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}
+      ${list(provenance.claims, "claims", (r) => `${r.instruction} · ${r.action}`, taskId)}
     </article>
   </div>
   <div class="quality-details-grid">
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Compliance assessments</h3><span class="quality-count">${num(Array.isArray(provenance.compliance) ? provenance.compliance.length : 0)}</span></header>
-      ${list(provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict} · ${r.assessor}`)}
+      ${list(provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict} · ${r.assessor}`, taskId)}
     </article>
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Effectiveness assessments</h3><span class="quality-count">${num(Array.isArray(provenance.effectiveness) ? provenance.effectiveness.length : 0)}</span></header>
-      ${list(provenance.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${num(r.sampleSize)}`)}
+      ${list(provenance.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${num(r.sampleSize)}`, taskId)}
     </article>
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Interpretations</h3><span class="quality-count">${num(Array.isArray(provenance.interpretations) ? provenance.interpretations.length : 0)}</span></header>
-      ${list(provenance.interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}`)}
+      ${list(provenance.interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}`, taskId)}
     </article>
   </div>`;
 }
@@ -1020,7 +1035,7 @@ function renderQualityTask(id, account, index) {
       </div>
     </div>
     ${renderQualityProvenance(id, provenance, index)}
-    ${renderQualityDetails(quality)}
+    ${renderQualityDetails(id, quality)}
     ${renderProvenanceDetails(id, provenance, index)}
   </section>`;
 }
@@ -1037,16 +1052,22 @@ function renderQualityAudit(audit) {
 function renderQuality() {
   const tasks = Object.entries(snapshot.accountability?.tasks || {});
   const audits = snapshot.accountability?.audits || [];
-  const selected = tasks.filter(
+  const scoped = tasks.filter(
     ([id]) => !filters["filter-task"] || id === filters["filter-task"],
   );
+  const taskPage = pageSlice(
+    scoped,
+    scoped.findIndex(([id]) => id === qualityTask),
+    1,
+  );
+  qualityTask = taskPage.rows[0]?.[0] ?? "";
   const scopeOptions = tasks
     .map(
       ([id]) =>
         `<option value="${escape(id)}" ${filters["filter-task"] === id ? "selected" : ""}>${escape(id)}</option>`,
     )
     .join("");
-  const cards = selected
+  const cards = taskPage.rows
     .map(([id, account], index) => renderQualityTask(id, account, index))
     .join("");
   const auditList = audits
@@ -1061,6 +1082,7 @@ function renderQuality() {
       <div class="quality-caveat-copy">${qualityIcon("info", "warning")}<p>Findings are not rejection decisions; severity is ordinal, not a score. Empty evidence is unknown, never bug-free. Audit actions require later verification; pending is not success.</p></div>
       <div class="quality-scope"><label for="filter-task">TASK</label><select id="filter-task"><option value="">All</option>${scopeOptions}</select></div>
     </section>
+    ${scoped.length > 1 ? pagerFooter("quality-tasks", `Task ${taskPage.page + 1} of ${scoped.length}`, taskPage.page, taskPage.pageCount, 1) : ""}
     ${cards || empty("No selected task projection.")}
     ${auditList ? `<section aria-labelledby="quality-audits-title"><h2 id="quality-audits-title" class="section-title quality-section-title">Audit cases &amp; improvement effectiveness</h2><div class="quality-audit-list">${auditList}</div></section>` : ""}
   </div>`;
@@ -1335,6 +1357,9 @@ $("content").addEventListener("click", (event) => {
     if (Number.isSafeInteger(page) && page >= 0) {
       if (list === "usage-samples") usagePages.samples = page;
       else if (list === "usage-time") usagePages.time = page;
+      else if (list === "quality-tasks")
+        qualityTask = Object.keys(snapshot.accountability?.tasks || {})[page] ?? "";
+      else if (list.startsWith("list:")) listPages[list] = page;
       else if (list.startsWith("quality:")) {
         qualityState(list.slice("quality:".length)).page = page;
       }
