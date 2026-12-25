@@ -249,26 +249,302 @@ function renderUsage() {
   <div class="grid usage-grid"><article class="card wide usage-aggregate"><header class="panel-heading"><h2>Aggregate usage &amp; cost</h2><span class="label">All retained samples · filters do not apply</span></header>${aggregate}</article><article class="card usage-time"><header class="panel-heading"><h2 id="usage-time-title">Time &amp; health</h2><span class="label">${scope}</span></header><div class="usage-time-scroll" role="region" aria-labelledby="usage-time-title" tabindex="0">${timeHealth}</div></article>${filteredPanel}</div>
   <section class="usage-samples" aria-labelledby="usage-samples-title"><h2 id="usage-samples-title" class="section-title">Source samples · ${filtered.length} shown</h2><p class="note">A sample with no cost has unknown model; no inference from provider or session. Projection capped: ${text(JSON.stringify(snapshot.accountability?.limits || {}))}</p>${table(["Task / execution", "Provider / session", "Model / cost", "Evidence / coverage"], filtered.map((r) => `<tr><td>${text(r.task)} / ${text(r.execution)}</td><td>${text(r.provider)} / ${text(r.nativeSession)}</td><td>${text(r.model)} / ${r.cost ? `${text(r.cost.kind)} ${(r.cost.amountMicros / 1e6).toFixed(6)} ${text(r.cost.currency)}` : "unknown"}</td><td>${text(r.evidence)} · ${text(r.at)} · ${text(r.coverage)}</td></tr>`))}</section>`;
 }
+const qualityFilters = {};
+const qualityState = (taskId) => {
+  if (!qualityFilters[taskId])
+    qualityFilters[taskId] = { tool: "all", query: "", page: 0 };
+  return qualityFilters[taskId];
+};
+const coverageTone = (value) =>
+  ["observed", "healthy", "reconciled"].includes(value)
+    ? "healthy"
+    : ["unknown", "unavailable", undefined, null, ""].includes(value)
+      ? "unknown"
+      : "partial";
+const qualityBadge = (label, value) =>
+  `<span class="quality-badge ${coverageTone(value)}">${escape(label)}</span>`;
+const qualityMark = (value) =>
+  value === null || value === undefined || value === "" ? "unknown" : String(value);
+const qualityCount = (count, singular, plural = `${singular}s`) =>
+  `${count} ${count === 1 ? singular : plural}`;
+const qualityIcons = {
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/>',
+  verified_user:
+    '<path d="M12 3l7 3v5c0 4.5-3 7.5-7 9-4-1.5-7-4.5-7-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  bug_report:
+    '<rect x="8" y="8" width="8" height="11" rx="4"/><path d="M5 11h3M16 11h3M5 17h3M16 17h3M8 6L6 4M16 6l2-2M12 8V4"/>',
+  gavel:
+    '<path d="M14 4l6 6M11 7l6 6M4 20l7-7M9 6l4 4M5 10l4 4"/>',
+  visibility:
+    '<path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+  terminal:
+    '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
+};
+const qualityIcon = (name, tone = "") =>
+  `<svg class="quality-icon${tone ? ` ${tone}` : ""}" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${qualityIcons[name] || ""}</svg>`;
+const qualityCallTime = (record) =>
+  record?.observed_at ?? record?.observedAt ?? record?.occurred_at ?? record?.occurredAt ?? "";
+function qualityCallRow(record) {
+  const tool = qualityMark(record?.tool);
+  const operation = qualityMark(record?.operation);
+  const coverage = qualityMark(record?.coverage);
+  const status = coverage === "observed" ? "recorded" : coverage;
+  const tone =
+    coverage === "observed"
+      ? "healthy"
+      : coverage === "unknown"
+        ? "unknown"
+        : "partial";
+  const trace =
+    [record?.source, record?.evidence].filter(Boolean).join(" · ") ||
+    "source/evidence unknown";
+  return `<tr>
+    <td><span class="quality-tool-chip${tool === "read" ? " secondary" : ""}" title="${escape(`${tool} · ${operation}`)}">${escape(tool)}</span></td>
+    <td><div class="quality-trace-stack"><span class="quality-trace-id">${escape(qualityMark(record?.subject ?? record?.id))}</span><span class="quality-trace-meta">${escape(trace)}</span></div></td>
+    <td class="quality-time">${escape(qualityMark(record?.observed_at ?? record?.observedAt))}</td>
+    <td><span class="quality-status ${tone}">${escape(status)}</span></td>
+  </tr>`;
+}
+function renderQualityProvenance(taskId, provenance, index) {
+  const calls = Array.isArray(provenance?.calls) ? provenance.calls : [];
+  const summary = provenance?.summary || {};
+  const state = qualityState(taskId);
+  const tools = [
+    ...new Set(calls.map((call) => call?.tool).filter(Boolean)),
+  ].sort();
+  if (state.tool !== "all" && !tools.includes(state.tool)) state.tool = "all";
+  const sorted = [...calls].sort((a, b) => {
+    const first = Date.parse(qualityCallTime(a));
+    const second = Date.parse(qualityCallTime(b));
+    return (Number.isFinite(second) ? second : 0) - (Number.isFinite(first) ? first : 0);
+  });
+  const query = state.query.trim().toLowerCase();
+  const filtered = sorted.filter((call) => {
+    if (state.tool !== "all" && call?.tool !== state.tool) return false;
+    if (!query) return true;
+    return [
+      call?.subject,
+      call?.id,
+      call?.tool,
+      call?.operation,
+      call?.source,
+      call?.evidence,
+      call?.execution,
+      call?.coverage,
+      qualityCallTime(call),
+    ]
+      .filter((value) => value !== null && value !== undefined)
+      .join(" ")
+      .toLowerCase()
+      .includes(query);
+  });
+  const pageSize = 5;
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  state.page = Math.min(Math.max(0, state.page), pageCount - 1);
+  const start = state.page * pageSize;
+  const shown = filtered.slice(start, start + pageSize);
+  const filterButtons = [
+    `<button type="button" class="quality-filter${state.tool === "all" ? " is-active" : ""}" data-quality-tool="${escape(taskId)}" data-tool-filter="all" aria-pressed="${state.tool === "all"}">All (${calls.length})</button>`,
+    ...tools.map(
+      (tool) =>
+        `<button type="button" class="quality-filter${state.tool === tool ? " is-active" : ""}" data-quality-tool="${escape(taskId)}" data-tool-filter="${escape(tool)}" aria-pressed="${state.tool === tool}">${escape(tool)}</button>`,
+    ),
+  ].join("");
+  const rows = shown.map(qualityCallRow).join("");
+  const emptyMessage = calls.length
+    ? "No observed tool calls match this filter."
+    : "No tool calls, attempts, instruction sources or assessments retained; source completeness unknown.";
+  const showingText =
+    filtered.length === 0
+      ? `Showing 0 of ${calls.length} observed tool calls`
+      : start === 0 && filtered.length > pageSize
+        ? `Showing ${shown.length} most recent of ${filtered.length} observed tool calls`
+        : start === 0 && filtered.length === calls.length
+          ? `Showing ${shown.length} of ${filtered.length} observed tool calls`
+          : `Showing ${start + 1}–${start + shown.length} of ${filtered.length} observed tool calls${filtered.length !== calls.length ? ` (${calls.length} total)` : ""}`;
+  const summaryCoverage = qualityMark(summary.coverage);
+  return `<article class="quality-card quality-provenance" aria-labelledby="quality-provenance-title-${index}">
+    <header class="quality-provenance-head">
+      <div class="quality-provenance-intro">
+        <div class="quality-provenance-title">
+          ${qualityIcon("terminal", "primary")}
+          <h2 id="quality-provenance-title-${index}">Tool &amp; instruction provenance</h2>
+          ${qualityBadge(`coverage ${summaryCoverage}`, summaryCoverage)}
+        </div>
+        ${provenanceSummary(provenance)}
+      </div>
+      <div class="quality-metrics" role="group" aria-label="Provenance summary">
+        <div class="quality-metric-tile"><span>Observed</span><strong>${escape(qualityMark(summary.observedCalls))}</strong></div>
+        <div class="quality-metric-tile"><span>Denominator</span><strong>${escape(qualityMark(summary.denominator))}</strong></div>
+        <div class="quality-metric-tile"><span>Attempts</span><strong>${escape(qualityMark(summary.observedAttempts))}</strong></div>
+      </div>
+    </header>
+    <div class="quality-toolbar">
+      <div class="quality-tool-filters" role="group" aria-label="Filter tool calls by tool name">${filterButtons}</div>
+      <div class="quality-search">
+        ${qualityIcon("search")}
+        <input id="tool-search-input-${index}" data-quality-search="${escape(taskId)}" type="search" value="${escape(state.query)}" placeholder="Filter by call ID or tool..." aria-label="Filter tool calls by call ID or tool" />
+      </div>
+    </div>
+    <div class="quality-table-scroll">
+      <table class="quality-table">
+        <thead><tr><th scope="col">TOOL</th><th scope="col">EXECUTION &amp; TRACE ID</th><th scope="col">TIMESTAMP</th><th scope="col">STATUS</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="4" class="quality-table-empty">${escape(emptyMessage)}</td></tr>`}</tbody>
+      </table>
+    </div>
+    <footer class="quality-table-footer">
+      <span class="quality-table-count">${escape(showingText)}</span>
+      <div class="quality-pagination">
+        <button type="button" class="quality-page-btn" data-quality-page="${state.page - 1}" data-quality-task="${escape(taskId)}" ${state.page <= 0 ? "disabled" : ""}>Previous</button>
+        <button type="button" class="quality-page-btn" data-quality-page="${state.page + 1}" data-quality-task="${escape(taskId)}" ${state.page >= pageCount - 1 ? "disabled" : ""}>Next 5</button>
+      </div>
+    </footer>
+  </article>`;
+}
+function renderQualityDetails(quality) {
+  const observations = Array.isArray(quality.observations) ? quality.observations : [];
+  const findings = Array.isArray(quality.findings) ? quality.findings : [];
+  const decisions = Array.isArray(quality.decisions) ? quality.decisions : [];
+  if (!observations.length && !findings.length && !decisions.length) return "";
+  const findingFacts =
+    findings.length || decisions.length
+      ? `<div class="quality-fact-list">${row("Confirmed incidents", quality.confirmedIncidents)}${row("Confirmed defects", quality.confirmedDefects)}</div>`
+      : "";
+  const decisionFacts =
+    findings.length || decisions.length
+      ? `<div class="quality-fact-list">${row("Rejection decisions", quality.rejectionDecisions)}${row("Severity distribution", JSON.stringify(quality.severity || {}))}</div>`
+      : "";
+  return `<div class="quality-details-grid">
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Quality observations</h3><span class="quality-count">${observations.length}</span></header>
+      ${list(observations, "quality observations", (r) => `${r.source} · ${r.evidence}`)}
+    </article>
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Findings</h3><span class="quality-count">${findings.length}</span></header>
+      ${findingFacts}
+      ${list(findings, "findings", (r) => `${r.kind} · ${r.incident} · ${r.requirement || "requirement unknown"}`)}
+    </article>
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Adjudication</h3><span class="quality-count">${decisions.length}</span></header>
+      ${decisionFacts}
+      ${list(decisions, "decisions", (r) => `${r.kind} · ${r.subject} · ${r.severity || "severity unknown"} · ${r.actor}`)}
+    </article>
+  </div>`;
+}
+function renderProvenanceDetails(provenance) {
+  if (!hasProvenanceEvidence(provenance)) return "";
+  return `<div class="quality-details-grid two">
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Tool attempts &amp; trace</h3><span class="quality-count">${Array.isArray(provenance.attempts) ? provenance.attempts.length : 0}</span></header>
+      ${list(provenance.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}
+    </article>
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Instruction sources &amp; exposure</h3></header>
+      <h4>Instruction sources</h4>
+      ${list(provenance.sources, "instruction sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}
+      <h4>Exposure</h4>
+      ${list(provenance.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}
+      <h4>Claims</h4>
+      ${list(provenance.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}
+    </article>
+  </div>
+  <div class="quality-details-grid">
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Compliance assessments</h3><span class="quality-count">${Array.isArray(provenance.compliance) ? provenance.compliance.length : 0}</span></header>
+      ${list(provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict} · ${r.assessor}`)}
+    </article>
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Effectiveness assessments</h3><span class="quality-count">${Array.isArray(provenance.effectiveness) ? provenance.effectiveness.length : 0}</span></header>
+      ${list(provenance.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}
+    </article>
+    <article class="quality-card quality-detail">
+      <header class="quality-detail-head"><h3>Interpretations</h3><span class="quality-count">${Array.isArray(provenance.interpretations) ? provenance.interpretations.length : 0}</span></header>
+      ${list(provenance.interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}`)}
+    </article>
+  </div>`;
+}
+function renderQualityTask(id, account, index) {
+  const quality = account?.quality || {};
+  const provenance = account?.provenance || {};
+  const observations = Array.isArray(quality.observations) ? quality.observations : [];
+  const findings = Array.isArray(quality.findings) ? quality.findings : [];
+  const decisions = Array.isArray(quality.decisions) ? quality.decisions : [];
+  const qualityCoverage = qualityMark(quality.coverage);
+  const provenanceCoverage = qualityMark(provenance.summary?.coverage);
+  const hasQuality = Boolean(
+    observations.length || findings.length || decisions.length,
+  );
+  const subjectNote = hasQuality
+    ? `${qualityCount(observations.length, "observation")}, ${qualityCount(findings.length, "finding")}, ${qualityCount(decisions.length, "decision")} retained; quality coverage ${qualityCoverage}.`
+    : `No retained quality findings or decisions; quality coverage ${qualityCoverage}.`;
+  const findingNote = findings.length
+    ? `${qualityMark(quality.confirmedIncidents)} confirmed incident${quality.confirmedIncidents === 1 ? "" : "s"}, ${qualityMark(quality.confirmedDefects)} confirmed defect${quality.confirmedDefects === 1 ? "" : "s"}; severity is ordinal, not a score.`
+    : "No findings retained; source completeness unknown.";
+  const decisionNote = decisions.length
+    ? `${decisions.length} retained decision${decisions.length === 1 ? "" : "s"}; pending is not success.`
+    : "No decisions retained; source completeness unknown.";
+  const observationNote = observations.length
+    ? `${qualityCount(observations.length, "quality observation")}; not findings or decisions.`
+    : "No quality observations retained; source completeness unknown.";
+  return `<section class="quality-task" aria-label="${escape(id)} quality and audit">
+    <div class="quality-summary-row">
+      <article class="quality-card quality-subject" aria-label="${escape(`${id} · quality ${qualityCoverage} · provenance ${provenanceCoverage}`)}">
+        <header class="quality-card-head">
+          <div class="quality-card-title">${qualityIcon("verified_user", "primary")}<h2>${escape(id)}</h2></div>
+          ${qualityBadge(`provenance ${provenanceCoverage}`, provenanceCoverage)}
+        </header>
+        <div class="quality-subject-grid">
+          <div class="quality-tile"><span class="quality-tile-label">Quality coverage</span><span class="quality-tile-value ${coverageTone(qualityCoverage)}">${escape(qualityCoverage)}</span></div>
+          <div class="quality-tile"><span class="quality-tile-label">Retained decisions</span><span class="quality-tile-value">${decisions.length}</span></div>
+        </div>
+        <p class="quality-subject-note">${escape(subjectNote)}</p>
+      </article>
+      <div class="quality-metric-grid">
+        <article class="quality-card quality-metric-card">
+          <div class="quality-metric-head"><span>Findings</span>${qualityIcon("bug_report", "outline")}</div>
+          <div class="quality-metric-body"><strong class="quality-metric-value">${findings.length}</strong><p>${escape(findingNote)}</p></div>
+        </article>
+        <article class="quality-card quality-metric-card">
+          <div class="quality-metric-head"><span>Adjudication</span>${qualityIcon("gavel", "outline")}</div>
+          <div class="quality-metric-body"><strong class="quality-metric-value">${decisions.length}</strong><p>${escape(decisionNote)}</p></div>
+        </article>
+        <article class="quality-card quality-metric-card">
+          <div class="quality-metric-head"><span>Observations</span>${qualityIcon("visibility", "outline")}</div>
+          <div class="quality-metric-body"><strong class="quality-metric-value">${observations.length}</strong><p>${escape(observationNote)}</p></div>
+        </article>
+      </div>
+    </div>
+    ${renderQualityProvenance(id, provenance, index)}
+    ${renderQualityDetails(quality)}
+    ${renderProvenanceDetails(provenance)}
+  </section>`;
+}
+function renderQualityAudit(audit) {
+  return `<article class="quality-card quality-audit-card">
+    <h3>${text(audit.caseId)} · ${text(audit.taskId)} · ${text(audit.coverage)}</h3>
+    <h4>Audit records</h4>
+    ${list(audit.records, "audit records", (r) => `${r.kind} · ${r.phase || r.hypothesis || r.trigger || r.actionId || "record"}`)}
+    <h4>Actions &amp; later verification</h4>
+    ${(audit.actions || []).map((r) => row(`${r.owner} · ${r.scope} · ${r.successCriterion}`, r.verification.status, `${r.evidence} · ${r.verification.evaluation || "evaluation pending"} · ${r.verification.cohort ? JSON.stringify(r.verification.cohort) : "cohort unknown"}`)).join("") || empty("No retained action; effectiveness unknown.")}
+    <p class="quality-note">${text(audit.limits)}</p>
+  </article>`;
+}
 function renderQuality() {
   const tasks = Object.entries(snapshot.accountability?.tasks || {});
   const audits = snapshot.accountability?.audits || [];
-  const controls = pick("filter-task", tasks.map(([id]) => id));
   const selected = tasks.filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
-  const cards = selected.map(([id, a]) => {
-    const quality = a.quality || {};
-    const provenance = a.provenance || {};
-    const hasQuality = Boolean(
-      quality.observations?.length || quality.findings?.length || quality.decisions?.length,
-    );
-    const stats = hasQuality
-      ? `${quality.observations?.length ? row("Quality observations", quality.observations.length, "Source-layer evidence; not a finding or decision") : ""}${quality.findings?.length || quality.decisions?.length ? `${row("Confirmed incidents", quality.confirmedIncidents)}${row("Confirmed defects", quality.confirmedDefects)}${row("Rejection decisions", quality.rejectionDecisions)}${row("Severity distribution", JSON.stringify(quality.severity))}` : ""}`
-      : empty("No retained quality findings or decisions; quality coverage unknown.");
-    const provenanceEvidence = hasProvenanceEvidence(provenance)
-      ? `${provenanceSummary(provenance)}<h3>Tool calls &amp; attempts</h3>${list(provenance.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(provenance.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources &amp; exposure</h3>${list(provenance.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(provenance.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(provenance.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}`
-      : `${provenanceSummary(provenance)}${empty("No tool calls, attempts, instruction sources or exposures retained; provenance coverage unknown.")}`;
-    return `<article class="card"><h2>${text(id)} · quality ${text(quality.coverage || "unknown")} · provenance ${text(provenance.summary?.coverage || "unknown")}</h2>${stats}<h3>Findings</h3>${list(quality.findings, "findings", (r) => `${r.kind} · ${r.incident} · ${r.requirement || "requirement unknown"}`)}<h3>Adjudication</h3>${list(quality.decisions, "decisions", (r) => `${r.kind} · ${r.subject} · ${r.severity || "severity unknown"} · ${r.actor}`)}<h3>Quality observations</h3>${list(quality.observations, "quality observations", (r) => `${r.source} · ${r.evidence}`)}<h3>Tool &amp; instruction provenance</h3>${provenanceEvidence}<h3>Tool &amp; instruction assessments</h3>${list(provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict} · ${r.assessor}`)}${list(provenance.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}${list(provenance.interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}`)}<p class="muted">Quality findings/decisions, tool/instruction provenance and compliance/effectiveness assessments are distinct evidence layers. Absence of records is unknown, never a pass or bug-free result.</p></article>`;
-  }).join("") || empty("No selected task projection.");
-  return `<p class="muted">Findings are not rejection decisions; severity is ordinal, not a score. Empty evidence is unknown, never bug-free. Audit actions require later verification; pending is not success.</p><div class="card">${controls}</div>${cards}<h2 class="section-title">Audit cases &amp; improvement effectiveness</h2>${audits.filter((a) => !filters["filter-task"] || a.taskId === filters["filter-task"]).map((a) => `<article class="card"><h3>${text(a.caseId)} · ${text(a.taskId)} · ${text(a.coverage)}</h3>${list(a.records, "audit records", (r) => `${r.kind} · ${r.phase || r.hypothesis || r.trigger || r.actionId || "record"}`)}<h3>Actions &amp; later verification</h3>${a.actions.map((r) => row(`${r.owner} · ${r.scope} · ${r.successCriterion}`, r.verification.status, `${r.evidence} · ${r.verification.evaluation || "evaluation pending"} · ${r.verification.cohort ? JSON.stringify(r.verification.cohort) : "cohort unknown"}`)).join("") || empty("No retained action; effectiveness unknown.")}<p class="muted">${text(a.limits)}</p></article>`).join("") || empty("No audit cases retained; source coverage unknown.")}`;
+  const scopeOptions = tasks.map(([id]) => `<option value="${escape(id)}" ${filters["filter-task"] === id ? "selected" : ""}>${escape(id)}</option>`).join("");
+  const cards = selected.map(([id, account], index) => renderQualityTask(id, account, index)).join("");
+  const auditList = audits.filter((audit) => !filters["filter-task"] || audit.taskId === filters["filter-task"]).map(renderQualityAudit).join("");
+  return `<div class="quality-view">
+    <section class="quality-caveat" aria-label="Quality and audit scope">
+      <div class="quality-caveat-copy">${qualityIcon("info", "warning")}<p>Findings are not rejection decisions; severity is ordinal, not a score. Empty evidence is unknown, never bug-free. Audit actions require later verification; pending is not success.</p></div>
+      <div class="quality-scope"><label for="filter-task">TASK</label><select id="filter-task"><option value="">All</option>${scopeOptions}</select></div>
+    </section>
+    ${cards || empty("No selected task projection.")}
+    ${auditList ? `<section aria-labelledby="quality-audits-title"><h2 id="quality-audits-title" class="section-title quality-section-title">Audit cases &amp; improvement effectiveness</h2><div class="quality-audit-list">${auditList}</div></section>` : ""}
+  </div>`;
 }
 function renderTopology() {
   const panes = available("topology"),
@@ -349,6 +625,12 @@ function render() {
   }[view]();
   const picker = view === "tasks" && available("tasks").length ? $("task-picker") : null;
   if (picker) return patchTasks(picker, html);
+  const active = document.activeElement;
+  const activeId = active?.id;
+  const selectionStart =
+    typeof active?.selectionStart === "number" ? active.selectionStart : null;
+  const selectionEnd =
+    typeof active?.selectionEnd === "number" ? active.selectionEnd : null;
   $("content").innerHTML = html;
   document.querySelectorAll('#content select[id^="filter-"]').forEach((select) => select.addEventListener("change", (e) => {
     filters[e.target.id] = e.target.value;
@@ -358,6 +640,17 @@ function render() {
     selectedTask = e.target.value;
     render();
   });
+  if (activeId) {
+    const field = $(activeId);
+    if (field && field !== $("content")) {
+      field.focus?.({ preventScroll: true });
+      if (selectionStart !== null && typeof field.setSelectionRange === "function") {
+        try {
+          field.setSelectionRange(selectionStart, selectionEnd ?? selectionStart);
+        } catch {}
+      }
+    }
+  }
 }
 async function refresh() {
   try {
@@ -435,8 +728,34 @@ $("login-form").addEventListener("submit", async (e) => {
   }
 });
 $("content").addEventListener("click", (event) => {
+  const toolButton = event.target.closest("[data-quality-tool]");
+  if (toolButton) {
+    const state = qualityState(toolButton.dataset.qualityTool);
+    state.tool = toolButton.dataset.toolFilter || "all";
+    state.page = 0;
+    render();
+    return;
+  }
+  const pageButton = event.target.closest("[data-quality-page]");
+  if (pageButton && !pageButton.disabled) {
+    const state = qualityState(pageButton.dataset.qualityTask);
+    const page = Number(pageButton.dataset.qualityPage);
+    if (Number.isSafeInteger(page) && page >= 0) {
+      state.page = page;
+      render();
+    }
+    return;
+  }
   const button = event.target.closest("[data-open-view]");
   if (button) document.querySelector(`nav [data-view="${button.dataset.openView}"]`)?.click();
+});
+$("content").addEventListener("input", (event) => {
+  const input = event.target.closest?.("[data-quality-search]");
+  if (!input) return;
+  const state = qualityState(input.dataset.qualitySearch);
+  state.query = input.value;
+  state.page = 0;
+  render();
 });
 void restoreSession();
 $("logout").addEventListener("click", async () => {
