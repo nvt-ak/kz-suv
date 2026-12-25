@@ -2,7 +2,7 @@
 
 Read-only library entry points: `CoreReadConnection` (explicit absolute Unix socket), `HerdrObserver` (one explicitly bound machine), `observeProcess` (explicit local PID). No implicit socket discovery, `hc` invocation, Core startup, layout writes or control dispatch. The daemon does not auto-enable an endpoint: installed runtime capabilities/authority remain unvalidated. Callers must provide machine binding evidence and selected App schema.
 
-Dashboard topology health reports the least healthy observer, or `unavailable` without one. Freshness is the time since Core last sent a subscription snapshot or notice: `stale` after 30 seconds, `unknown` without a timestamp. It is not proof that the topology is reconciled.
+Dashboard topology health reports the least healthy observer, or `unavailable` without one. Freshness is the time since Core last sent a subscription snapshot or notice: `stale` after 30 seconds, `unknown` without a timestamp. It is not proof that the topology is reconciled. Overview flags an `active` task when none of its attached dispatches has a located terminal, and only while the observer of that Core is healthy and reconciled; otherwise the task is listed as not checked. A flag is a prompt to check, not proof that the terminal is offline.
 
 ## Protocol and schema
 

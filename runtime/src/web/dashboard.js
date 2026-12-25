@@ -50,9 +50,10 @@ const pagerFooter = (list, status, page, pageCount, size = PAGE_SIZE) =>
 const row = (title, value, hint = "") =>
   `<div class="row"><div><strong>${text(title)}</strong>${hint ? `<small>${text(hint)}</small>` : ""}</div><span>${num(value)}</span></div>`;
 const empty = (message) => `<div class="empty">${escape(message)}</div>`;
-const table = (headers, rows) =>
+/** `region` bounds the height; its key keeps scroll and focus across refreshes. */
+const table = (headers, rows, region) =>
   rows.length
-    ? `<div class="card table-scroll"><table><thead><tr>${headers.map((x) => `<th>${escape(x)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+    ? `<div class="card table-scroll${region ? " table-region" : ""}"${region ? ` id="${escape(region.key)}" data-scroll-key="${escape(region.key)}" role="region" aria-label="${escape(region.label)}" tabindex="0"` : ""}><table><thead><tr>${headers.map((x) => `<th>${escape(x)}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
     : empty(
         "No recorded entries in this projection. Coverage is not proof of absence.",
       );
@@ -138,15 +139,19 @@ function renderOverview() {
   const evidenceTone = signalTones.every((state) => state === signalTones[0])
     ? signalTones[0]
     : "partial";
+  const { missing, unverified } = checkActiveTerminals();
   const [attentionTone, attentionLabel] = blocked.length
     ? ["partial", "Needs attention"]
     : pending.length
       ? ["partial", "Approvals pending"]
-      : coverage.attentionTruncated
-        ? ["partial", "Incomplete projection"]
-        : tasks.length
-          ? ["healthy", "No blockers"]
-          : ["unknown", "No tasks recorded"];
+      : missing.size
+        ? ["partial", "Check terminals"]
+        : coverage.attentionTruncated
+          ? ["partial", "Incomplete projection"]
+          : tasks.length
+            ? ["healthy", "No blockers"]
+            : ["unknown", "No tasks recorded"];
+  const terminalCheck = `${missing.size ? `${row("Active tasks without a located terminal", missing.size, `${[...missing].slice(0, 3).join(", ")}${missing.size > 3 ? ` and ${missing.size - 3} more` : ""} · needs checking, not proof of offline`)}<button class="panel-link" type="button" data-open-view="topology">Open diagnostics →</button>` : ""}${unverified.size ? row("Active tasks not checked for a terminal", unverified.size, "Herdr observer is not healthy and reconciled for their Core") : ""}`;
   const observationPanel = observations.length
     ? observations
         .map((source) => {
@@ -206,14 +211,14 @@ function renderOverview() {
   }</article>`;
   return `<div class="overview-grid">
     <section class="triage" aria-label="Task summary and attention">
-      <div class="kpi-grid">${metric("Tracked tasks", num(tasks.length), coverage.attentionTruncated === false ? "All recorded tasks" : "List may be incomplete", "tasks")}${metric("Registered rooms", num(rooms.length), "Not a pane layout", "topology")}${metric("Blocked tasks", num(blocked.length), "Only recorded state")}</div>
+      <div class="kpi-grid">${metric("Tracked tasks", num(tasks.length), coverage.attentionTruncated === false ? "All recorded tasks" : "List may be incomplete", "tasks")}${metric("Registered rooms", num(rooms.length), "Not a pane layout", "tasks")}${metric("Blocked tasks", num(blocked.length), "Only recorded state")}</div>
       <article class="card attention">${heading("Attention queue", `<span class="signal ${attentionTone}">${attentionLabel}</span>`)}
         ${blocked.length ? blocked.map((task) => row(task.id, task.state, `Brief ${task.brief_revision || "unknown"}`)).join("") : `<div class="inset-empty">No blocked task recorded in the visible projection.</div>`}
-        ${row("Pending policy approvals", pending.length, "Not an authorization to approve or dispatch")}</article>
+        ${terminalCheck}${row("Pending policy approvals", pending.length, "Not an authorization to approve or dispatch")}</article>
     </section>
     <article class="card evidence">${heading("Evidence health", `<span class="signal ${evidenceTone}">${healthySignals}/${signals.length} healthy</span>`)}
       <div class="signal-matrix"><div class="signal-summary"><span class="label">Signal availability</span><span class="note">Not proof of absence</span></div><div class="signal-grid">${signals.map(([label, state]) => `<div class="signal-item ${tone(state)}"><div class="signal-bar" role="img" aria-label="${label}: ${text(state)}"></div><span>${label}</span></div>`).join("")}</div></div>
-      ${row("Freshness", coverage.freshness)}${row("Topology", coverage.topology)}${row("Journal cursor", snapshot.cursor)}${row("Observation gaps", detail("gaps").length)}${coverage.truncated ? row("Projection", "truncated") : ""}</article>
+      ${row("Freshness", coverage.freshness)}${row("Topology", coverage.topology)}${row("Journal cursor", snapshot.cursor)}${row("Observation gaps", `${detail("gaps").filter((g) => !g.ended_at).length} open · ${detail("gaps").length} recorded`)}${coverage.truncated ? row("Projection", "truncated") : ""}</article>
     ${observationPanel}<section class="insights" aria-label="Usage and quality">${usagePanel}${qualityPanel}</section>
   </div>`;
 }
@@ -243,6 +248,19 @@ function renderTasks() {
     (item) => item.task_id === selectedTask,
   );
   const usage = snapshot.usage?.tasks?.[selectedTask];
+  const sources = available("observations");
+  const locations = detail("links")
+    .filter((link) => link.task_id === selectedTask)
+    .map((link) => {
+      const found = locateLink(link, sources);
+      const origin = `${link.source}${link.role ? ` · ${link.role}` : ""}${link.detached_at ? " · detached" : ""}`;
+      return `<div class="task-inset"><span class="label">Recorded terminal · ${text(origin)}</span>${
+        found
+          ? row(link.terminal, `${found.pane.workspace} / ${found.pane.tab} / ${found.pane.id}`, `${found.match} · last observed ${found.observedAt || "unknown"}`)
+          : row(link.terminal, "Not located", `Recorded ${link.recorded_at} · ${sources.some(observerReady) ? "not in the current inventory; not proof of offline" : "observer not ready"}`)
+      }</div>`;
+    })
+    .join("");
   const events = [
     ...progress.map((item) => ({
       at: item.created_at,
@@ -308,6 +326,7 @@ function renderTasks() {
       <article class="card task-assignment"><header class="task-card-heading"><h2>Assignments &amp; dependencies</h2><span class="label">${num(rooms.length)} room · ${num(members.length)} agent${members.length === 1 ? "" : "s"}</span></header>
         <div class="task-list">${rooms.map((room) => `<div class="task-inset"><span class="label">Registered room</span>${row(room.id, room.lifecycle, `Coordinator: ${room.coordinator_id || "Not assigned"}`)}</div>`).join("") || empty("No room projection.")}
         ${members.map((member) => `<div class="task-inset"><span class="label">Assigned agent</span>${row(member.actual_identity, member.role, member.detached_at ? "detached" : "attached")}</div>`).join("") || `<p class="muted">No assigned agent recorded.</p>`}
+        ${locations || `<p class="muted">No terminal recorded for this task.</p>`}
         ${dependencies.map((item) => `<div class="task-inset"><span class="label">Depends on</span><div class="task-identifier">${text(item.depends_on)}</div></div>`).join("") || `<p class="muted">No dependencies recorded.</p>`}</div>
       </article>
       <article class="card task-artifacts"><header class="task-card-heading"><h2>Declared artifacts</h2><span class="label">${Array.isArray(contract?.artifacts) ? num(contract.artifacts.length) : 0}</span></header>
@@ -1087,34 +1106,107 @@ function renderQuality() {
     ${auditList ? `<section aria-labelledby="quality-audits-title"><h2 id="quality-audits-title" class="section-title quality-section-title">Audit cases &amp; improvement effectiveness</h2><div class="quality-audit-list">${auditList}</div></section>` : ""}
   </div>`;
 }
+/** Locate a recorded terminal in the observed inventory without inferring identity from its address. */
+function locateLink(link, sources) {
+  for (const { state: health, observation } of sources) {
+    if (!observation || (link.core && link.core !== observation.coreExternalId))
+      continue;
+    const pane = observation.panes?.find((p) => p.terminal === link.terminal);
+    const terminal = observation.terminals?.find(
+      (t) => t.address === link.terminal,
+    );
+    if (!pane || !terminal) continue;
+    if (link.incarnation && String(terminal.created_ms) !== link.incarnation)
+      continue;
+    const confirmed =
+      Boolean(link.incarnation) ||
+      (Number.isInteger(link.pid) && terminal.foreground?.pid === link.pid);
+    return {
+      pane,
+      terminal,
+      observedAt: observation.lastObservedAt,
+      match: `${confirmed ? (link.incarnation ? "terminal incarnation matched" : "foreground PID matched") : "address only · session not confirmed"}${health === "healthy" ? "" : " · last known inventory"}`,
+    };
+  }
+  return null;
+}
+const observerReady = ({ state, observation }) =>
+  state === "healthy" &&
+  observation?.reconciliation === "reconciled" &&
+  observation.terminalHealth === "healthy" &&
+  observation.topologyHealth === "healthy";
+/** Active tasks whose attached dispatches have no located terminal. Without a ready observer of the same Core the result is unverified, never missing. */
+function checkActiveTerminals() {
+  const ready = available("observations").filter(observerReady);
+  const missing = new Set(),
+    unverified = new Set();
+  for (const task of available("tasks")) {
+    if (task.state !== "active") continue;
+    const links = detail("links").filter(
+      (l) =>
+        l.task_id === task.id && l.source === "dispatch" && !l.detached_at,
+    );
+    if (!links.length || links.some((l) => locateLink(l, ready))) continue;
+    const covered = links.every((l) =>
+      ready.some(({ observation }) => observation.coreExternalId === l.core),
+    );
+    (covered ? missing : unverified).add(task.id);
+  }
+  return { missing, unverified };
+}
 function renderTopology() {
-  const panes = available("topology"),
+  const sources = available("observations"),
     links = detail("links"),
     gaps = detail("gaps");
   const observed =
-    available("observations")
-      .map((source) => {
+    sources
+      .map((source, index) => {
         const state = source.observation;
         const records = state?.panes || [];
+        const terminals = new Map(
+          (state?.terminals || []).map((t) => [t.address, t]),
+        );
         const status = `${source.state || "unknown"} · terminal ${state?.terminalHealth || "unknown"} · document ${state?.topologyHealth || "unknown"} · reconciliation ${state?.reconciliation || "unknown"}`;
         const rows = records
           .slice(0, 256)
-          .map(
-            (pane) =>
-              `<tr><td><code>${text(pane.workspace)}</code></td><td><code>${text(pane.tab)}</code></td><td><code>${text(pane.id)}</code></td><td>${text(pane.content)} · ${text(pane.terminal)}</td></tr>`,
-          );
-        return `<article class="card full"><h2>Herdr observed inventory · ${text(state?.machineId)}</h2><p class="muted">Read-only, partial source evidence; ${text(status)}. Core ${text(state?.coreId)} · document version ${text(state?.documentVersion)} · terminal sequence ${text(state?.terminalSequence)}. These panes are not workflow mappings or provider executions.</p>${table(["Workspace", "Tab", "Observed pane", "Content / terminal address"], rows)}${records.length > 256 ? `<p class="muted">Showing 256 of ${records.length} observed panes.</p>` : ""}${source.issue ? row("Source issue", source.issue) : ""}</article>`;
+          .map((pane) => {
+            const terminal = terminals.get(pane.terminal);
+            return `<tr><td><code>${text(pane.workspace)}</code></td><td><code>${text(pane.tab)}</code></td><td><code>${text(pane.id)}</code></td><td>${text(pane.content)}${pane.terminal ? ` · ${text(pane.terminal)}` : ""}${terminal ? `<br><span class="muted">${text(terminal.state)}${terminal.status?.state ? ` · ${text(terminal.status.app)} ${text(terminal.status.state)}` : ""}</span>` : ""}</td></tr>`;
+          });
+        return `<article class="card full"><h2>Herdr observed inventory · ${text(state?.machineId)}</h2><p class="muted">Read-only, partial source evidence; ${text(status)}. Core ${text(state?.coreId)} · document version ${text(state?.documentVersion)} · terminal sequence ${text(state?.terminalSequence)} · last observed ${text(state?.lastObservedAt)}. These panes are not workflow mappings or provider executions.</p>${table(["Workspace", "Tab", "Observed pane", "Content / terminal address"], rows, { key: `topology-inventory-${index}`, label: "Herdr observed inventory" })}${records.length > 256 ? `<p class="muted">Showing 256 of ${records.length} observed panes.</p>` : ""}${source.issue ? row("Source issue", source.issue) : ""}</article>`;
       })
       .join("") ||
     empty("No Herdr observer configured; observed inventory unavailable.");
-  const rows = panes.map((p) => {
-    const active = links.filter((l) => l.pane_id === p.id && !l.valid_until);
-    return `<tr><td><code>${text(p.workspace_id)}</code></td><td><code>${text(p.tab_id)}</code></td><td><code>${text(p.external_id)}</code><br><span class="muted">${text(p.kind)}</span></td><td>${active.length ? active.map((l) => `<div>${text(l.terminal_session_id)} / ${text(l.provider)} / ${text(l.execution_state)}</div>`).join("") : badge("unmapped / unknown")}</td></tr>`;
-  });
-  const orphans = links.filter(
-    (l) => !l.valid_until && !panes.some((p) => p.id === l.pane_id),
+  const states = new Map(available("tasks").map((t) => [t.id, t.state]));
+  const { missing, unverified } = checkActiveTerminals();
+  const record = (l) =>
+    `<td><code>${text(l.task_id)}</code><br><span class="muted">task ${text(states.get(l.task_id))} · ${text(l.source)}${l.role ? ` · ${text(l.role)}` : ""}${l.detached_at ? " · detached" : ""}</span></td>`;
+  const address = (l) =>
+    `${text(l.terminal)} / ${text(l.provider)}${l.attempt_state ? `<br><span class="muted">dispatch attempt ${text(l.attempt_state)}</span>` : ""}`;
+  const mapped = [],
+    active = [],
+    history = [];
+  for (const l of links) {
+    const found = locateLink(l, sources);
+    if (found)
+      mapped.push(
+        `<tr>${record(l)}<td><code>${text(found.pane.id)}</code><br><span class="muted">${text(found.pane.workspace)} / ${text(found.pane.tab)}</span></td><td>${address(l)}</td><td>${badge(found.match)}</td></tr>`,
+      );
+    else {
+      const cells = `${record(l)}<td>${address(l)}</td><td>${text(l.recorded_at)}</td>`;
+      const current = l.source === "dispatch" && !l.detached_at;
+      if (current && missing.has(l.task_id))
+        active.push(`<tr>${cells}<td>${badge("needs checking")}</td></tr>`);
+      else if (current && unverified.has(l.task_id))
+        active.push(`<tr>${cells}<td>${badge("observer not ready")}</td></tr>`);
+      else history.push(`<tr>${cells}</tr>`);
+    }
+  }
+  const gapRows = gaps.map(
+    (g) =>
+      `<tr><td><code>${text(g.core_id)}</code></td><td>${g.started_at ? text(g.started_at) : "unknown · previous connection has no recorded end"}</td><td>${g.ended_at ? text(g.ended_at) : badge("open")}</td></tr>`,
   );
-  return `<h2 class="section-title">Observed Core / App inventory</h2>${observed}<h2 class="section-title">Recorded workflow mappings</h2><p class="muted">Separate workflow records only. No live connectivity guarantee; absent or stale mappings cannot establish an offline terminal.</p>${table(["Workspace", "Tab", "Pane", "Terminal / provider / execution"], rows)}<h2 class="section-title">Orphan / unrepresented mappings</h2>${orphans.map((l) => row(l.terminal_session_id, l.pane_id, l.valid_from)).join("") || empty("No orphan in the visible mapping projection; completeness unknown.")}<h2 class="section-title">Observation gaps</h2>${gaps.map((g) => `<div class="card row"><div><strong>${text(g.cause)}</strong><small>${text(g.core_instance_id)} · ${text(g.started_at)}</small></div>${badge(g.ended_at ? "ended / reconciliation unknown" : "open / unknown")}</div>`).join("") || empty("No gap recorded in the visible projection; freshness remains unknown.")}`;
+  return `<div class="diagnostics" data-scroll-key="diagnostics"><h2 class="section-title">Recorded workflow mappings</h2><p class="muted">Dispatched and observed OMP sessions whose recorded terminal is in the inventory below. An observed session shows the task it started with. An absent mapping cannot establish an offline terminal.</p>${table(["Task / source", "Pane", "Terminal / provider", "Match evidence"], mapped, { key: "topology-mappings", label: "Recorded workflow mappings" })}<h2 class="section-title">Active tasks without a located terminal</h2><p class="muted">Attached dispatches with no matching pane. This is a prompt to check, not proof that a terminal is offline.</p>${active.length ? table(["Task / source", "Terminal / provider", "Recorded at", "Check"], active, { key: "topology-active", label: "Active tasks without a located terminal" }) : empty("No active dispatched task is missing a terminal in this projection.")}<details data-detail="history"><summary>Other unmatched records · ${num(history.length)}</summary><p class="muted">Observed sessions, detached dispatches and records of tasks that are not active or have another located terminal.</p>${table(["Task / source", "Terminal / provider", "Recorded at"], history, { key: "topology-history", label: "Other unmatched records" })}</details><details data-detail="inventory"><summary>Observed Core / App inventory</summary>${observed}</details><details data-detail="gaps"><summary>Observation gaps · ${num(gaps.length)}</summary><p class="muted">Intervals without a Core connection, including daemon restarts.</p>${gapRows.length ? table(["Core", "Started", "Ended"], gapRows, { key: "topology-gaps", label: "Observation gaps" }) : empty("No connection gap recorded.")}</details></div>`;
 }
 function renderDecisions() {
   const decisions = available("decisions");

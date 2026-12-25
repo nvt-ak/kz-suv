@@ -205,7 +205,7 @@ it("shows stale Herdr inventory separately from absent workflow mappings", () =>
   };
   const render = (observations: unknown[]) => runInNewContext(
     `${script}\nsnapshot = input; renderTopology()`,
-    { ...browserSession, document, input: { topology: [], details: { links: [], gaps: [] }, observations } },
+    { ...browserSession, document, input: { details: { links: [], gaps: [] }, observations } },
   ) as string;
   const stale = render([{ state: "degraded", observation: {
     machineId: "machine-a", coreId: "core-a", terminalHealth: "stale",
@@ -221,6 +221,82 @@ it("shows stale Herdr inventory separately from absent workflow mappings", () =>
   const absent = render([]);
   expect(absent).toContain("No Herdr observer configured");
   expect(absent).not.toContain("pane-a");
+});
+
+it("maps recorded sessions to observed panes only as strongly as their evidence allows", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = {
+    getElementById: () => ({ addEventListener() {} }),
+    querySelectorAll: () => [],
+  };
+  const locate = (link: object, state = "healthy") => runInNewContext(
+    `${script}\nlocateLink(link, sources)?.match ?? null`,
+    { ...browserSession, document, link, sources: [{ state, observation: {
+      coreExternalId: "core-a",
+      panes: [{ id: "pane-a", terminal: "t1" }],
+      terminals: [{ address: "t1", created_ms: 100, foreground: { pid: 7 } }],
+    } }] },
+  ) as string | null;
+  const dispatch = { core: "core-a", terminal: "t1", incarnation: "100" };
+  expect(locate(dispatch)).toBe("terminal incarnation matched");
+  expect(locate(dispatch, "degraded")).toBe("terminal incarnation matched · last known inventory");
+  expect(locate({ ...dispatch, incarnation: "99" })).toBeNull();
+  expect(locate({ ...dispatch, core: "core-b" })).toBeNull();
+  expect(locate({ ...dispatch, terminal: "t2" })).toBeNull();
+  expect(locate({ terminal: "t1", pid: 7 })).toBe("foreground PID matched");
+  expect(locate({ terminal: "t1", pid: 8 })).toContain("session not confirmed");
+  expect(locate({ terminal: "t1", pid: null })).toContain("session not confirmed");
+});
+
+it("flags active tasks without a located terminal only when their Core is reconciled", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const link = { source: "dispatch", task_id: "t1", role: "coordinator", core: "core-a", terminal: "gone", incarnation: "100", provider: "omp", recorded_at: "2026-12-25T00:00:00Z" };
+  const render = (view: string, links: object[], source: object = {}, state = "active") => runInNewContext(
+    `${script}\nsnapshot = input; ${view}()`,
+    { ...browserSession, document, input: {
+      tasks: [{ id: "t1", state }], coverage: {}, details: { links },
+      observations: [{ state: "healthy", observation: {
+        coreExternalId: "core-a", reconciliation: "reconciled", terminalHealth: "healthy", topologyHealth: "healthy",
+        lastObservedAt: "2026-12-25T01:00:00Z",
+        panes: [{ id: "pane-a", workspace: "space-a", tab: "tab-a", terminal: "here" }],
+        terminals: [{ address: "here", created_ms: 100 }],
+      }, ...source }],
+    } },
+  ) as string;
+  const flagged = "Active tasks without a located terminal";
+  const unchecked = "Active tasks not checked for a terminal";
+  const here = { ...link, terminal: "here" };
+
+  expect(render("renderOverview", [link])).toContain(flagged);
+  expect(render("renderOverview", [link])).toContain("Check terminals");
+  for (const html of [
+    render("renderOverview", [link], { state: "degraded" }),
+    render("renderOverview", [{ ...link, core: "core-b" }]),
+  ]) {
+    expect(html).not.toContain(flagged);
+    expect(html).toContain(unchecked);
+  }
+  for (const html of [
+    render("renderOverview", [here, link]),
+    render("renderOverview", [{ ...link, detached_at: "2026-12-25T00:30:00Z" }]),
+    render("renderOverview", [{ ...link, source: "observed session" }]),
+    render("renderOverview", [link], {}, "accepted"),
+    render("renderOverview", []),
+  ]) {
+    expect(html).not.toContain(flagged);
+    expect(html).not.toContain(unchecked);
+  }
+
+  expect(render("renderTopology", [link])).toContain("needs checking");
+  expect(render("renderTopology", [link], { state: "degraded" })).toContain("observer not ready");
+  const historical = render("renderTopology", [link], {}, "accepted");
+  expect(historical).not.toContain("needs checking");
+  expect(historical).toContain("Other unmatched records · 1");
+
+  expect(render("renderTasks", [here])).toContain("space-a / tab-a / pane-a");
+  expect(render("renderTasks", [here])).toContain("terminal incarnation matched · last observed 2026-12-25T01:00:00Z");
+  expect(render("renderTasks", [link])).toContain("Not located");
 });
 
 it("serves a read-only dashboard with unavailable accounting and detail projections", async () => {

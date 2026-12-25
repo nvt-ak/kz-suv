@@ -432,6 +432,18 @@ footer {
   max-width: 100%;
 }
 
+.table-region {
+  max-height: min(480px, 60vh);
+  padding-top: 0;
+  overscroll-behavior: contain;
+  scrollbar-color: var(--outline-variant) var(--surface-low);
+}
+.table-region thead th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-container);
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -1340,6 +1352,18 @@ button.kpi:hover {
 
 .panel-link:hover {
   color: var(--on-surface);
+}
+
+.diagnostics > details {
+  margin-top: 24px;
+}
+.diagnostics > details > summary {
+  font-size: 16px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.diagnostics > details[open] > summary {
+  margin-bottom: 16px;
 }
 
 /* ---------- Quality & audit ---------- */

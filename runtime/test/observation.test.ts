@@ -489,6 +489,14 @@ it("disconnect retains historical inventory, gates mappings and reconnect create
   const next = await start();
   expect(next.snapshot().epoch).not.toBe(first.epoch);
   expect(next.snapshot().coreId).toBe(first.coreId);
+  expect(registry.observationGaps()).toEqual([
+    { core_id: first.coreId, started_at: expect.any(String), ended_at: expect.any(String) },
+  ]);
+  next.close();
+  expect(registry.observationGaps()).toEqual([
+    { core_id: first.coreId, started_at: expect.any(String), ended_at: null },
+    { core_id: first.coreId, started_at: expect.any(String), ended_at: expect.any(String) },
+  ]);
 });
 it("partial inventory and document failures never imply authoritative terminal removal", async () => {
   const o = await start();

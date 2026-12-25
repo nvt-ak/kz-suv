@@ -52,6 +52,12 @@ export interface Connection extends Evidence {
   lifetimeEvidence: string | null;
   disconnectedAt: string | null;
 }
+/** Interval without a Core connection; a null start means the prior epoch never recorded its end. */
+export interface ObservationGap {
+  core_id: string;
+  started_at: string | null;
+  ended_at: string | null;
+}
 export interface Mapping extends Evidence {
   version: number;
   relation:
@@ -101,6 +107,8 @@ export class CanonicalRegistry {
   constructor(private readonly journal: Journal) {}
 
   private staged: { version: number; state: State } | null = null;
+  /** The registry snapshot is large; only connect/disconnect can change gaps. */
+  private gaps: ObservationGap[] | null = null;
 
   /** Commit a synchronous projection as one durable event and snapshot. */
   batch<T>(e: Evidence, apply: () => T): T {
@@ -282,6 +290,7 @@ export class CanonicalRegistry {
         disconnectedAt: null,
       };
       state.connections[connection.id] = connection;
+      this.gaps = null;
       return connection;
     });
   }
@@ -290,6 +299,7 @@ export class CanonicalRegistry {
       const connection = state.connections[epoch];
       if (!connection) throw new Error("Unknown connection epoch");
       connection.disconnectedAt = e.observedAt;
+      this.gaps = null;
     });
   }
 
@@ -395,6 +405,30 @@ export class CanonicalRegistry {
   }
   connections(): Connection[] {
     return Object.values(this.load().state.connections);
+  }
+  /** Newest first. */
+  observationGaps(): readonly ObservationGap[] {
+    if (this.gaps) return this.gaps;
+    const latest = new Map<string, Connection>();
+    const gaps: ObservationGap[] = [];
+    for (const connection of this.connections()) {
+      const prior = latest.get(connection.coreId);
+      if (prior)
+        gaps.push({
+          core_id: connection.coreId,
+          started_at: prior.disconnectedAt,
+          ended_at: connection.observedAt,
+        });
+      latest.set(connection.coreId, connection);
+    }
+    for (const connection of latest.values())
+      if (connection.disconnectedAt)
+        gaps.push({
+          core_id: connection.coreId,
+          started_at: connection.disconnectedAt,
+          ended_at: null,
+        });
+    return (this.gaps = gaps.reverse());
   }
   reconciliationStatus(coreId: string): "unknown" | "pending" | "reconciled" {
     const { state } = this.load();

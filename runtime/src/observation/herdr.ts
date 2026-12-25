@@ -42,6 +42,8 @@ export interface PaneObservation {
 export interface MachineObservation {
   machineId: string;
   coreId: string | null;
+  /** Core's own identity; joins dispatch records, which use separate local ids. */
+  coreExternalId: string | null;
   epoch: string | null;
   generation: number;
   terminalGeneration: number | null;
@@ -149,7 +151,6 @@ export class HerdrObserver {
   private seq = 0;
   private connected = false;
   private closed = false;
-  private coreExternalId: string | null = null;
   // Continuity evidence, independent of the currently usable projection.
   private lastAcceptedDocumentVersion: number | null = null;
   private refreshing: Promise<void> | null = null;
@@ -169,6 +170,7 @@ export class HerdrObserver {
     this.state = {
       machineId: target.machineId,
       coreId: null,
+      coreExternalId: null,
       epoch: null,
       generation: 0,
       terminalGeneration: null,
@@ -193,7 +195,7 @@ export class HerdrObserver {
     return {
       connected: this.connected,
       coreId: this.state.coreId,
-      coreExternalId: this.coreExternalId,
+      coreExternalId: this.state.coreExternalId,
       epoch: this.state.epoch,
       terminalHealth: this.state.terminalHealth,
       topologyHealth: this.state.topologyHealth,
@@ -259,7 +261,7 @@ export class HerdrObserver {
         throw new Error(
           "Selected Core identity changed; explicit rebind required",
         );
-      this.coreExternalId = hello.core.id;
+      this.state.coreExternalId = hello.core.id;
       for (const method of ["events.subscribe", "doc.get"]) {
         this.state.capabilities[method] = {
           status: hello.methods.includes(method) ? "supported" : "unsupported",

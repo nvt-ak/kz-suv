@@ -1044,7 +1044,6 @@ export class Journal {
     cursor: number;
     tasks: unknown;
     rooms: unknown;
-    topology: unknown;
     observations: unknown;
     decisions: unknown;
     details: unknown;
@@ -1066,11 +1065,6 @@ export class Journal {
           `WITH visible_tasks AS (${VISIBLE_TASKS})
           SELECT r.id,r.task_id,r.lifecycle,r.coordinator_id,r.coordinator_generation
           FROM visible_tasks t JOIN rooms r ON r.task_id=t.id ORDER BY t.position DESC`,
-        )
-        .all();
-      const topology = this.db
-        .prepare(
-          `SELECT p.id,p.external_id,p.kind,p.tab_id,t.workspace_id FROM panes p JOIN tabs t ON t.id=p.tab_id ORDER BY p.id LIMIT 256`,
         )
         .all();
       const decisions = this.db
@@ -1135,21 +1129,32 @@ export class Journal {
           ORDER BY t.position DESC,m.rowid DESC LIMIT 256`,
         )
         .all();
-      const gaps = this.db
+      const gaps = this.canonical.observationGaps().slice(0, 128);
+      // Dispatches pin Core and incarnation; observed sessions only report an address and PID.
+      const dispatched = this.db
         .prepare(
-          `SELECT core_instance_id,started_at,ended_at,cause,confidence
-        FROM observation_gaps ORDER BY started_at DESC LIMIT 128`,
+          `SELECT 'dispatch' AS source,r.task_id,m.role,s.provider,c.external_id AS core,
+          t.external_id AS terminal,t.incarnation,NULL AS pid,m.attached_at AS recorded_at,m.detached_at,
+          (SELECT a.state FROM command_attempts a JOIN commands x ON x.id=a.command_id
+            WHERE a.target_session_id=t.id AND x.room_id=m.room_id ORDER BY a.rowid DESC LIMIT 1) AS attempt_state
+          FROM room_members m JOIN rooms r ON r.id=m.room_id
+          JOIN provider_sessions s ON s.id=m.provider_session_id
+          JOIN terminal_sessions t ON t.id=s.terminal_session_id
+          JOIN core_instances c ON c.id=t.core_instance_id
+          ORDER BY m.rowid DESC LIMIT 128`,
         )
         .all();
-      const links = this.db
+      const observedSessions = this.db
         .prepare(
-          `SELECT m.pane_id,m.terminal_session_id,m.valid_from,m.valid_until,
-        s.provider AS provider,s.id AS provider_session_id,e.id AS execution_id,e.state AS execution_state
-        FROM mapping_history m LEFT JOIN provider_sessions s ON s.terminal_session_id=m.terminal_session_id
-        LEFT JOIN agent_executions e ON e.provider_session_id=s.id
-        ORDER BY m.valid_from DESC LIMIT 256`,
+          `SELECT 'observed session' AS source,json_extract(payload,'$.taskId') AS task_id,NULL AS role,
+          'omp' AS provider,NULL AS core,json_extract(payload,'$.terminalId') AS terminal,NULL AS incarnation,
+          json_extract(payload,'$.pid') AS pid,observed_at AS recorded_at,NULL AS detached_at,NULL AS attempt_state
+          FROM events WHERE aggregate_id>='omp-observed:' AND aggregate_id<'omp-observed;' AND aggregate_sequence=1
+          AND json_extract(payload,'$.kind')='observed_session' AND json_extract(payload,'$.terminalId') IS NOT NULL
+          ORDER BY journal_sequence DESC LIMIT 128`,
         )
         .all();
+      const links = [...dispatched, ...observedSessions];
       const taskIds = (tasks as { id: string }[])
         .slice(0, 64)
         .map((task) => task.id);
@@ -1259,7 +1264,6 @@ export class Journal {
         cursor,
         tasks: redactValue(tasks),
         rooms: redactValue(rooms),
-        topology: redactValue(topology),
         observations: redactValue(observations),
         decisions: redactValue(decisions),
         usage,
@@ -1317,15 +1321,15 @@ export class Journal {
             [
               tasks,
               rooms,
-              topology,
               decisions,
               progress,
               acknowledgments,
               acceptance,
               dependencies,
               members,
-              links,
             ].some((rows) => rows.length === 256) ||
+            dispatched.length === 128 ||
+            observedSessions.length === 128 ||
             contractHistoryOmitted ||
             gaps.length === 128 ||
             accountability.limits.tasks ||
