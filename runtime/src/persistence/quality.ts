@@ -117,6 +117,7 @@ export class QualityLedger {
  }
  rebuild(task: string) {
   const rows = (table: string) => this.db.prepare(`SELECT a.* FROM ${table} a WHERE a.task_id=? AND NOT EXISTS (SELECT 1 FROM ${table} b WHERE b.supersedes=a.id) ORDER BY a.observed_at,a.id`).all(task);
+  const observations = rows("quality_observations");
   const findings = rows("quality_cases");
   const decisions = rows("quality_assessments");
   const findingIds = new Map<string,string>();
@@ -142,9 +143,11 @@ export class QualityLedger {
    const key = String(level);
    severity[key] = (severity[key] ?? 0) + 1;
   }
-  return { findings, decisions: [...latest.values()], confirmedDefects: defects.length,
+  return { observations, findings, decisions: [...latest.values()], confirmedDefects: defects.length,
    confirmedIncidents: incidents.size, rejectionDecisions: rejections.length, severity,
-   coverage: !findings.length && !decisions.length ? "unknown" : findings.some(f => f.coverage !== "observed") || decisions.some(d => d.coverage !== "observed") ? "partial" : "observed",
+   coverage: !observations.length && !findings.length && !decisions.length
+     ? "unknown"
+     : [...observations, ...findings, ...decisions].some(r => r.coverage !== "observed") ? "partial" : "observed",
    bugFree: null, agentQualityScore: null };
  }
 }

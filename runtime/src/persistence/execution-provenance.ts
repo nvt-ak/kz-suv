@@ -133,12 +133,15 @@ export class ExecutionProvenance {
   const effectiveness = byKind("effectiveness"), interpretations = byKind("interpretation");
   const attemptsFor = (call: string) => attempts.filter(a => a.call === call);
   const observed = calls.filter(c => c.coverage === "observed");
+  const coverage: Coverage = !rows.length || rows.some(r => r.coverage === "unknown")
+   ? "unknown"
+   : rows.some(r => r.coverage === "partial") ? "partial" : "observed";
   return { calls, attempts, sources, exposures, claims, compliance, effectiveness, interpretations,
    summary: { observedCalls: observed.length, observedAttempts: attempts.filter(a => a.coverage === "observed").length,
     firstAttemptSuccess: observed.filter(c => attemptsFor(c.subject).some(a => a.attempt === 1 && a.outcome === "success")).length,
     retryRecovery: observed.filter(c => attemptsFor(c.subject).some(a => a.attempt > 1 && a.outcome === "success")).length,
     unresolved: observed.filter(c => !attemptsFor(c.subject).some(a => a.outcome === "success") && attemptsFor(c.subject).some(a => a.outcome === "uncertain")).length,
-    denominator: observed.length, coverage: rows.some(r => r.coverage !== "observed") || !rows.length ? "unknown" : "observed" as Coverage,
+    denominator: observed.length, coverage,
     blockedMs: attempts.reduce((sum,a) => sum + (a.startedAt && a.endedAt && a.outcome === "failure" ? Math.max(0,Date.parse(a.endedAt)-Date.parse(a.startedAt)) : 0),0) } };
  }
 }

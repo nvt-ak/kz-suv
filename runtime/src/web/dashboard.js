@@ -87,7 +87,8 @@ function renderOverview() {
     <p class="note">${text(usage.sourceRecords)} retained source records · coverage ${text(total.coverage)}. OMP per-message samples are ingested when available; other providers and resumed-session dedup remain unverified. Totals are not exact invoices.</p>
     ${row("Unallocated samples", usage.shared?.samples ?? "unknown")}` : `<div class="inset-empty">No normalized provider observations. Legacy source records, if any, are not projected as zero usage.</div>`}
     ${total?.gaps?.length ? row("Gaps", total.gaps.join(", ")) : ""}</article>`;
-  const qualityTasks = Object.keys(snapshot.accountability?.tasks || {}).length;
+  const qualityTasks = Object.values(snapshot.accountability?.tasks || {})
+    .filter((task) => hasQualityAuditEvidence(task)).length;
   const audits = snapshot.accountability?.audits?.length || 0;
   const qualityPanel = `<article class="card quality-card">${heading("Quality & audit", pill(coverage.qualityAudit || "unknown"))}${qualityTasks || audits
     ? `${row("Tasks with quality/provenance data", qualityTasks)}${row("Audit cases", audits)}<button class="panel-link" type="button" data-open-view="quality">View findings, decisions &amp; tool provenance →</button>`
@@ -179,19 +180,33 @@ const evidence = (record) => `${record.source || "source unknown"} · ${record.e
 const list = (records, label, describe) => records?.length
   ? records.map((record) => row(describe(record), record.status || record.outcome || record.verdict || record.level || "recorded", evidence(record))).join("")
   : empty(`No ${label} retained; source completeness unknown.`);
+const provenanceCollections = (p) => p ? [
+  p.calls, p.attempts, p.sources, p.exposures, p.claims, p.compliance,
+  p.effectiveness, p.interpretations,
+] : [];
+const hasProvenanceEvidence = (p) =>
+  provenanceCollections(p).some((records) => Array.isArray(records) && records.length > 0);
+const hasQualityAuditEvidence = (task) => {
+  const quality = task?.quality || {};
+  return Boolean(
+    quality.observations?.length ||
+    quality.findings?.length ||
+    quality.decisions?.length ||
+    hasProvenanceEvidence(task?.provenance),
+  );
+};
+function provenanceSummary(p) {
+  const observedInteractive = [p.calls, p.attempts, p.sources, p.exposures]
+    .some((records) => records?.some((record) => record.source === "omp-observed-v1"));
+  return `<p class="muted">Observed calls ${text(p.summary?.observedCalls)} / denominator ${text(p.summary?.denominator)} · attempts ${text(p.summary?.observedAttempts)} · coverage ${text(p.summary?.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.${observedInteractive ? " Interactive-session evidence is partial observation, not proof of an authorized dispatch task." : ""}</p>`;
+}
 function renderProvenance(task) {
   const p = account(task)?.provenance;
   if (!p) return empty("No task projection available; provenance unknown.");
-  const observedInteractive = [
-    p.calls,
-    p.attempts,
-    p.sources,
-    p.exposures,
-  ].some((records) => records?.some((record) => record.source === "omp-observed-v1"));
-  const summary = `<p class="muted">Observed calls ${text(p.summary.observedCalls)} / denominator ${text(p.summary.denominator)} · attempts ${text(p.summary.observedAttempts)} · coverage ${text(p.summary.coverage)}. Provider-wide trace completeness not established; safety denials are not agent faults.${observedInteractive ? " Interactive-session evidence is partial observation, not proof of an authorized dispatch task." : ""}</p>`;
-  if (![p.calls, p.attempts, p.sources, p.exposures, p.claims, p.compliance, p.effectiveness].some((records) => records?.length))
+  const summary = provenanceSummary(p);
+  if (!hasProvenanceEvidence(p))
     return `${summary}${empty("No tool calls, attempts, instruction sources or assessments retained; source completeness unknown.")}`;
-  return `${summary}<h3>Tool calls &amp; attempts</h3>${list(p.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(p.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources / exposure / assessment</h3>${list(p.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(p.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(p.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(p.compliance, "compliance decisions", (r) => `${r.obligation} · ${r.action} · ${r.decision} by ${r.assessor}: ${r.rationale}${r.precedenceEvidence ? ` · precedence: ${r.precedenceEvidence}` : ""} · ${r.instruction}`)}${list(p.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}<p class="muted">Availability, loading, claimed use and verified compliance are distinct. Correlation is not causation.</p>`;
+  return `${summary}<h3>Tool calls &amp; attempts</h3>${list(p.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(p.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources / exposure / assessment</h3>${list(p.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(p.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(p.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(p.compliance, "compliance decisions", (r) => `${r.obligation} · ${r.action} · ${r.decision} by ${r.assessor}: ${r.rationale}${r.precedenceEvidence ? ` · precedence: ${r.precedenceEvidence}` : ""} · ${r.instruction}`)}${list(p.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}${list(p.interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}: ${r.rationale}`)}<p class="muted">Availability, loading, claimed use and verified compliance are distinct. Correlation is not causation.</p>`;
 }
 const pick = (id, values, all = "All") => `<label class="label" for="${id}">${id.replace("filter-", "")}</label> <select id="${id}"><option value="">${all}</option>${values.map((v) => `<option value="${escape(v)}" ${filters[id] === v ? "selected" : ""}>${escape(v)}</option>`).join("")}</select>`;
 const filters = {};
@@ -239,7 +254,21 @@ function renderQuality() {
   const audits = snapshot.accountability?.audits || [];
   const controls = pick("filter-task", tasks.map(([id]) => id));
   const selected = tasks.filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
-  return `<p class="muted">Findings are not rejection decisions; severity is ordinal, not a score. Empty evidence is unknown, never bug-free. Audit actions require later verification; pending is not success.</p><div class="card">${controls}</div>${selected.map(([id, a]) => `<article class="card"><h2>${text(id)} · quality ${text(a.quality.coverage)}</h2>${a.quality.findings.length || a.quality.decisions.length ? `${row("Confirmed incidents", a.quality.confirmedIncidents)}${row("Confirmed defects", a.quality.confirmedDefects)}${row("Rejection decisions", a.quality.rejectionDecisions)}${row("Severity distribution", JSON.stringify(a.quality.severity))}` : empty("No retained quality decisions; coverage unknown.")}<h3>Findings</h3>${list(a.quality.findings, "findings", (r) => `${r.kind} · ${r.incident} · ${r.requirement || "requirement unknown"}`)}<h3>Adjudication</h3>${list(a.quality.decisions, "decisions", (r) => `${r.kind} · ${r.subject} · ${r.severity || "severity unknown"} · ${r.actor}`)}<h3>Tool &amp; instruction assessments</h3>${list(a.provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.verdict}`)}${list(a.provenance.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict}`)}</article>`).join("") || empty("No selected task projection.")}<h2 class="section-title">Audit cases &amp; improvement effectiveness</h2>${audits.filter((a) => !filters["filter-task"] || a.taskId === filters["filter-task"]).map((a) => `<article class="card"><h3>${text(a.caseId)} · ${text(a.taskId)} · ${text(a.coverage)}</h3>${list(a.records, "audit records", (r) => `${r.kind} · ${r.phase || r.hypothesis || r.trigger || r.actionId || "record"}`)}<h3>Actions &amp; later verification</h3>${a.actions.map((r) => row(`${r.owner} · ${r.scope} · ${r.successCriterion}`, r.verification.status, `${r.evidence} · ${r.verification.evaluation || "evaluation pending"} · ${r.verification.cohort ? JSON.stringify(r.verification.cohort) : "cohort unknown"}`)).join("") || empty("No retained action; effectiveness unknown.")}<p class="muted">${text(a.limits)}</p></article>`).join("") || empty("No audit cases retained; source coverage unknown.")}`;
+  const cards = selected.map(([id, a]) => {
+    const quality = a.quality || {};
+    const provenance = a.provenance || {};
+    const hasQuality = Boolean(
+      quality.observations?.length || quality.findings?.length || quality.decisions?.length,
+    );
+    const stats = hasQuality
+      ? `${quality.observations?.length ? row("Quality observations", quality.observations.length, "Source-layer evidence; not a finding or decision") : ""}${quality.findings?.length || quality.decisions?.length ? `${row("Confirmed incidents", quality.confirmedIncidents)}${row("Confirmed defects", quality.confirmedDefects)}${row("Rejection decisions", quality.rejectionDecisions)}${row("Severity distribution", JSON.stringify(quality.severity))}` : ""}`
+      : empty("No retained quality findings or decisions; quality coverage unknown.");
+    const provenanceEvidence = hasProvenanceEvidence(provenance)
+      ? `${provenanceSummary(provenance)}<h3>Tool calls &amp; attempts</h3>${list(provenance.calls, "calls", (r) => `${r.tool} · ${r.operation} · ${r.subject}`)}${list(provenance.attempts, "attempts", (r) => `${r.call} · attempt ${r.attempt} · ${r.error || r.outcome}`)}<h3>Instruction sources &amp; exposure</h3>${list(provenance.sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(provenance.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(provenance.claims, "claims", (r) => `${r.instruction} · ${r.action}`)}`
+      : `${provenanceSummary(provenance)}${empty("No tool calls, attempts, instruction sources or exposures retained; provenance coverage unknown.")}`;
+    return `<article class="card"><h2>${text(id)} · quality ${text(quality.coverage || "unknown")} · provenance ${text(provenance.summary?.coverage || "unknown")}</h2>${stats}<h3>Findings</h3>${list(quality.findings, "findings", (r) => `${r.kind} · ${r.incident} · ${r.requirement || "requirement unknown"}`)}<h3>Adjudication</h3>${list(quality.decisions, "decisions", (r) => `${r.kind} · ${r.subject} · ${r.severity || "severity unknown"} · ${r.actor}`)}<h3>Quality observations</h3>${list(quality.observations, "quality observations", (r) => `${r.source} · ${r.evidence}`)}<h3>Tool &amp; instruction provenance</h3>${provenanceEvidence}<h3>Tool &amp; instruction assessments</h3>${list(provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict} · ${r.assessor}`)}${list(provenance.effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${r.sampleSize}`)}${list(provenance.interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}`)}<p class="muted">Quality findings/decisions, tool/instruction provenance and compliance/effectiveness assessments are distinct evidence layers. Absence of records is unknown, never a pass or bug-free result.</p></article>`;
+  }).join("") || empty("No selected task projection.");
+  return `<p class="muted">Findings are not rejection decisions; severity is ordinal, not a score. Empty evidence is unknown, never bug-free. Audit actions require later verification; pending is not success.</p><div class="card">${controls}</div>${cards}<h2 class="section-title">Audit cases &amp; improvement effectiveness</h2>${audits.filter((a) => !filters["filter-task"] || a.taskId === filters["filter-task"]).map((a) => `<article class="card"><h3>${text(a.caseId)} · ${text(a.taskId)} · ${text(a.coverage)}</h3>${list(a.records, "audit records", (r) => `${r.kind} · ${r.phase || r.hypothesis || r.trigger || r.actionId || "record"}`)}<h3>Actions &amp; later verification</h3>${a.actions.map((r) => row(`${r.owner} · ${r.scope} · ${r.successCriterion}`, r.verification.status, `${r.evidence} · ${r.verification.evaluation || "evaluation pending"} · ${r.verification.cohort ? JSON.stringify(r.verification.cohort) : "cohort unknown"}`)).join("") || empty("No retained action; effectiveness unknown.")}<p class="muted">${text(a.limits)}</p></article>`).join("") || empty("No audit cases retained; source coverage unknown.")}`;
 }
 function renderTopology() {
   const panes = available("topology"),

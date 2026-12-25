@@ -1279,19 +1279,34 @@ export class Journal {
           usage: usage.total.samples ? "partial" : "unavailable",
           qualityAudit:
             accountability.audits.length ||
-            Object.values(accountability.tasks).some(
-              (item) =>
-                (
-                  item as {
-                    quality: { findings: unknown[]; decisions: unknown[] };
-                    provenance: { calls: unknown[] };
-                  }
-                ).quality.findings.length ||
-                (item as { quality: { decisions: unknown[] } }).quality
-                  .decisions.length ||
-                (item as { provenance: { calls: unknown[] } }).provenance.calls
-                  .length,
-            )
+            Object.values(accountability.tasks).some((item) => {
+              const { quality, provenance } = item as {
+                quality: {
+                  observations?: unknown[];
+                  findings: unknown[];
+                  decisions: unknown[];
+                };
+                provenance: Record<string, unknown>;
+              };
+              return Boolean(
+                quality.observations?.length ||
+                quality.findings.length ||
+                quality.decisions.length ||
+                [
+                  "calls",
+                  "attempts",
+                  "sources",
+                  "exposures",
+                  "claims",
+                  "compliance",
+                  "effectiveness",
+                  "interpretations",
+                ].some((key) => {
+                  const records = provenance[key];
+                  return Array.isArray(records) && records.length > 0;
+                }),
+              );
+            })
               ? "partial"
               : "unknown",
           freshness: "unknown",
