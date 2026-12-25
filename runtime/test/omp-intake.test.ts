@@ -160,6 +160,13 @@ it("records observed interactive session telemetry under the intake task without
     usage: { tasks: Record<string, { counters: Record<string, number | null>; estimate: Record<string, number> }> };
     accountability: {
       tasks: Record<string, {
+        time: {
+          wallElapsedMs: number | null;
+          dimensionsMs: Record<string, number | null>;
+          agentEffortMs: number | null;
+          coverage: string[];
+          health: Record<string, { value: unknown; source: string } | null>;
+        };
         provenance: {
           calls: { tool: string; source: string }[];
           attempts: { outcome: string; nativeCorrelation: string }[];
@@ -178,6 +185,23 @@ it("records observed interactive session telemetry under the intake task without
   expect(snapshot.details.progress.filter((row) => row.task_id === taskId).map((row) => row.state))
     .toEqual(expect.arrayContaining(["intake", "observed_session", "turn_ended"]));
   const provenance = snapshot.accountability.tasks[taskId]!.provenance;
+  const time = snapshot.accountability.tasks[taskId]!.time;
+  expect(time.wallElapsedMs).toBeGreaterThan(0);
+  expect(time.dimensionsMs.execution).toBe(1000);
+  expect(time.agentEffortMs).toBe(1000);
+  expect(time.coverage).toEqual(expect.arrayContaining([
+    "elapsed:partial", "elapsed:open",
+    "review:missing", "rework:missing", "blocked:missing", "approval_wait:missing",
+    "disconnected:missing", "blockers:missing", "deadline:missing", "ownership:missing",
+    "uncertain_commands:missing",
+  ]));
+  expect(time.coverage).not.toEqual(expect.arrayContaining(["execution:missing", "effort:missing"]));
+  expect(time.health.progress).toMatchObject({ value: "turn_ended", source: "task_progress" });
+  expect(time.health.gates).toMatchObject({ value: ["review plan missing"] });
+  expect(time.health.blockers).toBeNull();
+  expect(time.health.deadline).toBeNull();
+  expect(time.health.ownership).toBeNull();
+  expect(time.health.uncertain_commands).toBeNull();
   expect(provenance.calls).toMatchObject([{ tool: "read", source: "omp-observed-v1" }]);
   expect(provenance.attempts).toMatchObject([{ outcome: "success", nativeCorrelation: "call-1" }]);
   expect(provenance.sources).toMatchObject([{ reference: instruction, hash, scope: directory, coverage: "partial" }]);
@@ -190,6 +214,67 @@ it("records observed interactive session telemetry under the intake task without
     { task: taskId, coverage: "partial", sourceSample: "observed:epoch-1:u0" },
   ]);
   expect(JSON.stringify(snapshot)).not.toContain(rule.trim());
+});
+
+it("unions observed tool execution and attributes effort per execution while keeping unobserved dimensions unknown", () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date("2026-12-24T10:00:00.000Z"));
+  const { taskId } = journal.intakeOmpTask("session-union", "Review deployment");
+  const base = { sessionId: "session-union", epoch: "epoch-union" };
+  journal.observeOmpSession({
+    ...base, sequence: 1, kind: "session", observedAt: "2026-12-24T10:00:00.000Z", cwd: directory,
+  });
+  const tool = (
+    sequence: number, toolCallId: string, startedAt: string, endedAt: string,
+    outcome: "success" | "failure" | "uncertain", run: number,
+  ) => journal.observeOmpSession({
+    ...base, sequence, kind: "tool", observedAt: endedAt, toolCallId, toolName: "bash",
+    startedAt, endedAt, outcome, run,
+  });
+  tool(2, "a", "2026-12-24T10:00:01.000Z", "2026-12-24T10:00:04.000Z", "success", 1);
+  tool(3, "b", "2026-12-24T10:00:03.000Z", "2026-12-24T10:00:06.000Z", "failure", 1);
+  tool(4, "c", "2026-12-24T10:00:05.000Z", "2026-12-24T10:00:07.000Z", "success", 2);
+  tool(5, "d", "2026-12-24T10:00:08.000Z", "2026-12-24T10:00:09.000Z", "uncertain", 2);
+  journal.observeOmpSession({ ...base, sequence: 6, kind: "turn_end", run: 2, observedAt: "2026-12-24T10:00:10.000Z" });
+  const projection = journal.timeHealth.project(taskId, "2026-12-24T10:05:00.000Z");
+  expect(projection.wallElapsedMs).toBe(300000);
+  expect(projection.dimensionsMs.execution).toBe(6000);
+  expect(projection.agentEffortMs).toBe(7000);
+  expect(projection.coverage).toContain("execution:partial");
+  expect(projection.coverage).toContain("elapsed:partial");
+  expect(projection.coverage).toContain("elapsed:open");
+  expect(projection.health.progress).toMatchObject({ value: "turn_ended", source: "task_progress" });
+  expect(projection.health.gates).toMatchObject({ value: ["review plan missing"] });
+  expect(projection.health.blockers).toBeNull();
+  expect(projection.health.deadline).toBeNull();
+  expect(projection.health.ownership).toBeNull();
+  expect(projection.health.uncertain_commands).toBeNull();
+  expect(projection.timeToTechnicalAcceptMs).toBeNull();
+  expect(projection.timeToHumanAcceptMs).toBeNull();
+  expect(projection.history.time).toBe(8);
+});
+
+it("rehydrates observed time facts from retained journal events on reopen", () => {
+  const { taskId } = journal.intakeOmpTask("session-backfill", "Review deployment");
+  const base = { sessionId: "session-backfill", epoch: "epoch-backfill" };
+  journal.observeOmpSession({
+    ...base, sequence: 1, kind: "session", observedAt: "2026-12-24T10:00:00.000Z", cwd: directory,
+  });
+  journal.observeOmpSession({
+    ...base, sequence: 2, kind: "tool", toolCallId: "call-1", toolName: "bash",
+    startedAt: "2026-12-24T10:00:01.000Z", endedAt: "2026-12-24T10:00:03.000Z",
+    outcome: "success", run: 1, observedAt: "2026-12-24T10:00:03.000Z",
+  });
+  journal.close();
+  const db = new DatabaseSync(path.join(directory, "journal.db"));
+  db.exec("DELETE FROM task_time_facts");
+  db.close();
+  journal = new Journal({ file: path.join(directory, "journal.db"), busyTimeoutMs: 100 });
+  const projection = journal.timeHealth.project(taskId, "2026-12-24T10:01:00.000Z");
+  expect(projection.wallElapsedMs).toBe(60000);
+  expect(projection.dimensionsMs.execution).toBe(2000);
+  expect(projection.agentEffortMs).toBe(2000);
+  expect(projection.history.time).toBe(3);
 });
 
 it("refuses observed telemetry when no matching intake task exists", () => {

@@ -63,15 +63,15 @@ export class TimeHealthLedger {
     if (fact.dimension === "disconnected" && fact.coverage === "observed") throw new Error("Disconnected observation must retain coverage gap");
     if (fact.dimension === "elapsed" && !fact.endAt && fact.coverage === "observed") throw new Error("Open elapsed cannot claim complete coverage");
     const id = randomUUID();
-    this.db.exec("BEGIN IMMEDIATE");
+    this.db.exec("SAVEPOINT kz_time_fact");
     try {
       if (supersedes) {
         const old = this.db.prepare("SELECT task_id,revision FROM task_time_facts WHERE id=?").get(supersedes);
         if (!old || old.task_id !== fact.task || old.revision !== fact.revision || this.db.prepare("SELECT 1 FROM task_time_facts WHERE supersedes=?").get(supersedes)) throw new Error("Invalid superseded fact");
       }
       this.db.prepare(`INSERT INTO task_time_facts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(id, fact.task, fact.revision, fact.assignment ?? null, fact.execution ?? null, fact.candidate ?? null, fact.dimension, fact.startAt, fact.endAt ?? null, fact.source, fact.evidence, fact.observedAt, fact.coverage, supersedes ?? null, 1);
-      this.db.exec("COMMIT");
-    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+      this.db.exec("RELEASE kz_time_fact");
+    } catch (error) { this.db.exec("ROLLBACK TO kz_time_fact"); this.db.exec("RELEASE kz_time_fact"); throw error; }
     return id;
   }
 
@@ -82,15 +82,15 @@ export class TimeHealthLedger {
     const value = JSON.stringify(fact.value);
     if (value === undefined) throw new Error("Health value required");
     const id = randomUUID();
-    this.db.exec("BEGIN IMMEDIATE");
+    this.db.exec("SAVEPOINT kz_health_fact");
     try {
       if (supersedes) {
         const old = this.db.prepare("SELECT task_id,revision,dimension FROM task_health_facts WHERE id=?").get(supersedes);
         if (!old || old.task_id !== fact.task || old.revision !== fact.revision || old.dimension !== fact.dimension || this.db.prepare("SELECT 1 FROM task_health_facts WHERE supersedes=?").get(supersedes)) throw new Error("Invalid superseded health fact");
       }
       this.db.prepare("INSERT INTO task_health_facts VALUES (?,?,?,?,?,?,?,?,?,?)").run(id, fact.task, fact.revision, fact.dimension, value, fact.source, fact.evidence, fact.observedAt, supersedes ?? null, 1);
-      this.db.exec("COMMIT");
-    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
+      this.db.exec("RELEASE kz_health_fact");
+    } catch (error) { this.db.exec("ROLLBACK TO kz_health_fact"); this.db.exec("RELEASE kz_health_fact"); throw error; }
     return id;
   }
 

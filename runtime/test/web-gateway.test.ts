@@ -515,6 +515,86 @@ it("serves attributed and shared usage with separate billed and estimated costs"
     expect.objectContaining({ task: null, execution: null, provider: "provider-a", evidence: "event:two" }),
   ]));
 });
+it("keeps usage filter facets and representative samples within the bounded projection", () => {
+  const oldTask = journal.intakeOmpTask("session-old", "Old task").taskId;
+  const newTask = journal.intakeOmpTask("session-new", "New task").taskId;
+  const record = (task: string, nativeSession: string, index: number, execution: string, model: string) =>
+    journal.usage.record({
+      schemaVersion: 1,
+      provider: "omp",
+      nativeSession,
+      sourceSample: `sample-${index}`,
+      epoch: "epoch",
+      sequence: index,
+      observedAt: "2026-12-24T11:00:00.000Z",
+      semantics: "delta",
+      counters: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
+      attribution: {
+        taskId: task,
+        assignmentId: `assignment-${nativeSession}`,
+        executionId: execution,
+        briefRevision: "r1",
+        evidence: `evidence-${nativeSession}-${index}`,
+      },
+      cost: {
+        kind: "billed",
+        amountMicros: 100,
+        currency: "USD",
+        model,
+        evidence: `cost-${nativeSession}-${index}`,
+      },
+      evidence: `event-${nativeSession}-${index}`,
+      coverage: "partial",
+    });
+  record(oldTask, "old-session", 0, "exec-old", "model-old");
+  for (let index = 0; index < 260; index++)
+    record(newTask, "new-session", index, "exec-new", "model-new");
+  const snapshot = journal.webSnapshot() as unknown as {
+    accountability: {
+      usageFacets: Record<string, string[]>;
+      usageSamples: { task: string | null; execution: string | null; model: string | null }[];
+      limits: { usageSamples: boolean };
+    };
+  };
+  expect(snapshot.accountability.usageSamples).toHaveLength(256);
+  expect(snapshot.accountability.limits.usageSamples).toBe(true);
+  expect(snapshot.accountability.usageSamples).toEqual(expect.arrayContaining([
+    expect.objectContaining({ task: oldTask, execution: "exec-old", model: "model-old" }),
+    expect.objectContaining({ task: newTask, execution: "exec-new", model: "model-new" }),
+  ]));
+  expect(snapshot.accountability.usageFacets).toEqual({
+    task: [oldTask, newTask].sort(),
+    execution: ["exec-new", "exec-old"],
+    provider: ["omp"],
+    model: ["model-new", "model-old"],
+  });
+});
+
+it("renders usage filter options from the full facet projection", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const html = runInNewContext(
+    `${script}\nsnapshot = input; renderUsage()`,
+    { ...browserSession, document, input: {
+      accountability: {
+        usageFacets: {
+          task: ["task-old"],
+          execution: ["exec-old"],
+          provider: ["omp"],
+          model: ["kz/room-peer"],
+        },
+        usageSamples: [],
+        tasks: {},
+      },
+      usage: {},
+    } },
+  ) as string;
+  expect(html).toContain('<option value="task-old"');
+  expect(html).toContain('<option value="exec-old"');
+  expect(html).toContain('<option value="omp"');
+  expect(html).toContain('<option value="kz/room-peer"');
+});
+
 it("replaces a crashed owner's address and closes after external address removal", async () => {
   writeFileSync(
     path.join(dir, "web.json"),

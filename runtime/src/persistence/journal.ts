@@ -13,7 +13,7 @@ import { ResourceRegistry } from "./resources.js";
 import { RoomRegistry } from "./rooms.js";
 import { WorkflowEngine, type TaskContract } from "./workflow.js";
 import { UsageLedger, type UsageSample } from "./usage.js";
-import { TimeHealthLedger } from "./time-health.js";
+import { TimeHealthLedger, type TimeFact } from "./time-health.js";
 import { QualityLedger } from "./quality.js";
 import { ExecutionProvenance } from "./execution-provenance.js";
 import { AuditLedger } from "./audit.js";
@@ -25,6 +25,17 @@ import type { NativeIdentity } from "../provider/omp-native.js";
 /** Newest tasks first; every per-task web projection must share this window. */
 const VISIBLE_TASKS =
   "SELECT id,brief_revision,rowid AS position FROM tasks ORDER BY rowid DESC LIMIT 256";
+const USAGE_SAMPLE_LIMIT = 256;
+const USAGE_FACET_LIMIT = 256;
+
+function canonicalInstant(value: string): string {
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) throw new Error("Invalid observed timestamp");
+  return new Date(ms).toISOString();
+}
+function laterInstant(left: string, right: string): string {
+  return Date.parse(left) >= Date.parse(right) ? left : right;
+}
 
 export interface Observation {
   readonly id: string;
@@ -131,6 +142,7 @@ export class Journal {
       this.recovery = new WorkflowRecovery(this.db, this.ownership);
       this.rooms = new RoomRegistry(this.db, this.ownership);
       this.workflow = new WorkflowEngine(this.db, this.policy);
+      this.backfillObservedTimeFacts();
     } catch (error) {
       this.db.close();
       throw error;
@@ -614,6 +626,134 @@ export class Journal {
     }
   }
 
+  private usageFacet(path: string): string[] {
+    return (
+      this.db
+        .prepare(
+          `SELECT DISTINCT json_extract(record,?) AS value
+           FROM usage_samples s
+           WHERE NOT EXISTS (SELECT 1 FROM usage_samples next WHERE next.supersedes=s.id)
+             AND json_extract(record,?) IS NOT NULL
+           ORDER BY value LIMIT ?`,
+        )
+        .all(path, path, USAGE_FACET_LIMIT) as { value: unknown }[]
+    ).map((row) => String(row.value));
+  }
+
+  private recordObservedTimeFact(fact: TimeFact): void {
+    const existing = this.db
+      .prepare("SELECT 1 FROM task_time_facts WHERE task_id=? AND dimension=? AND evidence=? LIMIT 1")
+      .get(fact.task, fact.dimension, fact.evidence);
+    if (existing) return;
+    this.timeHealth.recordTime(fact);
+  }
+
+  /**
+   * Re-derives closed interval facts from retained OMP observation events so existing
+   * journal evidence becomes projectable after an upgrade without inventing new facts.
+   */
+  private backfillObservedTimeFacts(): void {
+    const rows = this.db
+      .prepare(
+        `SELECT event_id,observed_at,payload FROM events
+         WHERE source_id='omp-observed-v1' ORDER BY journal_sequence`,
+      )
+      .all() as { event_id: string; observed_at: string; payload: string }[];
+    if (!rows.length) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      for (const row of rows) {
+        let payload: Record<string, unknown>;
+        try {
+          const parsed: unknown = JSON.parse(String(row.payload));
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+          payload = parsed as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+        const kind = payload.kind;
+        if (kind !== "observed_session" && kind !== "observed_tool") continue;
+        const taskId = payload.taskId;
+        const revision = payload.revision;
+        const sessionId = payload.sessionId;
+        const epoch = payload.epoch;
+        if (
+          typeof taskId !== "string" ||
+          typeof revision !== "string" ||
+          typeof sessionId !== "string" ||
+          typeof epoch !== "string" ||
+          !this.db.prepare("SELECT 1 FROM tasks WHERE id=?").get(taskId)
+        )
+          continue;
+        const evidence = String(row.event_id);
+        const observedAt = canonicalInstant(String(row.observed_at));
+        if (kind === "observed_session") {
+          this.recordObservedTimeFact({
+            task: taskId,
+            revision,
+            dimension: "elapsed",
+            startAt: observedAt,
+            source: "omp-observed-v1",
+            evidence,
+            observedAt,
+            coverage: "partial",
+          });
+          continue;
+        }
+        const startedAt = payload.startedAt;
+        const endedAt = payload.endedAt;
+        const outcome = payload.outcome;
+        if (
+          typeof startedAt !== "string" ||
+          typeof endedAt !== "string" ||
+          (outcome !== "success" && outcome !== "failure" && outcome !== "uncertain")
+        )
+          continue;
+        const start = canonicalInstant(startedAt);
+        const end = canonicalInstant(endedAt);
+        const factObservedAt = laterInstant(observedAt, end);
+        const key = createHash("sha256").update(sessionId).digest("hex");
+        const assignment = `observed-session:${key}`;
+        const run = typeof payload.run === "number" ? payload.run : undefined;
+        const execution = run !== undefined
+          ? `observed:${sessionId}:${epoch}:run:${run}`
+          : `observed:${sessionId}:${epoch}`;
+        const executionCoverage = outcome === "uncertain" ? "partial" : "observed";
+        this.recordObservedTimeFact({
+          task: taskId,
+          revision,
+          assignment,
+          execution,
+          dimension: "execution",
+          startAt: start,
+          endAt: end,
+          source: "omp-observed-v1",
+          evidence,
+          observedAt: factObservedAt,
+          coverage: executionCoverage,
+        });
+        if (executionCoverage === "observed")
+          this.recordObservedTimeFact({
+            task: taskId,
+            revision,
+            assignment,
+            execution,
+            dimension: "effort",
+            startAt: start,
+            endAt: end,
+            source: "omp-observed-v1",
+            evidence,
+            observedAt: factObservedAt,
+            coverage: "observed",
+          });
+      }
+      this.db.exec("COMMIT");
+    } catch (error) {
+      this.db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /**
    * Records partial execution evidence from an interactive OMP session attached to its
    * unverified intake task. Never creates coordinator, ownership, grant or acceptance.
@@ -700,6 +840,17 @@ export class Journal {
         );
         for (const pin of input.instructions ?? [])
           this.recordObservedInstructionSource(taskId, revision, key, input, pin.path, pin.scope ?? input.cwd, pin.hash);
+        const observedAt = canonicalInstant(input.observedAt);
+        this.recordObservedTimeFact({
+          task: taskId,
+          revision,
+          dimension: "elapsed",
+          startAt: observedAt,
+          source: "omp-observed-v1",
+          evidence: eventIdentity,
+          observedAt,
+          coverage: "partial",
+        });
         return;
       }
       if (input.kind === "tool") {
@@ -730,6 +881,37 @@ export class Journal {
               coverage: input.instruction.coverage,
             });
         }
+        const startAt = canonicalInstant(input.startedAt);
+        const endAt = canonicalInstant(input.endedAt);
+        const observedAt = laterInstant(canonicalInstant(input.observedAt), endAt);
+        const executionCoverage = input.outcome === "uncertain" ? "partial" : "observed";
+        this.recordObservedTimeFact({
+          task: taskId,
+          revision,
+          assignment,
+          execution,
+          dimension: "execution",
+          startAt,
+          endAt,
+          source: "omp-observed-v1",
+          evidence: eventIdentity,
+          observedAt,
+          coverage: executionCoverage,
+        });
+        if (executionCoverage === "observed")
+          this.recordObservedTimeFact({
+            task: taskId,
+            revision,
+            assignment,
+            execution,
+            dimension: "effort",
+            startAt,
+            endAt,
+            source: "omp-observed-v1",
+            evidence: eventIdentity,
+            observedAt,
+            coverage: "observed",
+          });
         return;
       }
       if (input.kind === "usage") {
@@ -994,14 +1176,30 @@ export class Journal {
             taskId: row.task_id,
             ...this.audit.project(row.case_id),
           })),
+        usageFacets: {
+          task: this.usageFacet("$.attribution.taskId"),
+          execution: this.usageFacet("$.attribution.executionId"),
+          provider: this.usageFacet("$.provider"),
+          model: this.usageFacet("$.cost.model"),
+        },
         usageSamples: (
           this.db
             .prepare(
-              `SELECT record FROM usage_samples s WHERE NOT EXISTS
-          (SELECT 1 FROM usage_samples next WHERE next.supersedes=s.id)
-          ORDER BY recorded_at DESC LIMIT 256`,
+              `WITH current AS (
+            SELECT id,record,recorded_at,
+              COALESCE(json_extract(record,'$.attribution.taskId'),'') || char(31) ||
+              COALESCE(json_extract(record,'$.attribution.executionId'),'') || char(31) ||
+              COALESCE(json_extract(record,'$.cost.model'),'') AS bucket
+            FROM usage_samples s WHERE NOT EXISTS
+              (SELECT 1 FROM usage_samples next WHERE next.supersedes=s.id)
+          ), ranked AS (
+            SELECT id,record,recorded_at,
+              ROW_NUMBER() OVER (PARTITION BY bucket ORDER BY recorded_at DESC,id DESC) AS turn
+            FROM current
+          )
+          SELECT record FROM ranked ORDER BY turn,recorded_at DESC,id DESC LIMIT ?`,
             )
-            .all() as { record: string }[]
+            .all(USAGE_SAMPLE_LIMIT) as { record: string }[]
         ).map(({ record }) => {
           const sample = JSON.parse(record) as {
             provider: string;
@@ -1049,7 +1247,7 @@ export class Journal {
                   "SELECT COUNT(*) AS n FROM usage_samples s WHERE NOT EXISTS (SELECT 1 FROM usage_samples next WHERE next.supersedes=s.id)",
                 )
                 .get() as { n: number }
-            ).n > 256,
+            ).n > USAGE_SAMPLE_LIMIT,
         },
       };
       return {

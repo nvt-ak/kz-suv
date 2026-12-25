@@ -198,7 +198,9 @@ const filters = {};
 const unique = (rows, key) => [...new Set(rows.map((r) => r[key]).filter(Boolean))].sort();
 function renderUsage() {
   const samples = snapshot.accountability?.usageSamples || [];
+  const facets = snapshot.accountability?.usageFacets || {};
   const keys = ["task", "execution", "provider", "model"];
+  const optionsFor = (key) => Array.isArray(facets[key]) ? facets[key] : unique(samples, key);
   const filtered = samples.filter((r) => keys.every((key) => !filters[`filter-${key}`] || r[key] === filters[`filter-${key}`]));
   const tasks = Object.entries(snapshot.accountability?.tasks || {}).filter(([id]) => !filters["filter-task"] || id === filters["filter-task"]);
   const usage = snapshot.usage;
@@ -214,7 +216,7 @@ function renderUsage() {
     },
     { billed: {}, estimate: {} },
   );
-  const controls = keys.map((key) => `<div class="usage-filter">${pick(`filter-${key}`, unique(samples, key))}</div>`).join("");
+  const controls = keys.map((key) => `<div class="usage-filter">${pick(`filter-${key}`, optionsFor(key))}</div>`).join("");
   const costItem = (kind, currency, micros) => `<div class="cost-item"><span class="label">${kind} · ${text(currency)}</span><strong>${text((micros / 1e6).toFixed(6))}</strong></div>`;
   const costItems = [
     ...Object.entries(totals?.billed || {}).map(([currency, micros]) => costItem("Billed", currency, micros)),
