@@ -9,6 +9,7 @@ import { readLock } from "../src/lifecycle/lock.js";
 import * as state from "../src/lifecycle/state.js";
 import * as logging from "../src/logging/logger.js";
 import { createLogger } from "../src/logging/logger.js";
+import { freePort } from "./port-fixture.js";
 
 vi.mock("../src/logging/logger.js", async (original) => {
   const actual = await original<typeof logging>();
@@ -85,6 +86,7 @@ describe("CLI logger cleanup ownership", () => {
       const listeners = events.map((event) => process.listenerCount(event));
       const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
       let successor: DaemonHandle | undefined;
+      const webPort = await freePort();
       process.argv = [
         process.execPath,
         "cli.js",
@@ -93,18 +95,23 @@ describe("CLI logger cleanup ownership", () => {
         ctx.paths.dataDir,
         "--heartbeat-ms",
         "100",
+        "--web-port",
+        String(webPort),
         "--no-enforce-node-version",
       ];
       process.exitCode = 0;
       try {
         // Static import would execute the CLI before argv and the storage/close gates are installed.
         await import("../src/cli.js");
-        await vi.waitFor(() =>
-          expect(state.readState(ctx.paths.state)).toMatchObject({
+        // The ready state is written before the heartbeat timer exists; only a beat proves it is installed.
+        await vi.waitFor(() => {
+          const current = state.readState(ctx.paths.state);
+          expect(current).toMatchObject({
             kind: "valid",
             state: { daemon: { phase: "ready" } },
-          }),
-        );
+          });
+          expect(current.kind === "valid" && current.state.heartbeat.seq).toBeGreaterThan(0);
+        });
         const originalLock = fs.readFileSync(ctx.paths.lock, "utf8");
         failHeartbeat = true;
         await vi.advanceTimersByTimeAsync(100);

@@ -948,6 +948,13 @@ it.each([
         expect(provenance().exposures).toEqual([]);
         const deliveredText = input.mock.calls[0]?.[0] as string;
         expect(deliveredText).toMatch(/^synthetic task\n\n\[kz-suv delivery [0-9a-f-]{36}\]$/);
+        // Usage before the run starts is shared, not the task's; a repeated message counts once.
+        usageMessage = { role: "assistant", responseId: "native-response-1", usage: { input: 4, output: 9, reasoningTokens: 3 }, content: [{ type: "text", text: "must not be sent" }] };
+        handlers.get("message_end")!();
+        await vi.waitFor(() => expect(f.journal.usage.rebuild().shared.samples).toBe(1));
+        handlers.get("message_end")!();
+        await nextTick();
+        expect(f.journal.usage.rebuild().total).toMatchObject({ samples: 1, counters: { input: 4, output: 9, reasoning: 3 } });
         // Real OMP order: agent_start, user message_start, assistant message_end, agent_end.
         handlers.get("agent_start")?.();
         observedMessage = { role: "user", attribution: "agent", content: [{ type: "text", text: deliveredText }] };

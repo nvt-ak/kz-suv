@@ -190,7 +190,9 @@ describe("fix-r3 configuration and sinks", () => {
       argv: ["--data-dir", ctx.paths.dataDir, "--log-file", file],
       env: {},
     });
-    const handle = startDaemon({ context: explicit });
+    const handle = startDaemon({
+      context: { ...explicit, config: { ...explicit.config, web: { port: 0 } } },
+    });
     handles.push(handle);
     await handle.ready;
     expect(readStatus(explicit).process).toBe("ready");

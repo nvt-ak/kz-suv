@@ -1,8 +1,6 @@
 import * as fs from "node:fs";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setTimeout as delay } from "node:timers/promises";
 import { loadContext } from "../src/config/load.js";
@@ -17,6 +15,7 @@ import { readLock, type LockRecord } from "../src/lifecycle/lock.js";
 import * as state from "../src/lifecycle/state.js";
 import { startProcess } from "../src/lifecycle/supervisor.js";
 import { readLogs } from "../src/commands/logs.js";
+import { freePort } from "./port-fixture.js";
 
 vi.mock("node:fs", async (original) => {
   const actual = await original<typeof fs>();
@@ -122,15 +121,7 @@ process.once('message', () => { fail = true; process.disconnect(); });
 syncBuiltinESMExports();
 `,
     );
-    const portProbe = createServer();
-    const listening = Promise.withResolvers<void>();
-    portProbe.once("error", listening.reject);
-    portProbe.listen(0, "127.0.0.1", listening.resolve);
-    await listening.promise;
-    const webPort = (portProbe.address() as AddressInfo).port;
-    const closed = Promise.withResolvers<void>();
-    portProbe.close((error) => error ? closed.reject(error) : closed.resolve());
-    await closed.promise;
+    const webPort = await freePort();
     const child = spawn(
       process.execPath,
       [
@@ -329,11 +320,12 @@ describe("fresh directory creation race", () => {
         return;
       }
       expect(() => ensurePrivateDir(target)).not.toThrow();
-      const nested = loadContext({
+      const loaded = loadContext({
         argv: ["--data-dir", target],
         env: {},
         home: ctx.paths.dataDir,
       });
+      const nested = { ...loaded, config: { ...loaded.config, web: { port: 0 } } };
       const winner = startDaemon({ context: nested });
       handles.push(winner);
       await winner.ready;

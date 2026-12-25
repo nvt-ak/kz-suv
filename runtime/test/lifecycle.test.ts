@@ -33,6 +33,7 @@ import {
 import { loadContext } from "../src/config/load.js";
 import { assertSecureDir } from "../src/config/dirs.js";
 import { Journal } from "../src/persistence/journal.js";
+import { freePort } from "./port-fixture.js";
 
 const roots: string[] = [];
 function tempRoot(): string {
@@ -71,6 +72,7 @@ async function runCli(
   dataDir: string,
 ): Promise<RunResult> {
   const child = spawn(process.execPath, [CLI, ...args, "--data-dir", dataDir], {
+    env: { ...process.env, KZ_SUV_WEB_PORT: String(await freePort()) },
     stdio: ["ignore", "pipe", "pipe"],
   });
   let stdout = "";
@@ -744,7 +746,10 @@ describe("CLI lifecycle", () => {
 
   it("records the retained ownership refusal before startup closes the log", async () => {
     const dataDir = tempRoot();
-    const journal = new Journal({ file: path.join(dataDir, "kz-suv.db"), busyTimeoutMs: 1000 });
+    const journal = new Journal({
+      file: path.join(dataDir, "kz-suv.db"),
+      busyTimeoutMs: 1000,
+    });
     journal.ownership.acquireDaemon("previous-daemon");
     journal.close();
 
@@ -754,97 +759,222 @@ describe("CLI lifecycle", () => {
     const restart = await runCli(["restart"], dataDir);
     expect(restart.code).toBe(6);
     expect(restart.stderr).toContain("prior daemon identity unknown");
-    expect(restart.stderr).not.toContain("0 uncertain command(s), 0 held writer(s), 0 unresolved provision(s)");
-    const retained = new DatabaseSync(path.join(dataDir, "kz-suv.db"), { readOnly: true });
-    try { expect(retained.prepare("SELECT generation,owner_identity FROM daemon_ownership").get()).toMatchObject({ generation: 1, owner_identity: "previous-daemon" }); }
-    finally { retained.close(); }
+    expect(restart.stderr).not.toContain(
+      "0 uncertain command(s), 0 held writer(s), 0 unresolved provision(s)",
+    );
+    const retained = new DatabaseSync(path.join(dataDir, "kz-suv.db"), {
+      readOnly: true,
+    });
+    try {
+      expect(
+        retained
+          .prepare("SELECT generation,owner_identity FROM daemon_ownership")
+          .get(),
+      ).toMatchObject({ generation: 1, owner_identity: "previous-daemon" });
+    } finally {
+      retained.close();
+    }
   });
 
   it("restart automatically reclaims a proven-dead clean owner, but start does not", async () => {
     const dataDir = tempRoot();
-    const journal = new Journal({ file: path.join(dataDir, "kz-suv.db"), busyTimeoutMs: 1000 });
-    journal.ownership.acquireDaemon("previous-daemon", undefined, { pid: 2147483647, startedAt: "known-start" });
+    const journal = new Journal({
+      file: path.join(dataDir, "kz-suv.db"),
+      busyTimeoutMs: 1000,
+    });
+    journal.ownership.acquireDaemon("previous-daemon", undefined, {
+      pid: 2147483647,
+      startedAt: "known-start",
+    });
     journal.close();
     expect((await runCli(["start"], dataDir)).code).toBe(6);
     const restarted = await runCli(["restart"], dataDir);
     expect(restarted.code, restarted.stderr).toBe(0);
-    const db = new DatabaseSync(path.join(dataDir, "kz-suv.db"), { readOnly: true });
+    const db = new DatabaseSync(path.join(dataDir, "kz-suv.db"), {
+      readOnly: true,
+    });
     try {
-      expect(db.prepare("SELECT generation,dispatch_enabled FROM daemon_ownership").get())
-        .toMatchObject({ generation: 2, dispatch_enabled: 0 });
-      expect(db.prepare("SELECT evidence FROM ownership_history WHERE kind='daemon' AND generation=2").get())
-        .toMatchObject({ evidence: expect.stringContaining("automatic clean restart") });
-    } finally { db.close(); }
+      expect(
+        db
+          .prepare("SELECT generation,dispatch_enabled FROM daemon_ownership")
+          .get(),
+      ).toMatchObject({ generation: 2, dispatch_enabled: 0 });
+      expect(
+        db
+          .prepare(
+            "SELECT evidence FROM ownership_history WHERE kind='daemon' AND generation=2",
+          )
+          .get(),
+      ).toMatchObject({
+        evidence: expect.stringContaining("automatic clean restart"),
+      });
+    } finally {
+      db.close();
+    }
     expect((await runCli(["stop"], dataDir)).code).toBe(0);
   });
 
   it("restart names an execution_observed command left by a dead owner", async () => {
     const dataDir = tempRoot();
-    const journal = new Journal({ file: path.join(dataDir, "kz-suv.db"), busyTimeoutMs: 1000 });
-    journal.ownership.acquireDaemon("previous-daemon", undefined, { pid: 2147483647, startedAt: "known-start" });
+    const journal = new Journal({
+      file: path.join(dataDir, "kz-suv.db"),
+      busyTimeoutMs: 1000,
+    });
+    journal.ownership.acquireDaemon("previous-daemon", undefined, {
+      pid: 2147483647,
+      startedAt: "known-start",
+    });
     journal.close();
     const db = new DatabaseSync(path.join(dataDir, "kz-suv.db"));
     try {
       db.exec("PRAGMA foreign_keys=OFF");
-      db.prepare("INSERT INTO command_records(command_id,contract,delivery,execution,updated_at) VALUES(?,?,?,?,?)")
-        .run("command:observed", "{}", "acknowledged", "execution_observed", new Date().toISOString());
-    } finally { db.close(); }
+      db.prepare(
+        "INSERT INTO command_records(command_id,contract,delivery,execution,updated_at) VALUES(?,?,?,?,?)",
+      ).run(
+        "command:observed",
+        "{}",
+        "acknowledged",
+        "execution_observed",
+        new Date().toISOString(),
+      );
+    } finally {
+      db.close();
+    }
     const restart = await runCli(["restart"], dataDir);
     expect(restart.code).toBe(6);
-    expect(restart.stderr).toContain("1 uncertain command(s) [command:observed (execution_observed)]");
+    expect(restart.stderr).toContain(
+      "1 uncertain command(s) [command:observed (execution_observed)]",
+    );
     expect(restart.stderr).not.toContain("prior daemon identity unknown");
-    const retained = new DatabaseSync(path.join(dataDir, "kz-suv.db"), { readOnly: true });
-    try { expect(retained.prepare("SELECT generation,owner_identity FROM daemon_ownership").get())
-      .toMatchObject({ generation: 1, owner_identity: "previous-daemon" }); }
-    finally { retained.close(); }
+    const retained = new DatabaseSync(path.join(dataDir, "kz-suv.db"), {
+      readOnly: true,
+    });
+    try {
+      expect(
+        retained
+          .prepare("SELECT generation,owner_identity FROM daemon_ownership")
+          .get(),
+      ).toMatchObject({ generation: 1, owner_identity: "previous-daemon" });
+    } finally {
+      retained.close();
+    }
   });
 
   it("restart refuses automatic takeover when a writer remains held", async () => {
     const dataDir = tempRoot();
-    const journal = new Journal({ file: path.join(dataDir, "kz-suv.db"), busyTimeoutMs: 1000 });
-    journal.ownership.acquireDaemon("previous-daemon", undefined, { pid: 2147483647, startedAt: "known-start" });
+    const journal = new Journal({
+      file: path.join(dataDir, "kz-suv.db"),
+      busyTimeoutMs: 1000,
+    });
+    journal.ownership.acquireDaemon("previous-daemon", undefined, {
+      pid: 2147483647,
+      startedAt: "known-start",
+    });
     journal.close();
     const db = new DatabaseSync(path.join(dataDir, "kz-suv.db"));
     try {
       db.exec("PRAGMA foreign_keys=OFF");
-      db.prepare("INSERT INTO resource_ownership(id,resource_key,room_id,mode,state,fence_token,owner_identity) VALUES(?,?,?,?,?,?,?)")
-        .run("held-writer", "resource", "room", "write", "held", 1, "previous-daemon");
-    } finally { db.close(); }
+      db.prepare(
+        "INSERT INTO resource_ownership(id,resource_key,room_id,mode,state,fence_token,owner_identity) VALUES(?,?,?,?,?,?,?)",
+      ).run(
+        "held-writer",
+        "resource",
+        "room",
+        "write",
+        "held",
+        1,
+        "previous-daemon",
+      );
+    } finally {
+      db.close();
+    }
     const restarted = await runCli(["restart"], dataDir);
     expect(restarted.code).toBe(6);
     expect(restarted.stderr).toContain("1 held writer(s)");
     expect(restarted.stderr).not.toContain("prior daemon identity unknown");
-    const retained = new DatabaseSync(path.join(dataDir, "kz-suv.db"), { readOnly: true });
-    try { expect(retained.prepare("SELECT generation,owner_identity FROM daemon_ownership").get())
-      .toMatchObject({ generation: 1, owner_identity: "previous-daemon" }); }
-    finally { retained.close(); }
+    const retained = new DatabaseSync(path.join(dataDir, "kz-suv.db"), {
+      readOnly: true,
+    });
+    try {
+      expect(
+        retained
+          .prepare("SELECT generation,owner_identity FROM daemon_ownership")
+          .get(),
+      ).toMatchObject({ generation: 1, owner_identity: "previous-daemon" });
+    } finally {
+      retained.close();
+    }
   });
 
   it("requires an authenticated, generation-bound recovery manifest and never accepts it on start", async () => {
     const dataDir = tempRoot();
-    const journal = new Journal({ file: path.join(dataDir, "kz-suv.db"), busyTimeoutMs: 1000 });
+    const journal = new Journal({
+      file: path.join(dataDir, "kz-suv.db"),
+      busyTimeoutMs: 1000,
+    });
     journal.ownership.acquireDaemon("previous-daemon");
     journal.close();
     const credential = { principal: "operator", token: "a".repeat(64) };
-    writeFileSync(path.join(dataDir, "runtime", "policy.operator.json"), JSON.stringify(credential), { mode: 0o600 });
+    writeFileSync(
+      path.join(dataDir, "runtime", "policy.operator.json"),
+      JSON.stringify(credential),
+      { mode: 0o600 },
+    );
     const manifest = path.join(dataDir, "recovery.json");
     const save = (generation: number, token = credential.token) =>
-      writeFileSync(manifest, JSON.stringify({ generation, principal: credential.principal, token,
-        evidence: "Verified prior daemon terminated; no bound pane or pending command", commands: [], resources: [], provisions: [] }), { mode: 0o600 });
+      writeFileSync(
+        manifest,
+        JSON.stringify({
+          generation,
+          principal: credential.principal,
+          token,
+          evidence:
+            "Verified prior daemon terminated; no bound pane or pending command",
+          commands: [],
+          resources: [],
+          provisions: [],
+        }),
+        { mode: 0o600 },
+      );
     save(1, "b".repeat(64));
-    expect((await runCli(["recover", "--recovery-file", manifest], dataDir)).code).not.toBe(0);
-    expect((await runCli(["start", "--recovery-file", manifest], dataDir)).code).toBe(2);
+    expect(
+      (await runCli(["recover", "--recovery-file", manifest], dataDir)).code,
+    ).not.toBe(0);
+    expect(
+      (await runCli(["start", "--recovery-file", manifest], dataDir)).code,
+    ).toBe(2);
     save(2);
-    expect((await runCli(["recover", "--recovery-file", manifest], dataDir)).code).not.toBe(0);
+    expect(
+      (await runCli(["recover", "--recovery-file", manifest], dataDir)).code,
+    ).not.toBe(0);
     save(1);
-    const recovered = await runCli(["recover", "--recovery-file", manifest], dataDir);
+    const recovered = await runCli(
+      ["recover", "--recovery-file", manifest],
+      dataDir,
+    );
     expect(recovered.code, recovered.stderr).toBe(0);
     expect(recovered.stdout).toContain("daemon ready");
-    const db = new DatabaseSync(path.join(dataDir, "kz-suv.db"), { readOnly: true });
+    const db = new DatabaseSync(path.join(dataDir, "kz-suv.db"), {
+      readOnly: true,
+    });
     try {
-      expect(db.prepare("SELECT generation,dispatch_enabled FROM daemon_ownership").get()).toMatchObject({ generation: 2, dispatch_enabled: 0 });
-      expect(String(db.prepare("SELECT evidence FROM ownership_history WHERE generation=2").get()?.evidence)).toContain("operator:operator");
-    } finally { db.close(); }
+      expect(
+        db
+          .prepare("SELECT generation,dispatch_enabled FROM daemon_ownership")
+          .get(),
+      ).toMatchObject({ generation: 2, dispatch_enabled: 0 });
+      expect(
+        String(
+          db
+            .prepare(
+              "SELECT evidence FROM ownership_history WHERE generation=2",
+            )
+            .get()?.evidence,
+        ),
+      ).toContain("operator:operator");
+    } finally {
+      db.close();
+    }
     expect((await runCli(["stop"], dataDir)).code).toBe(0);
   });
 
@@ -857,13 +987,33 @@ describe("CLI lifecycle", () => {
     const db = new DatabaseSync(path.join(dataDir, "kz-suv.db"));
     try {
       db.exec("PRAGMA foreign_keys=OFF");
-      db.prepare("INSERT INTO command_records(command_id,contract,delivery,execution,updated_at) VALUES(?,?,?,?,?)")
-        .run("command:observed", "{}", "acknowledged", "execution_observed", new Date().toISOString());
-      db.prepare("INSERT INTO resource_ownership(id,resource_key,room_id,mode,state,fence_token,owner_identity) VALUES(?,?,?,?,?,?,?)")
-        .run("writer", "resource", "room", "write", "held", 1, "former-worker");
-      db.prepare("INSERT INTO state_snapshots(aggregate_id,version,state,event_id) VALUES(?,?,?,?)")
-        .run("omp-provision:observed", 1, JSON.stringify({ status: "submitted", paneId: "worker", terminalId: "t-worker" }), "event");
-    } finally { db.close(); }
+      db.prepare(
+        "INSERT INTO command_records(command_id,contract,delivery,execution,updated_at) VALUES(?,?,?,?,?)",
+      ).run(
+        "command:observed",
+        "{}",
+        "acknowledged",
+        "execution_observed",
+        new Date().toISOString(),
+      );
+      db.prepare(
+        "INSERT INTO resource_ownership(id,resource_key,room_id,mode,state,fence_token,owner_identity) VALUES(?,?,?,?,?,?,?)",
+      ).run("writer", "resource", "room", "write", "held", 1, "former-worker");
+      db.prepare(
+        "INSERT INTO state_snapshots(aggregate_id,version,state,event_id) VALUES(?,?,?,?)",
+      ).run(
+        "omp-provision:observed",
+        1,
+        JSON.stringify({
+          status: "submitted",
+          paneId: "worker",
+          terminalId: "t-worker",
+        }),
+        "event",
+      );
+    } finally {
+      db.close();
+    }
     const restart = await runCli(["restart"], dataDir);
     expect(restart.code, restart.stderr).toBe(0);
     const after = await runCli(["status", "--json"], dataDir);
@@ -921,7 +1071,9 @@ describe("CLI lifecycle", () => {
     const after = await runCli(["status"], dataDir);
     expect(after.code).toBe(4);
     expect(after.stdout).toContain("not_started");
-    expect(after.stdout).toContain("dispatch:  unavailable (daemon is not ready)");
+    expect(after.stdout).toContain(
+      "dispatch:  unavailable (daemon is not ready)",
+    );
 
     const stopAgain = await runCli(["stop"], dataDir);
     expect(stopAgain.code).toBe(4);
