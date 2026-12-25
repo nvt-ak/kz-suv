@@ -82,6 +82,9 @@ function tokenBreakdown(counters) {
   const summary = entries.map(([key, value]) => `${text(key)} ${num(value)}`).join(", ");
   return `<div class="token-volume"><span class="label">Token volume breakdown (${num(volume)} observed)</span><svg class="token-bar" viewBox="0 0 1000 12" preserveAspectRatio="none" role="img" aria-label="Token volume proportions: ${summary}">${segments}</svg><p class="note">Observed counters only; unknown values are excluded. Totals are not exact invoices.</p></div>`;
 }
+const tone = (state) => ["healthy", "reconciled"].includes(state)
+  ? "healthy" : ["unknown", "unavailable", undefined, null].includes(state)
+    ? "unknown" : "partial";
 function renderOverview() {
   const tasks = available("tasks"), rooms = available("rooms");
   const blocked = tasks.filter((task) => task.state === "blocked");
@@ -93,9 +96,6 @@ function renderOverview() {
   const usage = snapshot.usage;
   const total = usage?.total;
   const hasUsage = Boolean(total?.samples);
-  const tone = (state) => ["healthy", "reconciled"].includes(state)
-    ? "healthy" : ["unknown", "unavailable", undefined, null].includes(state)
-      ? "unknown" : "partial";
   const pill = (state) => `<span class="pill ${tone(state)}">${text(state)}</span>`;
   const heading = (title, status = "") => `<header class="panel-heading"><h2>${escape(title)}</h2>${status}</header>`;
   const metric = (label, value, hint, target) => {
@@ -107,6 +107,13 @@ function renderOverview() {
     ["Herdr", observations.length ? observations.every((source) => source.state === "healthy") ? "healthy" : observations[0].state : "unavailable"],
     ["Topology", coverage.topology], ["Usage", coverage.usage], ["Audit", coverage.qualityAudit],
   ];
+  const signalTones = signals.map(([, state]) => tone(state));
+  const healthySignals = signalTones.filter((state) => state === "healthy").length;
+  const evidenceTone = signalTones.every((state) => state === signalTones[0]) ? signalTones[0] : "partial";
+  const [attentionTone, attentionLabel] = blocked.length ? ["partial", "Needs attention"]
+    : pending.length ? ["partial", "Approvals pending"]
+      : coverage.attentionTruncated ? ["partial", "Incomplete projection"]
+        : tasks.length ? ["healthy", "No blockers"] : ["unknown", "No tasks recorded"];
   const observationPanel = observations.length ? observations.map((source) => {
     const observation = source.observation;
     return `<article class="card observation">${heading("Herdr · read-only observation", pill(source.state))}
@@ -131,14 +138,14 @@ function renderOverview() {
     : `<div class="inset-empty">No collected quality or audit findings. Absence of records is not a pass result.</div>`}</article>`;
   return `<div class="overview-grid">
     <section class="triage" aria-label="Task summary and attention">
-      <div class="kpi-grid">${metric("Tracked tasks", num(tasks.length), "Visible, capped projection", "tasks")}${metric("Registered rooms", num(rooms.length), "Not a pane layout", "topology")}${metric("Blocked tasks", num(blocked.length), "Only recorded state")}</div>
-      <article class="card attention">${heading("Attention queue", `<span class="signal ${blocked.length ? "partial" : "healthy"}">${blocked.length ? "Needs attention" : "No blockers"}</span>`)}
+      <div class="kpi-grid">${metric("Tracked tasks", num(tasks.length), coverage.attentionTruncated === false ? "All recorded tasks" : "List may be incomplete", "tasks")}${metric("Registered rooms", num(rooms.length), "Not a pane layout", "topology")}${metric("Blocked tasks", num(blocked.length), "Only recorded state")}</div>
+      <article class="card attention">${heading("Attention queue", `<span class="signal ${attentionTone}">${attentionLabel}</span>`)}
         ${blocked.length ? blocked.map((task) => row(task.id, task.state, `Brief ${task.brief_revision || "unknown"}`)).join("") : `<div class="inset-empty">No blocked task recorded in the visible projection.</div>`}
         ${row("Pending policy approvals", pending.length, "Not an authorization to approve or dispatch")}</article>
     </section>
-    <article class="card evidence">${heading("Evidence health", `<span class="signal partial">Evidence-dependent</span>`)}
+    <article class="card evidence">${heading("Evidence health", `<span class="signal ${evidenceTone}">${healthySignals}/${signals.length} healthy</span>`)}
       <div class="signal-matrix"><div class="signal-summary"><span class="label">Signal availability</span><span class="note">Not proof of absence</span></div><div class="signal-grid">${signals.map(([label, state]) => `<div class="signal-item ${tone(state)}"><div class="signal-bar" role="img" aria-label="${label}: ${text(state)}"></div><span>${label}</span></div>`).join("")}</div></div>
-      ${row("Freshness", coverage.freshness)}${row("Topology", coverage.topology)}${row("Journal", coverage.events)}${row("Observation gaps", detail("gaps").length)}${coverage.truncated ? row("Projection", "truncated") : ""}</article>
+      ${row("Freshness", coverage.freshness)}${row("Topology", coverage.topology)}${row("Journal cursor", snapshot.cursor)}${row("Observation gaps", detail("gaps").length)}${coverage.truncated ? row("Projection", "truncated") : ""}</article>
     ${observationPanel}<section class="insights" aria-label="Usage and quality">${usagePanel}${qualityPanel}</section>
   </div>`;
 }
@@ -663,8 +670,12 @@ function render() {
   $("cursor").textContent = `Journal cursor ${snapshot.cursor}`;
   $("freshness").textContent =
     `Freshness ${snapshot.coverage?.freshness || "unknown"}`;
+  const accounting = snapshot.coverage?.usage || "unknown";
+  const audit = snapshot.coverage?.qualityAudit || "unknown";
+  $("evidence-state").textContent = `Usage ${accounting} · Audit ${audit}`;
+  $("evidence-state").className = tone(accounting) === tone(audit) ? tone(audit) : "partial";
   $("coverage").textContent =
-    `Recorded topology ${snapshot.coverage?.topology || "unknown"} · Herdr ${available("observations").map((source) => source.state).join(", ") || "unavailable"} · accounting ${snapshot.coverage?.usage || "unknown"} · quality/audit ${snapshot.coverage?.qualityAudit || "unknown"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
+    `Topology ${snapshot.coverage?.topology || "unknown"} · Herdr ${available("observations").map((source) => source.state).join(", ") || "unavailable"}${snapshot.coverage?.truncated ? " · projection truncated" : ""}`;
   const html = {
     overview: renderOverview,
     tasks: renderTasks,
@@ -713,7 +724,7 @@ async function refresh() {
     }
     if (!response.ok) throw Error("Snapshot unavailable");
     snapshot = await response.json();
-    $("connection").textContent = "Connected · freshness unknown";
+    $("connection").textContent = `Connected · freshness ${snapshot.coverage?.freshness || "unknown"}`;
     const health = view === "usage" ? document.querySelector(".usage-time-scroll") : null;
     const scrollTop = health?.scrollTop;
     const focused = health && document.activeElement === health;

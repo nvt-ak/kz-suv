@@ -18,7 +18,7 @@ import { QualityLedger } from "./quality.js";
 import { ExecutionProvenance } from "./execution-provenance.js";
 import { AuditLedger } from "./audit.js";
 import { WorkflowRecovery } from "./recovery.js";
-import { TransportRecovery } from "../observation/recovery.js";
+import { observationCoverage, TransportRecovery } from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
 import type { NativeIdentity } from "../provider/omp-native.js";
 
@@ -1250,13 +1250,14 @@ export class Journal {
             ).n > USAGE_SAMPLE_LIMIT,
         },
       };
+      const observations = [...this.transports].map((transport) => transport.snapshot());
       return {
         version: 1,
         cursor,
         tasks: redactValue(tasks),
         rooms: redactValue(rooms),
         topology: redactValue(topology),
-        observations: redactValue([...this.transports].map((transport) => transport.snapshot())),
+        observations: redactValue(observations),
         decisions: redactValue(decisions),
         usage,
         accountability: redactValue(accountability),
@@ -1274,8 +1275,7 @@ export class Journal {
           links,
         }),
         coverage: {
-          events: "journal",
-          topology: "partial",
+          ...observationCoverage(observations, Date.now()),
           usage: usage.total.samples ? "partial" : "unavailable",
           qualityAudit:
             accountability.audits.length ||
@@ -1309,7 +1309,7 @@ export class Journal {
             })
               ? "partial"
               : "unknown",
-          freshness: "unknown",
+          attentionTruncated: tasks.length === 256 || decisions.length === 256,
           truncated:
             [
               tasks,

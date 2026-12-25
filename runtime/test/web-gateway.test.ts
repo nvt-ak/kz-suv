@@ -170,7 +170,7 @@ it("restores the dashboard after reload without submitting credentials", async (
   let poll: (() => Promise<void>) | undefined;
   const fetch = vi.fn(async (url: string, _options?: RequestInit) => url === "/v1/session"
     ? { ok: true, status: 200, json: async () => ({ csrf: "restored" }) }
-    : { ok: true, status: 200, json: async () => ({}) });
+    : { ok: true, status: 200, json: async () => ({ coverage: { usage: "partial", qualityAudit: "unknown" } }) });
   const context = {
     document: { getElementById, querySelectorAll: () => [] }, fetch,
     clearInterval() {}, setInterval(callback: () => Promise<void>) { poll = callback; return 1; },
@@ -180,6 +180,7 @@ it("restores the dashboard after reload without submitting credentials", async (
   expect(getElementById("login").hidden).toBe(true);
   expect(getElementById("workspace").hidden).toBe(false);
   expect(getElementById("connection").textContent).toBe("Connected · freshness unknown");
+  expect(getElementById("evidence-state").textContent).toBe("Usage partial · Audit unknown");
   fetch.mockRejectedValueOnce(new Error("daemon restarting"));
   await poll!();
   expect(getElementById("workspace").hidden).toBe(false);
@@ -627,6 +628,38 @@ it("keeps usage filter facets and representative samples within the bounded proj
     provider: ["omp"],
     model: ["model-new", "model-old"],
   });
+});
+
+it("derives Overview badges from recorded state", () => {
+  const script = readFileSync(new URL("../src/web/dashboard.js", import.meta.url), "utf8");
+  const document = { getElementById: () => ({ addEventListener() {} }), querySelectorAll: () => [] };
+  const render = (input: object) => runInNewContext(
+    `${script}\nsnapshot = input; renderOverview()`,
+    { ...browserSession, document, input: { cursor: 42, details: {}, ...input } },
+  ) as string;
+  const tasks = [{ id: "t1", state: "ready" }];
+  const pending = { expires_at: "2999-01-01T00:00:00.000Z" };
+  expect(render({ tasks, coverage: { attentionTruncated: false } })).toContain("All recorded tasks");
+  expect(render({ tasks, coverage: { attentionTruncated: true } })).toContain("List may be incomplete");
+  const clear = render({ tasks });
+  expect(clear).toContain('<span class="signal healthy">No blockers</span>');
+  expect(clear).toContain('<span class="signal unknown">0/4 healthy</span>');
+  expect(clear).toMatch(/Journal cursor<\/strong><\/div><span>42</);
+  expect(render({ tasks: [{ id: "t1", state: "blocked" }] })).toContain("Needs attention");
+  for (const [input, label] of [
+    [{ tasks, decisions: [pending] }, "Approvals pending"],
+    [{ tasks, coverage: { attentionTruncated: true } }, "Incomplete projection"],
+    [{ tasks: [] }, "No tasks recorded"],
+  ] as const) {
+    const html = render(input);
+    expect(html).toContain(label);
+    expect(html).not.toContain("No blockers");
+  }
+  const observations = [{ state: "healthy" }];
+  expect(render({ tasks, observations, coverage: { topology: "healthy", usage: "partial", qualityAudit: "partial" } }))
+    .toContain('<span class="signal partial">2/4 healthy</span>');
+  expect(render({ tasks, observations, coverage: { topology: "healthy", usage: "healthy", qualityAudit: "healthy" } }))
+    .toContain('<span class="signal healthy">4/4 healthy</span>');
 });
 
 it("renders usage filter options from the full facet projection", () => {

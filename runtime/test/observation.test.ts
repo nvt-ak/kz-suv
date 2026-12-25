@@ -14,6 +14,7 @@ import {
   decodeTopology,
   HerdrObserver,
 } from "../src/observation/herdr.js";
+import { observationCoverage } from "../src/observation/recovery.js";
 import { observeProcess } from "../src/observation/process.js";
 import type { Notice, ReadConnection } from "../src/observation/core.js";
 
@@ -432,6 +433,31 @@ it("missed/remote reconnect and event updates resync terminals and refetch docum
     );
   }
   expect(calls.filter((c) => c === "doc.get")).toHaveLength(4);
+});
+it("heartbeats renew freshness without resyncing", async () => {
+  const o = await start();
+  const before = o.snapshot();
+  expect(before.lastObservedAt).not.toBeNull();
+  const later = new Date(Date.parse(before.lastObservedAt!) + 15_000);
+  vi.setSystemTime(later);
+  try {
+    eventSocket!.write(JSON.stringify({ jsonrpc: "2.0", method: "heartbeat", params: { seq } }) + "\n");
+    await eventually(() => o.snapshot().lastObservedAt === later.toISOString());
+    expect(o.snapshot().generation).toBe(before.generation);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("derives coverage from the least healthy observer and the 30 second threshold", async () => {
+  const observation = (await start()).snapshot();
+  const now = Date.parse("2026-01-01T00:01:00.000Z");
+  const at = (age: number, change = {}) => ({ observation: { ...observation, lastObservedAt: new Date(now - age).toISOString(), ...change } });
+  expect(observationCoverage([], now)).toEqual({ topology: "unavailable", freshness: "unknown" });
+  expect(observationCoverage([{ observation: null }], now)).toEqual({ topology: "unavailable", freshness: "unknown" });
+  expect(observationCoverage([at(30_000)], now)).toEqual({ topology: "healthy", freshness: "fresh" });
+  expect(observationCoverage([at(0), at(30_001, { topologyHealth: "stale" })], now)).toEqual({ topology: "stale", freshness: "stale" });
+  expect(observationCoverage([at(0, { reconciliation: "pending" })], now).topology).toBe("partial");
+  expect(observationCoverage([at(0, { lastObservedAt: null })], now).freshness).toBe("unknown");
 });
 it("events racing a document read invalidate that generation instead of claiming atomicity", async () => {
   duringDoc = () =>

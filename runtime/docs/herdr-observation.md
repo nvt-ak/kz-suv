@@ -2,6 +2,8 @@
 
 Read-only library entry points: `CoreReadConnection` (explicit absolute Unix socket), `HerdrObserver` (one explicitly bound machine), `observeProcess` (explicit local PID). No implicit socket discovery, `hc` invocation, Core startup, layout writes or control dispatch. The daemon does not auto-enable an endpoint: installed runtime capabilities/authority remain unvalidated. Callers must provide machine binding evidence and selected App schema.
 
+Dashboard topology health reports the least healthy observer, or `unavailable` without one. Freshness is the time since Core last sent a subscription snapshot or notice: `stale` after 30 seconds, `unknown` without a timestamp. It is not proof that the topology is reconciled.
+
 ## Protocol and schema
 
 Pinned contracts: Core `0a7e36a674b8c9eca175cfac48331ae3c1078768/schema/README.md` and OpenRPC; App `11ca88ff7f968cf7bb6503b9707893ebb7b53bef/src/{mirror,mirror_sync,layout}.rs`. Core hello generation 1 negotiates identity, version and methods. A separate plain-mode notification connection negotiates the same Core identity before unfiltered events subscription; document RPCs stay on the request connection. Plain subscriptions cannot be reused for RPC. Each resync replaces that subscription before `doc.get herdr-app`.

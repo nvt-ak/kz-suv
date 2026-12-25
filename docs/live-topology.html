@@ -1,0 +1,1169 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>kz-suv — Live Topology</title>
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <script id="tailwind-config">
+      /** @type {import('tailwindcss').Config} */
+      globalThis.tailwind = globalThis.tailwind || {};
+      globalThis.tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              primary: "#CCFF80",
+              "on-primary": "#213600",
+              "primary-container": "#A3E635",
+              "on-primary-container": "#416400",
+              secondary: "#AED278",
+              "on-secondary": "#213600",
+              "secondary-container": "#355102",
+              "on-secondary-container": "#A1C46B",
+              background: "#11150A",
+              "on-background": "#E0E4D2",
+              surface: "#11150A",
+              "surface-dim": "#0B1006",
+              "surface-bright": "#363B2E",
+              "surface-container-lowest": "#0B1006",
+              "surface-container-low": "#191D12",
+              "surface-container": "#1D2116",
+              "surface-container-high": "#272C1F",
+              "surface-container-highest": "#32362A",
+              "on-surface": "#E0E4D2",
+              "on-surface-variant": "#C2CAB0",
+              outline: "#8C947C",
+              "outline-variant": "#424936",
+              success: "#34D399",
+              "on-success": "#052E16",
+              "success-container": "#064E3B",
+              "on-success-container": "#A7F3D0",
+              warning: "#FBBF24",
+              "on-warning": "#451A03",
+              "warning-container": "#451A03",
+              "on-warning-container": "#FDE68A",
+              error: "#FFB4AB",
+              "on-error": "#690005",
+              "error-container": "#93000A",
+              "on-error-container": "#FFDAD6",
+            },
+            borderRadius: {
+              sm: "4px",
+              DEFAULT: "8px",
+              md: "12px",
+              lg: "16px",
+              full: "9999px",
+            },
+            spacing: {
+              "gutter-xs": "4px",
+              "gutter-sm": "8px",
+              "gutter-md": "12px",
+              "gutter-lg": "16px",
+              "gutter-xl": "24px",
+              section: "24px",
+              "page-margin": "24px",
+            },
+            fontFamily: {
+              display: ['"Space Grotesk"', "sans-serif"],
+              headline: ['"Space Grotesk"', "sans-serif"],
+              title: ['"Geist"', "sans-serif"],
+              body: ['"Geist"', "sans-serif"],
+              label: ['"Geist"', "sans-serif"],
+              metric: ['"Space Grotesk"', "sans-serif"],
+              mono: ['"Geist Mono"', "monospace"],
+            },
+            fontSize: {
+              "display-lg": [
+                "36px",
+                {
+                  lineHeight: "42px",
+                  letterSpacing: "-0.75px",
+                  fontWeight: "700",
+                },
+              ],
+              "display-lg-mobile": [
+                "28px",
+                {
+                  lineHeight: "34px",
+                  letterSpacing: "-0.5px",
+                  fontWeight: "700",
+                },
+              ],
+              "headline-lg": [
+                "24px",
+                {
+                  lineHeight: "30px",
+                  letterSpacing: "-0.25px",
+                  fontWeight: "700",
+                },
+              ],
+              "headline-md": [
+                "18px",
+                {
+                  lineHeight: "24px",
+                  letterSpacing: "-0.15px",
+                  fontWeight: "600",
+                },
+              ],
+              "title-md": [
+                "15px",
+                { lineHeight: "20px", letterSpacing: "0px", fontWeight: "600" },
+              ],
+              "body-md": [
+                "14px",
+                { lineHeight: "20px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+              "body-sm": [
+                "12px",
+                { lineHeight: "18px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+              "label-lg": [
+                "13px",
+                {
+                  lineHeight: "18px",
+                  letterSpacing: "0.1px",
+                  fontWeight: "500",
+                },
+              ],
+              "label-sm": [
+                "12px",
+                {
+                  lineHeight: "16px",
+                  letterSpacing: "0.5px",
+                  fontWeight: "500",
+                },
+              ],
+              "metric-lg": [
+                "32px",
+                {
+                  lineHeight: "36px",
+                  letterSpacing: "-0.5px",
+                  fontWeight: "700",
+                },
+              ],
+              "mono-md": [
+                "13px",
+                { lineHeight: "18px", letterSpacing: "0px", fontWeight: "500" },
+              ],
+              "mono-sm": [
+                "12px",
+                { lineHeight: "16px", letterSpacing: "0px", fontWeight: "400" },
+              ],
+            },
+            transitionDuration: {
+              "state-change": "120ms",
+              "panel-enter": "180ms",
+            },
+            transitionDelay: {
+              "state-change": "0ms",
+              "panel-enter": "0ms",
+            },
+            transitionTimingFunction: {
+              "state-change": "ease-out",
+              "panel-enter": "cubic-bezier(0.2, 0, 0, 1)",
+            },
+          },
+        },
+      };
+      if (typeof module !== "undefined")
+        module.exports = globalThis.tailwind.config;
+    </script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@600;700&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500&amp;display=swap"
+      rel="stylesheet"
+    />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=block"
+      rel="stylesheet"
+    />
+    <style>
+      .material-symbols-outlined,
+      .material-symbols-rounded,
+      .material-symbols-sharp,
+      .material-icons {
+        display: inline-block;
+        width: 1em;
+        height: 1em;
+        line-height: 1 !important;
+        box-sizing: content-box;
+        overflow: hidden;
+        white-space: nowrap;
+        direction: ltr;
+        vertical-align: middle;
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body
+    class="bg-surface text-on-surface font-body antialiased selection:bg-primary-container selection:text-on-primary"
+  >
+    <div
+      class="min-h-[1024px] flex flex-col justify-between max-w-7xl mx-auto px-page-margin py-gutter-lg gap-gutter-lg"
+      data-stitch-vh="min-h-[1024px]===min-h-screen"
+    >
+      <!-- Top Command Header & Navigation Shell (matches Overview, Task Detail, Usage & Quality) -->
+      <header class="flex flex-col gap-gutter-lg">
+        <!-- Row 1: Brand + Connection Status + Primary Disconnect Action -->
+        <div class="flex flex-wrap items-center justify-between gap-gutter-md">
+          <div class="flex items-center gap-gutter-md">
+            <div
+              class="w-9 h-9 rounded bg-primary-container text-on-primary flex items-center justify-center font-headline text-title-md tracking-tight"
+              aria-hidden="true"
+            >
+              <span data-design-text-token="title-md">KZ</span>
+            </div>
+            <div class="flex flex-col">
+              <div class="flex items-center gap-gutter-sm">
+                <span
+                  class="font-headline text-title-md text-on-surface"
+                  data-design-text-token="title-md"
+                  >kz-suv</span
+                >
+                <span class="text-outline-variant" aria-hidden="true">/</span>
+                <span
+                  class="font-mono text-label-sm uppercase text-on-surface-variant"
+                  data-design-text-token="label-sm"
+                  >LOCAL OPERATIONS / M8</span
+                >
+              </div>
+              <span
+                class="font-mono text-mono-sm text-outline"
+                data-design-text-token="mono-sm"
+                >READ-ONLY OPERATIONS CONSOLE</span
+              >
+            </div>
+          </div>
+
+          <div class="flex items-center gap-gutter-md">
+            <!-- COMPONENT: badge-warning -->
+            <span
+              data-component-id="badge-warning"
+              data-component-type="badge"
+              data-component-variant="warning"
+              role="status"
+              class="inline-flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-mono text-label-sm"
+            >
+              <span
+                data-component-id="badge-dot"
+                data-component-type="badge"
+                data-component-variant="dot"
+                aria-hidden="true"
+                class="inline-block w-2 h-2 rounded-full bg-primary-container"
+              ></span>
+              <span data-design-text-token="label-sm"
+                >Connected · freshness unknown</span
+              >
+            </span>
+
+            <!-- COMPONENT: button-with-icon -->
+            <button
+              data-component-id="button-with-icon"
+              data-component-type="button"
+              data-component-variant="with-icon"
+              type="button"
+              class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-sm rounded bg-surface-container border border-outline-variant text-on-surface font-label text-label-lg hover:bg-surface-container-high focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary transition-colors duration-state-change ease-state-change"
+            >
+              <span
+                class="material-symbols-outlined text-title-md text-on-surface-variant"
+                aria-hidden="true"
+                >power_settings_new</span
+              >
+              <span data-design-text-token="label-lg">Disconnect</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Row 2: Page Title + Observed State Epistemic Principle + Telemetry Pills -->
+        <div
+          class="flex flex-col lg:flex-row lg:items-end justify-between gap-gutter-md pb-gutter-sm"
+        >
+          <div class="flex flex-col gap-gutter-xs">
+            <h1
+              class="font-display text-display-lg text-on-surface text-balance"
+              data-design-text-token="display-lg"
+            >
+              Mission control<span class="text-primary-container">.</span>
+            </h1>
+            <p
+              class="font-body text-body-md text-on-surface-variant text-pretty"
+              data-design-text-token="body-md"
+            >
+              Observed state, not assumed authority. Missing evidence stays
+              visible.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-gutter-sm">
+            <!-- COMPONENT: badge-status -->
+            <span
+              data-component-id="badge-status"
+              data-component-type="badge"
+              data-component-variant="status"
+              role="status"
+              class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-on-surface font-mono text-label-sm tabular-nums"
+            >
+              <span
+                class="material-symbols-outlined text-body-sm text-primary-container"
+                aria-hidden="true"
+                >history</span
+              >
+              <span data-design-text-token="label-sm"
+                >Journal cursor 27887</span
+              >
+            </span>
+
+            <span
+              data-component-id="badge-warning-freshness"
+              data-component-type="badge"
+              data-component-variant="warning"
+              role="status"
+              class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-mono text-label-sm"
+            >
+              <span
+                class="w-1.5 h-1.5 rounded-full bg-warning"
+                aria-hidden="true"
+              ></span>
+              <span data-design-text-token="label-sm">Freshness unknown</span>
+            </span>
+
+            <span
+              data-component-id="badge-status-audit"
+              data-component-type="badge"
+              data-component-variant="status"
+              role="status"
+              class="inline-flex items-center gap-gutter-xs px-gutter-md py-gutter-xs rounded-full bg-surface-container border border-outline-variant text-on-surface-variant font-mono text-label-sm"
+            >
+              <span data-design-text-token="label-sm"
+                >Usage &amp; audit evidence-dependent</span
+              >
+            </span>
+          </div>
+        </div>
+
+        <!-- Row 3: Primary Navigation Tabs (Live topology active) -->
+        <nav aria-label="Mission control read models">
+          <!-- COMPONENT: tabs-horizontal -->
+          <div
+            data-component-id="tabs-horizontal"
+            data-component-type="tabs"
+            data-component-variant="horizontal"
+            class="w-full"
+          >
+            <div
+              role="tablist"
+              aria-label="Mission control views"
+              class="flex items-center gap-gutter-xl border-b border-outline-variant overflow-x-auto"
+            >
+              <button
+                role="tab"
+                id="tab-overview"
+                aria-selected="false"
+                aria-controls="panel-topology"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg">Overview</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-task-detail"
+                aria-selected="false"
+                aria-controls="panel-topology"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg">Task detail</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-usage"
+                aria-selected="false"
+                aria-controls="panel-topology"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg"
+                  >Usage &amp; performance</span
+                >
+              </button>
+              <button
+                role="tab"
+                id="tab-quality"
+                aria-selected="false"
+                aria-controls="panel-topology"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg"
+                  >Quality &amp; audit</span
+                >
+              </button>
+              <button
+                role="tab"
+                id="tab-topology"
+                aria-selected="true"
+                aria-controls="panel-topology"
+                tabindex="0"
+                class="pb-gutter-md border-b-2 border-primary-container text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg">Live topology</span>
+              </button>
+              <button
+                role="tab"
+                id="tab-decisions"
+                aria-selected="false"
+                aria-controls="panel-topology"
+                tabindex="-1"
+                class="pb-gutter-md border-b-2 border-transparent text-on-surface-variant hover:text-on-surface font-label text-label-lg whitespace-nowrap transition-colors duration-state-change ease-state-change"
+              >
+                <span data-design-text-token="label-lg"
+                  >Decisions &amp; approvals</span
+                >
+              </button>
+            </div>
+          </div>
+        </nav>
+      </header>
+
+      <!-- Main Live Topology Workspace -->
+      <main
+        id="panel-topology"
+        role="tabpanel"
+        aria-labelledby="tab-topology"
+        class="flex-1 flex flex-col gap-gutter-lg"
+      >
+        <!-- Row 1 (12 cols): Host Inventory Summary (7 cols) + Mappings & Gaps (5 cols) -->
+        <div
+          class="grid grid-cols-1 lg:grid-cols-12 gap-gutter-lg items-stretch"
+        >
+          <!-- Left (7 cols): Herdr Observed Inventory · tais-macbook-pro -->
+          <section class="lg:col-span-7 flex flex-col">
+            <article
+              data-component-id="card-elevated-host"
+              data-component-type="card"
+              data-component-variant="elevated"
+              class="h-full bg-surface-container-low border border-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-md"
+            >
+              <header
+                class="flex flex-wrap items-center justify-between gap-gutter-sm"
+              >
+                <div class="flex items-center gap-gutter-sm">
+                  <span
+                    class="material-symbols-outlined text-title-md text-primary-container"
+                    aria-hidden="true"
+                    >dns</span
+                  >
+                  <h2
+                    class="font-title text-title-md text-on-surface"
+                    data-design-text-token="title-md"
+                  >
+                    Herdr observed inventory · tais-macbook-pro
+                  </h2>
+                </div>
+                <div class="flex flex-wrap items-center gap-gutter-xs">
+                  <span
+                    class="px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-mono text-label-sm"
+                    data-design-text-token="label-sm"
+                    >healthy</span
+                  >
+                  <span
+                    class="px-gutter-sm py-gutter-xs rounded-full bg-success-container text-on-success-container font-mono text-label-sm"
+                    data-design-text-token="label-sm"
+                    >reconciled</span
+                  >
+                  <span
+                    class="px-gutter-sm py-gutter-xs rounded-full bg-warning-container text-on-warning-container font-mono text-label-sm"
+                    data-design-text-token="label-sm"
+                    >partial source</span
+                  >
+                </div>
+              </header>
+
+              <!-- 3-Column Topology Counts + Core Metadata -->
+              <div class="grid grid-cols-3 gap-gutter-md">
+                <div
+                  class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-label-sm uppercase text-on-surface-variant"
+                    data-design-text-token="label-sm"
+                    >WORKSPACES</span
+                  >
+                  <span
+                    class="font-metric text-metric-lg text-on-surface tabular-nums"
+                    data-design-text-token="metric-lg"
+                    >8</span
+                  >
+                </div>
+                <div
+                  class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-label-sm uppercase text-on-surface-variant"
+                    data-design-text-token="label-sm"
+                    >TABS</span
+                  >
+                  <span
+                    class="font-metric text-metric-lg text-on-surface tabular-nums"
+                    data-design-text-token="metric-lg"
+                    >17</span
+                  >
+                </div>
+                <div
+                  class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-label-sm uppercase text-on-surface-variant"
+                    data-design-text-token="label-sm"
+                    >OBSERVED PANES</span
+                  >
+                  <span
+                    class="font-metric text-metric-lg text-primary-container tabular-nums"
+                    data-design-text-token="metric-lg"
+                    >20</span
+                  >
+                </div>
+              </div>
+
+              <div
+                class="flex flex-wrap items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface-variant tabular-nums"
+                  data-design-text-token="mono-sm"
+                >
+                  Core 6f60dce0…7c38 · doc v2551 · seq 1486075
+                </span>
+                <span
+                  class="font-body text-body-sm text-outline"
+                  data-design-text-token="body-sm"
+                >
+                  These panes are not workflow mappings or provider executions.
+                </span>
+              </div>
+            </article>
+          </section>
+
+          <!-- Right (5 cols): Workflow Mappings, Orphans & Observation Gaps -->
+          <section class="lg:col-span-5 flex flex-col">
+            <article
+              data-component-id="card-elevated-mappings"
+              data-component-type="card"
+              data-component-variant="elevated"
+              class="h-full bg-surface-container-low border border-outline-variant rounded-md p-gutter-lg flex flex-col justify-between gap-gutter-sm"
+            >
+              <header class="flex items-center justify-between gap-gutter-sm">
+                <div class="flex items-center gap-gutter-sm">
+                  <span
+                    class="material-symbols-outlined text-title-md text-warning"
+                    aria-hidden="true"
+                    >account_tree</span
+                  >
+                  <h2
+                    class="font-title text-title-md text-on-surface"
+                    data-design-text-token="title-md"
+                  >
+                    Mappings &amp; coverage
+                  </h2>
+                </div>
+                <span
+                  class="font-mono text-label-sm text-outline"
+                  data-design-text-token="label-sm"
+                  >Separate projection</span
+                >
+              </header>
+
+              <div class="divide-y divide-outline-variant">
+                <div
+                  class="py-gutter-sm flex items-start justify-between gap-gutter-md"
+                >
+                  <div class="flex flex-col">
+                    <span
+                      class="font-body text-body-md text-on-surface"
+                      data-design-text-token="body-md"
+                      >Recorded workflow mappings</span
+                    >
+                    <span
+                      class="font-body text-body-sm text-outline"
+                      data-design-text-token="body-sm"
+                      >Coverage is not proof of absence; no live connectivity
+                      guarantee.</span
+                    >
+                  </div>
+                  <span
+                    class="font-mono text-mono-md text-on-surface tabular-nums shrink-0"
+                    data-design-text-token="mono-md"
+                    >0</span
+                  >
+                </div>
+
+                <div
+                  class="py-gutter-sm flex items-start justify-between gap-gutter-md"
+                >
+                  <div class="flex flex-col">
+                    <span
+                      class="font-body text-body-md text-on-surface"
+                      data-design-text-token="body-md"
+                      >Orphan / unrepresented mappings</span
+                    >
+                    <span
+                      class="font-body text-body-sm text-outline"
+                      data-design-text-token="body-sm"
+                      >No orphan in visible projection; completeness
+                      unknown.</span
+                    >
+                  </div>
+                  <span
+                    class="font-mono text-mono-md text-on-surface tabular-nums shrink-0"
+                    data-design-text-token="mono-md"
+                    >0</span
+                  >
+                </div>
+
+                <div
+                  class="pt-gutter-sm flex items-start justify-between gap-gutter-md"
+                >
+                  <div class="flex flex-col">
+                    <span
+                      class="font-body text-body-md text-on-surface"
+                      data-design-text-token="body-md"
+                      >Observation gaps</span
+                    >
+                    <span
+                      class="font-body text-body-sm text-outline"
+                      data-design-text-token="body-sm"
+                      >No gap recorded; freshness remains unknown.</span
+                    >
+                  </div>
+                  <span
+                    class="font-mono text-mono-md text-success tabular-nums shrink-0"
+                    data-design-text-token="mono-md"
+                    >0</span
+                  >
+                </div>
+              </div>
+            </article>
+          </section>
+        </div>
+
+        <!-- Row 2 (12 cols): Observed Core / App Inventory — Hierarchical Workspace -> Tab -> Terminal Grid -->
+        <section
+          class="bg-surface-container-low border border-outline-variant rounded-md p-gutter-lg flex flex-col gap-gutter-md"
+        >
+          <header
+            class="flex flex-wrap items-center justify-between gap-gutter-md"
+          >
+            <div class="flex items-center gap-gutter-sm">
+              <span
+                class="material-symbols-outlined text-title-md text-primary-container"
+                aria-hidden="true"
+                >grid_view</span
+              >
+              <h2
+                class="font-title text-title-md text-on-surface"
+                data-design-text-token="title-md"
+              >
+                Observed Core / App inventory
+              </h2>
+              <span
+                class="font-mono text-label-sm text-on-surface-variant"
+                data-design-text-token="label-sm"
+                >8 workspaces · 20 terminal panes</span
+              >
+            </div>
+
+            <div class="flex flex-wrap items-center gap-gutter-sm">
+              <div class="relative w-64">
+                <span
+                  class="material-symbols-outlined text-body-md text-outline absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                  >search</span
+                >
+                <input
+                  id="topology-search"
+                  type="search"
+                  placeholder="Filter workspace, tab, or t221..."
+                  aria-label="Filter workspace, tab, or terminal address"
+                  class="w-full bg-surface-container border border-outline-variant rounded pl-9 pr-gutter-md py-gutter-xs font-mono text-mono-sm text-on-surface placeholder:text-outline focus:border-primary-container focus:ring-0"
+                />
+              </div>
+            </div>
+          </header>
+
+          <!-- 4-Column Workspace Topology Map (replaces 20-row repetitive hex dump) -->
+          <div
+            id="workspace-grid"
+            class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-gutter-md items-stretch"
+          >
+            <!-- Workspace 1: sp2d1eb28... (3 panes) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="sp2d1eb28dca8310b497991cbb9e1dddef"
+                  data-design-text-token="mono-sm"
+                  >sp2d1eb28…dddef</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-primary tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >3 panes</span
+                >
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <div
+                  class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-mono-sm text-outline truncate"
+                    data-design-text-token="mono-sm"
+                    >tab: tbacc2039…6f9e789</span
+                  >
+                  <div class="flex items-center justify-between gap-gutter-xs">
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t1zh</span
+                    >
+                    <span
+                      class="font-mono text-mono-sm text-on-surface-variant truncate"
+                      data-design-text-token="mono-sm"
+                      >p4023174…c8af64</span
+                    >
+                  </div>
+                </div>
+                <div
+                  class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-mono-sm text-outline truncate"
+                    data-design-text-token="mono-sm"
+                    >tab: tbdfcfa14…ad63bb</span
+                  >
+                  <div class="flex flex-wrap gap-gutter-xs">
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      title="p2eafc141182815c7213bdb8f6d813e25"
+                      data-design-text-token="mono-sm"
+                      >t221</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      title="p95978a72c9c6e4ab1412c62d2857866b"
+                      data-design-text-token="mono-sm"
+                      >t228</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Workspace 2: spa78a62a... (5 panes) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="spa78a62a298ea07f82da31a7d71a56e0e"
+                  data-design-text-token="mono-sm"
+                  >spa78a62a…56e0e</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-primary tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >5 panes</span
+                >
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <div
+                  class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-mono-sm text-outline truncate"
+                    data-design-text-token="mono-sm"
+                    >tab: tbddf868b…67977fd</span
+                  >
+                  <div class="flex flex-wrap gap-gutter-xs">
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t220</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t224</span
+                    >
+                  </div>
+                </div>
+                <div
+                  class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-mono-sm text-outline truncate"
+                    data-design-text-token="mono-sm"
+                    >3 other tabs</span
+                  >
+                  <div class="flex flex-wrap gap-gutter-xs">
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t20p</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t222</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t21y</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Workspace 3: sp6827b93... (4 panes) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="sp6827b93469d56ba2b61152badc116f23"
+                  data-design-text-token="mono-sm"
+                  >sp6827b93…16f23</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-primary tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >4 panes</span
+                >
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <div
+                  class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-mono-sm text-outline truncate"
+                    data-design-text-token="mono-sm"
+                    >4 tabs (tbe659…, tba1e2…, tb41d3…, tbd7fd…)</span
+                  >
+                  <div class="flex flex-wrap gap-gutter-xs">
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t1x6</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t1x9</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t1y0</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t1y1</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Workspace 4: sp066bd29... (3 panes) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="sp066bd2989826d36f0f1de90bb7ec04a5"
+                  data-design-text-token="mono-sm"
+                  >sp066bd29…c04a5</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-primary tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >3 panes</span
+                >
+              </div>
+              <div class="flex flex-col gap-gutter-xs">
+                <div
+                  class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+                >
+                  <span
+                    class="font-mono text-mono-sm text-outline truncate"
+                    data-design-text-token="mono-sm"
+                    >3 tabs (tb3d72…, tbafba…, tb3a1a…)</span
+                  >
+                  <div class="flex flex-wrap gap-gutter-xs">
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t21s</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t21w</span
+                    >
+                    <span
+                      class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                      data-design-text-token="mono-sm"
+                      >t21t</span
+                    >
+                  </div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Workspace 5: spbef83ee... (2 panes) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="spbef83ee5a7a509bc6e75f9f6d76cdbd8"
+                  data-design-text-token="mono-sm"
+                  >spbef83ee…cdbd8</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-primary tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >2 panes</span
+                >
+              </div>
+              <div
+                class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex flex-col gap-gutter-xs"
+              >
+                <span
+                  class="font-mono text-mono-sm text-outline truncate"
+                  data-design-text-token="mono-sm"
+                  >2 tabs (tbd8af…, tba3e3…)</span
+                >
+                <div class="flex flex-wrap gap-gutter-xs">
+                  <span
+                    class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                    data-design-text-token="mono-sm"
+                    >t200</span
+                  >
+                  <span
+                    class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                    data-design-text-token="mono-sm"
+                    >t20k</span
+                  >
+                </div>
+              </div>
+            </article>
+
+            <!-- Workspace 6: sp5039592... (1 pane) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="sp5039592fe54ca37f42b12eef1862b415"
+                  data-design-text-token="mono-sm"
+                  >sp5039592…2b415</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-on-surface-variant tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >1 pane</span
+                >
+              </div>
+              <div
+                class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-xs"
+              >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                  data-design-text-token="mono-sm"
+                  >t1wy</span
+                >
+                <span
+                  class="font-mono text-mono-sm text-on-surface-variant truncate"
+                  data-design-text-token="mono-sm"
+                  >ped953a6…866c60</span
+                >
+              </div>
+            </article>
+
+            <!-- Workspace 7: sp6626808... (1 pane) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="sp6626808488ef13ddf69fa6d59388ff56"
+                  data-design-text-token="mono-sm"
+                  >sp6626808…8ff56</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-on-surface-variant tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >1 pane</span
+                >
+              </div>
+              <div
+                class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-xs"
+              >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                  data-design-text-token="mono-sm"
+                  >t210</span
+                >
+                <span
+                  class="font-mono text-mono-sm text-on-surface-variant truncate"
+                  data-design-text-token="mono-sm"
+                  >peb550ed…09f016</span
+                >
+              </div>
+            </article>
+
+            <!-- Workspace 8: sp5c9da10... (1 pane) -->
+            <article
+              data-ws-card
+              class="rounded bg-surface-container border border-outline-variant p-gutter-md flex flex-col gap-gutter-sm"
+            >
+              <div
+                class="flex items-center justify-between gap-gutter-xs pb-gutter-xs border-b border-outline-variant"
+              >
+                <span
+                  class="font-mono text-mono-sm text-on-surface truncate"
+                  title="sp5c9da10ac6bfa155ba8db165a989957"
+                  data-design-text-token="mono-sm"
+                  >sp5c9da10…89957</span
+                >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded-full bg-surface-container-high font-mono text-label-sm text-on-surface-variant tabular-nums shrink-0"
+                  data-design-text-token="label-sm"
+                  >1 pane</span
+                >
+              </div>
+              <div
+                class="rounded bg-surface-dim border border-outline-variant p-gutter-sm flex items-center justify-between gap-gutter-xs"
+              >
+                <span
+                  class="px-gutter-sm py-gutter-xs rounded bg-success-container text-on-success-container font-mono text-mono-sm"
+                  data-design-text-token="mono-sm"
+                  >t211</span
+                >
+                <span
+                  class="font-mono text-mono-sm text-on-surface-variant truncate"
+                  data-design-text-token="mono-sm"
+                  >p87d154d…f4d8b8</span
+                >
+              </div>
+            </article>
+          </div>
+        </section>
+      </main>
+
+      <!-- Footer Read-Only Guarantee (matches Overview, Task Detail, Usage & Quality) -->
+      <footer
+        class="pt-gutter-md border-t border-outline-variant flex flex-wrap items-center justify-between gap-gutter-md"
+      >
+        <p
+          class="font-mono text-mono-sm text-outline"
+          data-design-text-token="mono-sm"
+        >
+          READ-ONLY · No room layout changes or command dispatch · Snapshot
+          refresh every 10s
+        </p>
+        <div class="flex items-center gap-gutter-sm">
+          <span
+            class="w-2 h-2 rounded-full bg-primary-container"
+            aria-hidden="true"
+          ></span>
+          <span
+            class="font-mono text-mono-sm text-on-surface-variant"
+            data-design-text-token="mono-sm"
+            >Snapshot polling · 10s</span
+          >
+        </div>
+      </footer>
+    </div>
+
+    <script>
+      (function () {
+        const searchInput = document.getElementById("topology-search");
+        const cards = document.querySelectorAll("[data-ws-card]");
+
+        searchInput.addEventListener("input", () => {
+          const q = (searchInput.value || "").toLowerCase().trim();
+          cards.forEach((card) => {
+            const text = card.textContent.toLowerCase();
+            const title = (
+              card.querySelector("[title]")?.getAttribute("title") || ""
+            ).toLowerCase();
+            card.hidden = !(!q || text.includes(q) || title.includes(q));
+          });
+        });
+
+        const tabs = document.querySelectorAll('[role="tab"]');
+        tabs.forEach((tab) => {
+          tab.addEventListener("click", () => {
+            tabs.forEach((t) => {
+              t.setAttribute("aria-selected", "false");
+              t.setAttribute("tabindex", "-1");
+              t.classList.remove("border-primary-container", "text-on-surface");
+              t.classList.add("border-transparent", "text-on-surface-variant");
+            });
+            tab.setAttribute("aria-selected", "true");
+            tab.setAttribute("tabindex", "0");
+            tab.classList.remove(
+              "border-transparent",
+              "text-on-surface-variant",
+            );
+            tab.classList.add("border-primary-container", "text-on-surface");
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>

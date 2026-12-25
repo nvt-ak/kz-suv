@@ -48,6 +48,8 @@ export interface MachineObservation {
   terminalSequence: number | null;
   documentGeneration: number | null;
   documentVersion: number | null;
+  /** Last subscription snapshot or notice received from Core. */
+  lastObservedAt: string | null;
   document: unknown;
   terminals: z.infer<typeof terminalSchema>[];
   panes: PaneObservation[];
@@ -173,6 +175,7 @@ export class HerdrObserver {
       terminalSequence: null,
       documentGeneration: null,
       documentVersion: null,
+      lastObservedAt: null,
       document: null,
       terminals: [],
       panes: [],
@@ -305,6 +308,7 @@ export class HerdrObserver {
       return;
     }
     if (!["event", "missed", "heartbeat"].includes(notice.method)) return;
+    this.state.lastObservedAt = this.now();
     if (notice.method === "heartbeat") {
       const heartbeat = z
         .object({ seq: z.number().int().nonnegative() })
@@ -452,6 +456,7 @@ export class HerdrObserver {
         await this.connection.request("events.subscribe", params),
       );
       if (revision !== this.revision || !this.connected) return;
+      this.state.lastObservedAt = this.now();
       if (
         new Set(snapshot.terminals.map((t) => t.address)).size !==
         snapshot.terminals.length

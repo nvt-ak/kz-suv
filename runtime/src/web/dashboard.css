@@ -227,10 +227,6 @@ code {
   white-space: nowrap;
 }
 
-.status-strip .evidence-dependent {
-  color: var(--warning);
-}
-
 .healthy,
 .partial,
 .unknown {

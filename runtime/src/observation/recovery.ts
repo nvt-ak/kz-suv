@@ -42,6 +42,35 @@ export interface TransportRecoverySnapshot {
   previousEpoch: string | null;
 }
 
+const OBSERVATION_STALE_MS = 30_000;
+
+/** Reports the least healthy source; one healthy observer never hides another. */
+export function observationCoverage(
+  sources: readonly Pick<TransportRecoverySnapshot, "observation">[],
+  now: number,
+) {
+  if (!sources.length)
+    return { topology: "unavailable", freshness: "unknown" } as const;
+  const topology =
+    sources
+      .map(({ observation }) =>
+        !observation
+          ? "unavailable"
+          : observation.topologyHealth === "healthy" &&
+              observation.reconciliation !== "reconciled"
+            ? "partial"
+            : observation.topologyHealth,
+      )
+      .find((state) => state !== "healthy") ?? "healthy";
+  const times = sources.map(({ observation }) => observation?.lastObservedAt);
+  const freshness = times.some((time) => !time)
+    ? "unknown"
+    : times.some((time) => now - Date.parse(time!) > OBSERVATION_STALE_MS)
+      ? "stale"
+      : "fresh";
+  return { topology, freshness } as const;
+}
+
 /** One explicitly bound, read-only observer. Never starts a shell, reattaches output or contacts a provider. */
 export class TransportRecovery {
   private observer: HerdrObserver | undefined;
