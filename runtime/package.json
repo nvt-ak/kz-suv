@@ -11,7 +11,9 @@
     "kz-suv": "./dist/cli.js"
   },
   "omp": {
-    "extensions": ["./dist/provider/omp-intake-extension.js"]
+    "extensions": [
+      "./dist/provider/omp-intake-extension.js"
+    ]
   },
   "files": [
     "dist"
