@@ -454,6 +454,12 @@ const targetLabel = (target) =>
     : `${target.path}${target.location === "cwd" ? "" : ` (${target.location === "repo" ? "outside working directory" : "outside repository"})`}`;
 function auditSummary(audit) {
   if (!audit) return "";
+  const unlinked = audit.unlinked.calls || audit.unlinked.attempts
+    ? `<p class="muted">${num(audit.unlinked.calls)} calls lack a brief revision or execution and ${num(audit.unlinked.attempts)} attempts do not match their call's scope (${num(audit.unlinked.failedAttempts)} failed). Not assessed: unknown, not absent.</p>`
+    : "";
+  return audit.partitions.map((partition) => auditPartitionSummary(partition)).join("") + unlinked;
+}
+function auditPartitionSummary(audit) {
   const { verification, failures, changes, risks, loops, time } = audit;
   const complete = audit.total > 0 && audit.classified === audit.total;
   const count = (state) => failures.filter((f) => f.state === state).length;
@@ -462,7 +468,9 @@ function auditSummary(audit) {
   const riskCounts = {};
   for (const { risk } of risks) riskCounts[risk] = (riskCounts[risk] || 0) + 1;
   const none = complete ? "0 observed" : "unknown";
+  const scope = `Revision ${audit.briefRevision ?? "unknown"} · execution ${audit.execution ?? "unknown"}`;
   const facts = [
+    ["Partition", scope, "Explicit revision and execution scope", ""],
     [
       "Verification",
       verification.status.replace("_", " "),
@@ -471,10 +479,10 @@ function auditSummary(audit) {
     ],
     [
       "Failures",
-      num(failures.length),
+      failures.length || complete ? num(failures.length) : "unknown",
       failures.length
         ? `${count("recovered")} with a later pass · ${count("unresolved")} without · ${count("unknown")} unknown`
-        : "No failed calls observed",
+        : complete ? "No failed calls observed" : "Some calls lack audit metadata; failures unknown",
       count("unresolved") ? "warn" : "",
     ],
     [
@@ -515,22 +523,27 @@ function auditSummary(audit) {
     )
     .join("")}</dl><p class="muted">Audit metadata on ${num(audit.classified)} of ${num(audit.total)} calls. Signals for review, not a quality verdict.</p>`;
 }
-const callResult = (p, call, lastAttempt) =>
-  p.audit?.results?.[call.id] ||
-  { success: "pass", failure: "fail" }[lastAttempt?.outcome] ||
-  "unknown";
+const callResult = (p, call) => {
+  const partition = p.audit?.partitions.find((candidate) =>
+    candidate.briefRevision === call.brief_revision && candidate.execution === call.execution,
+  );
+  if (partition?.results && Object.hasOwn(partition.results, call.id)) return partition.results[call.id];
+  return "unknown";
+};
 function renderToolRuns(p, alertsOnly) {
   const attempts = new Map();
   for (const attempt of p.attempts || []) {
     if (!attempts.has(attempt.call)) attempts.set(attempt.call, []);
     attempts.get(attempt.call).push(attempt);
   }
-  const failures = new Map((p.audit?.failures || []).map((f) => [f.call, f]));
+  const failures = new Map((p.audit?.partitions || []).flatMap((partition) => partition.failures).map((f) => [f.call, f]));
   const items = (p.calls || [])
     .map((call) => {
-      const tries = (attempts.get(call.subject) || []).sort((a, b) => a.attempt - b.attempt);
+      const tries = (attempts.get(call.subject) || [])
+        .filter((attempt) => attempt.brief_revision === call.brief_revision && attempt.execution === call.execution)
+        .sort((a, b) => a.attempt - b.attempt);
       const last = tries.at(-1);
-      const result = callResult(p, call, last);
+      const result = callResult(p, call);
       const start = Date.parse(last?.startedAt || call.occurred_at || call.observed_at);
       return { call, tries, result, start, ms: Date.parse(last?.endedAt) - Date.parse(last?.startedAt), failure: failures.get(call.id) };
     })
@@ -552,6 +565,9 @@ function renderToolRuns(p, alertsOnly) {
   if (!runs.size)
     return empty(alertsOnly ? "No unresolved tool calls observed." : "No calls retained; source completeness unknown.");
   const renderCall = ({ call, tries, result, ms, failure }) => {
+    const scopedTries = tries.filter((attempt) =>
+      attempt.brief_revision === call.brief_revision && attempt.execution === call.execution,
+    );
     const audit = call.audit;
     const what = [
       audit?.checks?.join(" + "),
@@ -926,7 +942,7 @@ function renderQualityProvenance(taskId, provenance, index) {
       </div>
       <div class="quality-metrics" role="group" aria-label="Provenance summary">
         <div class="quality-metric-tile"><span>Observed</span><strong>${escape(qualityMark(summary.observedCalls) === "unknown" ? "unknown" : num(summary.observedCalls))}</strong></div>
-        <div class="quality-metric-tile"><span>First-try pass</span><strong>${summary.denominator ? `${num(summary.firstAttemptSuccess)}/${num(summary.denominator)}` : "unknown"}</strong></div>
+        <div class="quality-metric-tile"><span title="Tool transport outcome only; does not establish a passing check">First-try transport success</span><strong>${summary.denominator ? `${num(summary.firstAttemptSuccess)}/${num(summary.denominator)}` : "unknown"}</strong></div>
         <div class="quality-metric-tile"><span>Attempts</span><strong>${escape(qualityMark(summary.observedAttempts) === "unknown" ? "unknown" : num(summary.observedAttempts))}</strong></div>
       </div>
     </header>

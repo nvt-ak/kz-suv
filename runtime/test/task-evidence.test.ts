@@ -42,6 +42,9 @@ it("recovers explicit legacy ingestion executions, not session-only events or ta
   journal.observeOmpSession({ kind: "tool", sessionId: "PRIVATE session", epoch: "epoch", sequence: 2,
     observedAt: base.observedAt, toolCallId: "PRIVATE tool", toolName: "bash", outcome: "success", run: 1,
     startedAt: base.observedAt, endedAt: base.observedAt });
+  expect(() => journal.ompTaskEvidence(taskId, "reader")).toThrow("authority");
+  db.prepare("INSERT INTO room_members(id,room_id,actual_identity,role,attached_at) VALUES(?,?,?,'worker','2026-12-26')")
+    .run("member", `room:${taskId}`, "reader");
   const result = journal.ompTaskEvidence(taskId, "reader");
   expect(result.executions).toEqual([]);
   expect(result.dossier.executions).toMatchObject({ count: 1, continuationBound: 0, legacyExplicit: 1 });
@@ -94,6 +97,8 @@ it("counts only conclusive foreground shell passes with a known repository scope
   variants.forEach((a, index) => journal.observeOmpSession({ kind: "tool", sessionId: "check-session", epoch: "epoch",
     sequence: index + 1, observedAt: base.observedAt, toolCallId: `tool-${index}`, toolName: "bash",
     outcome: "success", run: 1, startedAt: base.observedAt, endedAt: base.observedAt, audit: a }));
+  db.prepare("INSERT INTO room_members(id,room_id,actual_identity,role,attached_at) VALUES(?,?,?,'worker','2026-12-26')")
+    .run("member", `room:${taskId}`, "reader");
   const dossier = journal.ompTaskEvidence(taskId, "reader").dossier;
   expect(dossier.sections.checks?.count).toBe(1);
   expect(dossier.sections.acceptance?.coverage).toBe("unknown");

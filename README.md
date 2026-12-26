@@ -2,6 +2,8 @@
 
 kz-suv là daemon cục bộ và dashboard cho workflow Chief of Staff trong Herdr. Repository còn chứa [architecture plan](docs/plans/brief-orchestration.md), [31 task records](tasks/README.md) và [acceptance/regression register](docs/discovery/kz31-acceptance-register.md). Hoàn thành task/documentation **không** đồng nghĩa toàn hệ thống đã được chấp nhận cho vận hành production: xem [candidate evidence](docs/discovery/kz31-evidence.md) trước khi dựa vào một capability.
 
+Agent và client: đọc [AGENTS.md](AGENTS.md) (entrypoint ngắn, nguồn duy nhất); `CLAUDE.md` chỉ nạp `AGENTS.md`. Setup MCP audit, preflight, guard cờ và quy trình task nằm trong [runtime/docs/agent-workflow.md](runtime/docs/agent-workflow.md).
+
 ## Chạy cục bộ
 
 Yêu cầu Node.js **24.15.0** và npm. Lệnh dưới đây dùng data directory mặc định `~/.local/share/kz-suv`; có thể chọn data directory riêng bằng `--data-dir <path>` trên **mọi** lệnh CLI hoặc đặt `KZ_SUV_DATA_DIR`. Không dùng data directory đang thuộc daemon khác.

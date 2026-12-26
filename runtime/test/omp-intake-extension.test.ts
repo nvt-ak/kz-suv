@@ -80,6 +80,8 @@ it("audits two OMP sessions across correction, lost receipt and candidate replac
       expect(row?.id).toBeDefined();
       return String(row!.id);
     });
+    journal.db.prepare("INSERT INTO room_members(id,room_id,actual_identity,role,attached_at) VALUES(?,?,?,'worker','2026-12-26')")
+      .run("audit-member", `room:${task}`, "operator");
     const route = `${base}/v1/tasks/${task}/omp-audit`;
     const get = async () => {
       const response = await fetch(route, { headers: { cookie } });
@@ -517,6 +519,26 @@ it("drops refused observations with one warning and continues recording later te
     ).toHaveLength(1);
   } finally {
     refused.mockRestore();
+    ext.shutdown();
+  }
+});
+
+it("blocks OMP continuation and notifies when telemetry is pending in queue", async () => {
+  const workspace = realpathSync(mkdtempSync(path.join(dir, "workspace-")));
+  const ext = startExtension({ cwd: workspace });
+  try {
+    ext.input("Initial intake prompt");
+    ext.emit("agent_start");
+    // Emit a tool start event to populate queue/active run before telemetry flush finishes
+    ext.emit("tool_execution_start", { toolCallId: "pending-call-1", toolName: "bash" });
+    
+    // Trigger kz-suv-continue while telemetry is pending/queued
+    await ext.resume({ taskId: "task-1", revision: "r1", evidence: "ev", prompt: "continue" });
+    
+    expect(
+      ext.notifications.some((msg) => msg.includes("Wait for pending OMP telemetry")),
+    ).toBe(true);
+  } finally {
     ext.shutdown();
   }
 });

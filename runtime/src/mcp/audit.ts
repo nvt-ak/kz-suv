@@ -29,6 +29,13 @@ export const auditFiltersSchema = z.strictObject({
 });
 export const auditArgumentSchemas = {
   get_task_evidence: z.strictObject({ task_id: id, revision: id.optional() }),
+  get_task_evidence_details: z.strictObject({
+    task_id: id,
+    revision: id.optional(),
+    limit: z.number().int().min(1).max(128).optional(),
+    cursor: z.string().min(1).max(128).optional(),
+    reference: z.string().min(1).max(128).optional(),
+  }),
   trace_incident: z.strictObject({ incident_id: id }),
   compare_cohorts: z.strictObject({
     filters: auditFiltersSchema,
@@ -49,6 +56,8 @@ export interface AuditBackend {
 }
 const descriptions: Record<AuditToolName, string> = {
   get_task_evidence: "Read evidence for a task and optional revision.",
+  get_task_evidence_details:
+    "Read bounded, structured task evidence pages or resolve an evidence reference.",
   trace_incident: "Read an incident's evidence trace.",
   compare_cohorts: "Compare evidence for two bounded cohorts.",
   review_instruction_impact:
@@ -173,12 +182,12 @@ export async function serveAuditMcp(
     }
     const call = z
       .strictObject({
-        name: z.enum([
-          "get_task_evidence",
-          "trace_incident",
-          "compare_cohorts",
-          "review_instruction_impact",
-        ]),
+        name: z.enum(
+          Object.keys(auditArgumentSchemas) as [
+            AuditToolName,
+            ...AuditToolName[],
+          ],
+        ),
         arguments: z.record(z.string(), z.unknown()),
       })
       .safeParse(params);
@@ -275,7 +284,8 @@ function postAudit(
   token: string,
   body: unknown,
 ): Promise<Record<string, unknown>> {
-  const { promise, resolve, reject } = Promise.withResolvers<Record<string, unknown>>();
+  const { promise, resolve, reject } =
+    Promise.withResolvers<Record<string, unknown>>();
   const data = JSON.stringify(body);
   const req = request(
     `${origin}/v1/audit-query`,
@@ -340,9 +350,15 @@ export function createHttpAuditBackend(runtimeDir: string): AuditBackend {
           path.join(runtimeDir, OPERATOR_CREDENTIAL_FILE),
         );
         if (!operator) throw new Error("Missing operator");
-        const result = await postAudit(origin, operator.token, { name, arguments: args });
+        const result = await postAudit(origin, operator.token, {
+          name,
+          arguments: args,
+        });
         // Never return the bearer, even if an endpoint accidentally reflects it.
-        const clean = JSON.stringify(redactValue(result)).replaceAll(operator.token, "[REDACTED]");
+        const clean = JSON.stringify(redactValue(result)).replaceAll(
+          operator.token,
+          "[REDACTED]",
+        );
         return JSON.parse(clean) as Record<string, unknown>;
       } catch {
         throw new Error("Audit query unavailable");

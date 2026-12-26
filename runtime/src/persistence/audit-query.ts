@@ -2,6 +2,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { QualityLedger } from "./quality.js";
 import { UsageLedger } from "./usage.js";
+import {
+  taskEvidenceDetails,
+  taskEvidenceSummary,
+} from "./task-evidence-details.js";
 
 const id = z.string().regex(/^[A-Za-z0-9._:-]{1,128}$/);
 const cohort = z.strictObject({ task_ids: z.array(id).min(1).max(100) });
@@ -9,6 +13,16 @@ const query = z.discriminatedUnion("name", [
   z.strictObject({
     name: z.literal("get_task_evidence"),
     arguments: z.strictObject({ task_id: id, revision: id.optional() }),
+  }),
+  z.strictObject({
+    name: z.literal("get_task_evidence_details"),
+    arguments: z.strictObject({
+      task_id: id,
+      revision: id.optional(),
+      limit: z.number().int().min(1).max(128).optional(),
+      cursor: z.string().min(1).max(128).optional(),
+      reference: z.string().min(1).max(128).optional(),
+    }),
   }),
   z.strictObject({
     name: z.literal("trace_incident"),
@@ -24,7 +38,14 @@ const query = z.discriminatedUnion("name", [
   }),
 ]);
 
-// Same task authority as the authenticated OMP audit route; no raw text or actor identities.
+// Current author or an active member of a room belonging to the task.
+export const taskEvidenceAccessSql = `SELECT t.brief_revision AS revision FROM tasks t JOIN task_contracts c
+    ON c.task_id=t.id AND c.revision=t.brief_revision WHERE t.id=? AND
+    (json_extract(c.contract,'$.author')=? OR EXISTS (
+      SELECT 1 FROM rooms r JOIN room_members m ON m.room_id=r.id
+      WHERE r.task_id=t.id AND m.actual_identity=? AND m.detached_at IS NULL
+    ))`;
+
 export function runAuditQuery(
   db: DatabaseSync,
   actor: string,
@@ -32,12 +53,9 @@ export function runAuditQuery(
   dossier: (task: string, revision?: string) => unknown,
 ): unknown {
   const parsed = query.parse(input);
-  const access =
-    db.prepare(`SELECT t.brief_revision AS revision FROM tasks t JOIN task_contracts c
-    ON c.task_id=t.id AND c.revision=t.brief_revision WHERE t.id=? AND
-    (json_extract(c.contract,'$.author')=? OR substr(json_extract(c.contract,'$.source'),1,10)='omp-input:')`);
+  const access = db.prepare(taskEvidenceAccessSql);
   const revisionOf = (task: string) =>
-    access.get(task, actor)?.revision as string | undefined;
+    access.get(task, actor, actor)?.revision as string | undefined;
   const requireAccess = (task: string) => {
     const revision = revisionOf(task);
     if (!revision) throw new Error("Task evidence unavailable");
@@ -50,8 +68,40 @@ export function runAuditQuery(
   switch (parsed.name) {
     case "get_task_evidence": {
       const args = parsed.arguments;
+      const revision = requireAccess(args.task_id);
+      const result = dossier(args.task_id, args.revision);
+      return {
+        ...(result as Record<string, unknown>),
+        summary: taskEvidenceSummary(
+          db,
+          args.task_id,
+          args.revision ?? revision,
+          args.revision !== undefined,
+        ),
+      };
+    }
+    case "get_task_evidence_details": {
+      const args = parsed.arguments;
+      const revision = args.revision ?? requireAccess(args.task_id);
       requireAccess(args.task_id);
-      return dossier(args.task_id, args.revision);
+      if (
+        !db
+          .prepare(
+            "SELECT 1 FROM task_contracts WHERE task_id=? AND revision=?",
+          )
+          .get(args.task_id, revision)
+      )
+        throw new Error("Task evidence unavailable");
+      return taskEvidenceDetails(
+        db,
+        actor,
+        args.task_id,
+        revision,
+        args.revision !== undefined,
+        args.limit ?? 128,
+        args.cursor,
+        args.reference,
+      );
     }
     case "trace_incident": {
       const incident = parsed.arguments.incident_id;

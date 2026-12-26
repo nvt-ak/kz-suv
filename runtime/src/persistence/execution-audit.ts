@@ -20,21 +20,26 @@ export type ToolAudit = {
   background?: boolean | undefined;
 };
 
-type Call = { id: string; subject: string; tool: string; execution: string | null; audit?: ToolAudit };
-type Attempt = { call: string; attempt: number; startedAt?: string; endedAt?: string; outcome: "success" | "failure" | "uncertain" };
+type Call = { id: string; subject: string; tool: string; briefRevision: string | null; execution: string | null; audit?: ToolAudit };
+export type Attempt = { call: string; attempt: number; startedAt?: string; endedAt?: string; outcome: "success" | "failure" | "uncertain";
+  briefRevision: string | null; execution: string | null };
 type Step = { call: Call; audit: ToolAudit | undefined; start: number; end: number; result: "pass" | "fail" | "unknown" };
 
 export type VerificationStatus = "verified" | "failing" | "stale" | "none" | "unknown" | "no_edits";
+export type Verification = { status: VerificationStatus; reason: string; lastEditAt: string | null; lastPassAt: string | null; checks: CheckKind[] };
 export type FailureState = "recovered" | "unresolved" | "unknown";
 
 const LOOP_THRESHOLD = 3;
 
+/** A failed outcome always fails; a pass needs an explicit zero exit from a conclusive foreground check. */
 function resultOf(audit: ToolAudit | undefined, outcome: Attempt["outcome"]): Step["result"] {
   if (outcome === "failure") return "fail";
   if (outcome === "uncertain" || audit?.background) return "unknown";
-  if (!audit?.checks) return "pass";
-  if (!audit.conclusive) return "unknown";
-  return audit.exitCode ? "fail" : "pass";
+  if (!audit?.checks?.length) return "pass";
+  if (audit.exitCode !== undefined && audit.exitCode !== 0)
+    // A non-conclusive exit code may belong to another command, e.g. `npm test | tail`.
+    return audit.conclusive === true ? "fail" : "unknown";
+  return audit.conclusive === true && audit.exitCode === 0 ? "pass" : "unknown";
 }
 
 /** Paths are relative to one working directory; hashed outside paths cannot prove containment. */
@@ -52,14 +57,14 @@ function verify(steps: Step[]) {
   // A rejected edit changes nothing; a failed shell command may still have written before failing.
   const edits = steps.filter((s) => s.audit?.effect === "write" && !(s.audit.action === "edit" && s.result === "fail"));
   const opaque = steps.filter((s) => s.audit?.effect === "unknown");
-  const checks = steps.filter((s) => s.audit?.checks);
+  const checks = steps.filter((s) => s.audit?.checks?.length);
   const lastEdit = edits.reduce<Step | undefined>((last, s) => (!last || s.end > last.end ? s : last), undefined);
   const files = edits.flatMap((s) => s.audit!.targets ?? []);
   const unlisted = edits.some((s) => !s.audit!.targets || s.audit!.targetsTruncated);
   const passes = checks.filter((s) => s.result === "pass");
   const lastPass = passes.findLast((s) => files.some((file) => covers(s.audit!.checkScope, file)));
   const base = {
-    lastEditAt: lastEdit ? new Date(lastEdit.end).toISOString() : null,
+    lastEditAt: lastEdit && Number.isFinite(lastEdit.end) ? new Date(lastEdit.end).toISOString() : null,
     lastPassAt: lastPass && Number.isFinite(lastPass.start) ? new Date(lastPass.start).toISOString() : null,
     checks: [] as CheckKind[],
   };
@@ -91,7 +96,7 @@ function verify(steps: Step[]) {
   if (after.some((s) => s.result !== "unknown"))
     return as("unknown", "A check ran after the last edit but is not known to cover the edited files");
   if (after.length) return as("unknown", "A check ran after the last edit but its result is not visible");
-  if (lastEdit.audit?.checks) return as("unknown", "The last edit and a check ran in the same command; their order is not visible");
+  if (lastEdit.audit?.checks?.length) return as("unknown", "The last edit and a check ran in the same command; their order is not visible");
   if (opaque.some((s) => s.end > lastEdit.end)) return as("unknown", "An unclassified call after the last edit may have been a check");
   if (lastPass) return as("stale", "Last passing check started before the last edit ended", lastPass.audit!.checks!);
   return passes.length
@@ -120,7 +125,7 @@ function trackFailures(steps: Step[]) {
       const later = keys.map((key) => successes.get(key)?.find((s) => s.start >= step.end));
       // A later pass of the same kind in an unknown directory may or may not be the follow-up.
       const ambiguous = steps.some(
-        (s) => s.result === "pass" && s.start >= step.end && s.audit?.checks && !s.audit.checkScope &&
+        (s) => s.result === "pass" && s.start >= step.end && s.audit?.checks?.length && !s.audit.checkScope &&
           s.audit.checks.some((kind) => step.audit?.checks?.includes(kind)),
       );
       const state: FailureState = !keys.length
@@ -168,8 +173,20 @@ function trackChanges(steps: Step[]) {
   return { files: [...files.values()], untracked };
 }
 
-/** Derives review signals from observed calls. These point a reviewer at evidence; they are not a verdict. */
-export function auditExecution(calls: Call[], attempts: Attempt[]) {
+/** Review signals for one (briefRevision, execution) partition. */
+export type ExecutionAssessment = {
+  classified: number;
+  total: number;
+  results: Record<string, Step["result"]>;
+  verification: Verification;
+  failures: { call: string; state: FailureState; laterSuccess: string | null }[];
+  changes: { files: { path: string; location: ToolTarget["location"]; read: "observed" | "not_observed" | "unknown" | "new_file" }[]; untracked: number };
+  risks: { call: string; risk: ToolRisk }[];
+  loops: { call: string; tool: string; count: number }[];
+  time: { tools: { tool: string; calls: number; ms: number }[]; slowest: { call: string; tool: string; ms: number } | null };
+};
+
+function assess(calls: Call[], attempts: Attempt[]): ExecutionAssessment {
   const latest = new Map<string, Attempt>();
   for (const attempt of attempts)
     if (attempt.attempt >= (latest.get(attempt.call)?.attempt ?? 0)) latest.set(attempt.call, attempt);
@@ -204,5 +221,42 @@ export function auditExecution(calls: Call[], attempts: Attempt[]) {
     risks: steps.flatMap(({ call, audit }) => (audit?.risks ?? []).map((risk) => ({ call: call.id, risk }))),
     loops: trackLoops(steps),
     time: { tools: [...tools.values()].sort((a, b) => b.ms - a.ms), slowest },
+  };
+}
+
+export type ExecutionAudit = {
+  /** One assessment per explicit (briefRevision, execution) pair, in first-seen call order. */
+  partitions: (ExecutionAssessment & { briefRevision: string; execution: string })[];
+  /** Calls missing a revision or execution; they are counted and referenced but never assessed. */
+  unlinked: { calls: number; attempts: number; failedAttempts: number; references: string[] };
+  totals: { calls: number; classified: number; partitioned: number; unlinked: number };
+};
+
+/** Derives review signals per explicit revision and execution. These point a reviewer at evidence; they are not a verdict. */
+export function auditExecution(calls: Call[], attempts: Attempt[]): ExecutionAudit {
+  const groups = new Map<string, { briefRevision: string; execution: string; calls: Call[] }>();
+  const unlinked: Call[] = [];
+  for (const call of calls) {
+    if (!call.briefRevision || !call.execution) {
+      unlinked.push(call);
+      continue;
+    }
+    const key = JSON.stringify([call.briefRevision, call.execution]);
+    const group = groups.get(key) ?? { briefRevision: call.briefRevision, execution: call.execution, calls: [] };
+    group.calls.push(call);
+    groups.set(key, group);
+  }
+  const linked = new Set<Attempt>();
+  const partitions = [...groups.values()].map((group) => {
+    const subjects = new Set(group.calls.map((call) => call.subject));
+    const scoped = attempts.filter((a) => a.briefRevision === group.briefRevision && a.execution === group.execution && subjects.has(a.call));
+    for (const attempt of scoped) linked.add(attempt);
+    return { briefRevision: group.briefRevision, execution: group.execution, ...assess(group.calls, scoped) };
+  });
+  const orphaned = attempts.filter((a) => !linked.has(a));
+  return {
+    partitions,
+    unlinked: { calls: unlinked.length, attempts: orphaned.length, failedAttempts: orphaned.filter((a) => a.outcome === "failure").length, references: unlinked.map((call) => call.id) },
+    totals: { calls: calls.length, classified: calls.filter((call) => call.audit).length, partitioned: calls.length - unlinked.length, unlinked: unlinked.length },
   };
 }

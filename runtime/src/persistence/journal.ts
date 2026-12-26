@@ -1,7 +1,7 @@
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { OmpContinuation } from "./omp-continuation.js";
 import { taskEvidenceDossier } from "./task-evidence.js";
-import { runAuditQuery } from "./audit-query.js";
+import { runAuditQuery, taskEvidenceAccessSql } from "./audit-query.js";
 import { checkoutCandidate } from "./workspaces.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -1557,7 +1557,7 @@ export class Journal {
 
   ompTaskEvidence(task: string, actor: string) {
     const contract = this.workflow.current(task);
-    if (contract.author !== actor && !contract.source.startsWith("omp-input:"))
+    if (!this.db.prepare(taskEvidenceAccessSql).get(task, actor, actor))
       throw new Error("Task evidence authority required");
     const executions = this.ompContinuation.project(task);
     return {

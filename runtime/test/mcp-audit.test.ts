@@ -23,13 +23,13 @@ async function exchange(messages: unknown[], backend: AuditBackend) {
 }
 
 describe("read-only MCP stdio", () => {
-  it.each(MCP_VERSIONS)("negotiates %s and lists exactly four strict read-only tools", async version => {
+  it.each(MCP_VERSIONS)("negotiates %s and lists strict read-only tools", async version => {
     const query = vi.fn();
     const result = await exchange([init(version), ready, { jsonrpc: "2.0", id: 2, method: "tools/list" }], { query });
     expect(result[0].result.protocolVersion).toBe(version);
     expect(result[0].result.capabilities).toEqual({ tools: { listChanged: false } });
     expect(result[1].result.tools.map((tool: { name: string }) => tool.name)).toEqual([
-      "get_task_evidence", "trace_incident", "compare_cohorts", "review_instruction_impact",
+      "get_task_evidence", "get_task_evidence_details", "trace_incident", "compare_cohorts", "review_instruction_impact",
     ]);
     for (const tool of result[1].result.tools) {
       expect(tool.annotations.readOnlyHint).toBe(true);
@@ -47,6 +47,7 @@ describe("read-only MCP stdio", () => {
     const query = vi.fn(async () => ({ coverage: "partial", count: 2 }));
     const requests = [
       call("get_task_evidence", { task_id: "t", revision: "r" }),
+      call("get_task_evidence_details", { task_id: "t", revision: "r", limit: 1, reference: "ref" }),
       call("trace_incident", { incident_id: "i" }),
       call("compare_cohorts", { filters: { task_ids: ["current"] }, baseline: { task_ids: ["previous"] } }),
       call("review_instruction_impact", { id: "instruction", version: "v1", filters: { task_ids: ["current"] } }),

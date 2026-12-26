@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { auditExecution, type ToolAudit } from "../src/persistence/execution-audit.js";
+import { auditExecution, type Attempt, type ToolAudit } from "../src/persistence/execution-audit.js";
 import { observedAudit } from "../src/ipc/protocol.js";
 import { classifyToolCall, completeToolAudit, type AuditScope } from "../src/provider/tool-audit.js";
 
@@ -19,15 +19,17 @@ const bash = (command: string) => classifyToolCall("bash", { command }, scope);
 type Spec = [tool: string, args: object, start: number, end: number, outcome?: "success" | "failure" | "uncertain", result?: unknown];
 const run = (...specs: Spec[]) => {
   const at = (second: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
-  return auditExecution(
+  const audit = auditExecution(
     specs.map(([tool, args, , , , result], index) => ({
-      id: `c${index}`, subject: `s${index}`, tool, execution: null,
-      audit: completeToolAudit(classifyToolCall(tool, args, scope), result),
+      id: `c${index}`, subject: `s${index}`, tool, briefRevision: "r1", execution: "e1",
+      audit: completeToolAudit(classifyToolCall(tool, args, scope), result ?? { content: [{ text: "[exit code 0]" }] }),
     })),
     specs.map(([, , start, end, outcome = "success"], index) => ({
-      call: `s${index}`, attempt: 1, startedAt: at(start), endedAt: at(end), outcome,
+      call: `s${index}`, attempt: 1, startedAt: at(start), endedAt: at(end), outcome, briefRevision: "r1", execution: "e1",
     })),
   );
+  expect(audit.partitions).toHaveLength(1);
+  return audit.partitions[0]!;
 };
 const edit = { input: "@@:open a.ts\n@@:find\nx\n@@:rep\ny" };
 const test = { command: "npm test" };
@@ -97,7 +99,7 @@ it("derives verification from check start and last edit end", () => {
   // A rejected edit changed nothing.
   expect(status(["edit", edit, 1, 2], ["bash", test, 3, 4], ["edit", edit, 5, 6, "failure"])).toBe("verified");
   expect(status(["read", { path: "a.ts" }, 1, 2])).toBe("no_edits");
-  expect(status()).toBe("unknown");
+  expect(auditExecution([], []).partitions).toEqual([]);
 });
 
 it.each<[string, ToolAudit["checkScope"]]>([
@@ -144,10 +146,83 @@ it("recovers a failed check only from a pass in the same directory", () => {
 
 it("treats calls recorded before audit metadata as unknown", () => {
   const audit = auditExecution(
-    [{ id: "c", subject: "s", tool: "edit", execution: null }],
-    [{ call: "s", attempt: 1, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:00:01Z", outcome: "failure" }],
+    [{ id: "c", subject: "s", tool: "edit", briefRevision: "r1", execution: "e1" }],
+    [{ call: "s", attempt: 1, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:00:01Z", outcome: "failure", briefRevision: "r1", execution: "e1" }],
   );
-  expect(audit).toMatchObject({ classified: 0, total: 1, verification: { status: "unknown" }, failures: [{ state: "unknown" }] });
+  expect(audit.partitions[0]).toMatchObject({ classified: 0, total: 1, verification: { status: "unknown" }, failures: [{ state: "unknown" }] });
+});
+
+it("passes a check only with an explicit zero exit from a conclusive foreground run", () => {
+  const check = (audit: Partial<ToolAudit>, outcome: "success" | "failure" | "uncertain" = "success") =>
+    auditExecution(
+      [{ id: "c", subject: "s", tool: "bash", briefRevision: "r1", execution: "e1", audit: { ...bash("npm test"), ...audit } }],
+      [{ call: "s", attempt: 1, startedAt: "2026-01-01T00:00:00Z", endedAt: "2026-01-01T00:00:01Z", outcome, briefRevision: "r1", execution: "e1" }],
+    ).partitions[0]!.results.c;
+  expect(check({ conclusive: true, exitCode: 0 })).toBe("pass");
+  expect(check({ conclusive: true })).toBe("unknown");
+  expect(check({ conclusive: false, exitCode: 0 })).toBe("unknown");
+  expect(check({ conclusive: true, exitCode: 0, background: true })).toBe("unknown");
+  expect(check({ conclusive: true, exitCode: 1 })).toBe("fail");
+  expect(check({ conclusive: true, exitCode: 0 }, "failure")).toBe("fail");
+  expect(check({ conclusive: false, exitCode: 1 })).toBe("unknown");
+  expect(check({ conclusive: true, exitCode: 0 }, "uncertain")).toBe("unknown");
+  expect(check({ checks: [] })).toBe("pass");
+});
+
+it("does not let a check in one revision or execution confirm an edit in another", () => {
+  const edit1 = { id: "e", subject: "se", tool: "edit", briefRevision: "r1", execution: "e1", audit: classifyToolCall("edit", edit, scope) };
+  const pass = { id: "t", subject: "st", tool: "bash", briefRevision: "r1", execution: "e2", audit: { ...bash("npm test"), conclusive: true, exitCode: 0 } };
+  const audit = auditExecution(
+    [edit1, pass],
+    [
+      { call: "se", attempt: 1, startedAt: "2026-01-01T00:00:01Z", endedAt: "2026-01-01T00:00:02Z", outcome: "success", briefRevision: "r1", execution: "e1" },
+      { call: "st", attempt: 1, startedAt: "2026-01-01T00:00:03Z", endedAt: "2026-01-01T00:00:04Z", outcome: "success", briefRevision: "r1", execution: "e2" },
+    ],
+  );
+  const first = audit.partitions.find((p) => p.execution === "e1")!;
+  expect(first.verification.status).toBe("none");
+});
+
+it("never lets an attempt from another revision or execution decide a call", () => {
+  const same = (briefRevision: string, startSecond: number, outcome: "success" | "failure"): Attempt => ({
+    call: "s", attempt: 1, startedAt: `2026-01-01T00:00:0${startSecond}Z`, endedAt: `2026-01-01T00:00:0${startSecond + 1}Z`, outcome, briefRevision, execution: "e1",
+  });
+  const check = { ...bash("npm test"), conclusive: true, exitCode: 0 };
+  const audit = auditExecution(
+    [
+      { id: "a", subject: "s", tool: "bash", briefRevision: "r1", execution: "e1", audit: check },
+      { id: "b", subject: "s", tool: "bash", briefRevision: "r2", execution: "e1", audit: check },
+    ],
+    [same("r1", 1, "failure"), same("r2", 3, "success")],
+  );
+  const r1 = audit.partitions.find((p) => p.briefRevision === "r1")!;
+  const r2 = audit.partitions.find((p) => p.briefRevision === "r2")!;
+  expect(r1.results.a).toBe("fail");
+  expect(r1.failures).toEqual([expect.objectContaining({ call: "a", state: "unresolved", laterSuccess: null })]);
+  expect(r2.results.b).toBe("pass");
+  expect(r2.failures).toEqual([]);
+});
+
+it("does not let an attempt without matching scope assert a pass", () => {
+  const audit = auditExecution(
+    [{ id: "c", subject: "t", tool: "edit", briefRevision: "r1", execution: "e1", audit: classifyToolCall("edit", edit, scope) }],
+    [{ call: "t", attempt: 1, startedAt: "2026-01-01T00:00:01Z", endedAt: "2026-01-01T00:00:02Z", outcome: "success", briefRevision: "r1", execution: "e2" }],
+  );
+  expect(audit.partitions[0]!.results.c).toBe("unknown");
+  expect(audit.unlinked.attempts).toBe(1);
+});
+
+it("keeps calls without revision or execution out of every assessment", () => {
+  const audit = auditExecution(
+    [
+      { id: "u1", subject: "su1", tool: "bash", briefRevision: null, execution: "e1", audit: bash("npm test") },
+      { id: "u2", subject: "su2", tool: "bash", briefRevision: "r1", execution: null, audit: bash("npm test") },
+    ],
+    [],
+  );
+  expect(audit.partitions).toEqual([]);
+  expect(audit.unlinked).toEqual({ calls: 2, attempts: 0, failedAttempts: 0, references: ["u1", "u2"] });
+  expect(audit.totals).toMatchObject({ calls: 2, partitioned: 0, unlinked: 2 });
 });
 
 it("matches recovery on action and target, not on arguments", () => {
