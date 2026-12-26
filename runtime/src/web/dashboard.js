@@ -358,7 +358,6 @@ const account = (task) => snapshot.accountability?.tasks?.[task];
 const evidence = (record) =>
   `${record.source || "source unknown"} · ${record.evidence || "evidence unknown"} · ${record.observed_at || record.observedAt || "time unknown"} · ${record.coverage || "coverage unknown"}`;
 const listPages = {};
-/** With `scope`, lists longer than a page get their own pager. */
 const instructionLabel = (sources, record) => {
   const version = record.sourceVersionId && sources?.find((source) => source.id === record.sourceVersionId);
   return version ? `${version.reference} · ${version.hash || version.revision}` : `${record.instruction} · version unknown`;
@@ -370,6 +369,7 @@ const describeAssessment = (sources, r) => `${instructionLabel(sources, r)} · $
   (r.submittedBy ? ` · submitted by ${r.submittedBy} · reviewer named: ${r.assessor} · ${r.execution} · action ${r.actionId}` : ` · legacy assessment · reviewer named: ${r.assessor}`) +
   ` · ${r.rationale}${r.precedenceExposureId ? ` · precedence exposure ${r.precedenceExposureId}` : ""}${r.overrideDecisionId ? ` · override decision ${r.overrideDecisionId}` : ""}`;
 const instructionEvidenceNote = `<p class="muted">A tool result does not establish context injection. A claim or compliance assessment does not establish that a rule influenced an action.</p>`;
+/** With `scope`, lists longer than a page get their own pager. */
 const list = (records, label, describe, scope) => {
   if (!records?.length)
     return empty(`No ${label} retained; source completeness unknown.`);

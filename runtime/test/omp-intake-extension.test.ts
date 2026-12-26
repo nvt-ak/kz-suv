@@ -237,6 +237,10 @@ it("records observed tool, usage and instruction evidence under the intake task 
       isError: false,
       result: { content: [{ text: `${rule}\ndo-not-store-result` }] },
     });
+    const updatedRule = "# Rules\nRequire two approvals before deployment.\n";
+    writeFileSync(instruction, updatedRule);
+    ext.emit("tool_execution_start", { toolCallId: "read-updated", toolName: "read", args: { path: instruction } });
+    ext.emit("tool_execution_end", { toolCallId: "read-updated", isError: false, result: { content: [{ text: updatedRule }] } });
     ext.emit("tool_execution_start", { toolCallId: "call-2", toolName: "bash", args: { command: "echo do-not-store-command" } });
     const usage = {
       input: 3, output: 5, cacheRead: 7, cacheWrite: 11,
@@ -281,8 +285,8 @@ it("records observed tool, usage and instruction evidence under the intake task 
         tasks: Record<string, { provenance: {
           calls: { tool: string; source: string }[];
           attempts: { outcome: string; source: string }[];
-          sources: { reference: string; hash: string; coverage: string }[];
-          exposures: { level: string; coverage: string }[];
+          sources: { id: string; reference: string; hash: string; coverage: string }[];
+          exposures: { level: string; coverage: string; sourceVersionId: string }[];
         } }>;
       };
     };
@@ -291,16 +295,20 @@ it("records observed tool, usage and instruction evidence under the intake task 
     expect(snapshot.decisions).toEqual([]);
     expect(snapshot.details.acceptance).toEqual([]);
     const provenance = snapshot.accountability.tasks[taskId]!.provenance;
-    expect(provenance.calls.map((call) => call.tool).sort()).toEqual(["bash", "read"]);
+    expect(provenance.calls.map((call) => call.tool).sort()).toEqual(["bash", "read", "read"]);
     expect(provenance.calls).toContainEqual(expect.objectContaining({
       tool: "read", audit: expect.objectContaining({ action: "read", targets: [{ path: "AGENTS.md", location: "cwd", existed: true }] }),
     }));
     expect(provenance.sources).toContainEqual(expect.objectContaining({
       reference: instruction, hash, coverage: "partial",
     }));
-    expect(provenance.exposures).toContainEqual(expect.objectContaining({
-      level: "loaded", coverage: "observed",
-    }));
+    expect(provenance.exposures.map((exposure) => ({
+      hash: provenance.sources.find(({ id }) => id === exposure.sourceVersionId)?.hash,
+      level: exposure.level, coverage: exposure.coverage,
+    }))).toEqual([
+      { hash, level: "loaded", coverage: "observed" },
+      { hash: createHash("sha256").update(updatedRule).digest("hex"), level: "loaded", coverage: "observed" },
+    ]);
     expect(snapshot.usage.tasks[taskId]!.counters).toMatchObject({
       input: 3, output: 5, cacheRead: 7, cacheWrite: 11, reasoning: 2,
     });

@@ -107,9 +107,10 @@ it('pins operator assessments and override decisions to exact rule versions, act
   local.send('task.assess', payload);
   await until(() => local.messages.some(m => m.family === 'error'));
   expect(local.messages.at(-1)!.payload).toEqual({ code: 'FORBIDDEN_FAMILY' });
-  local.send('task.rule.override', { ...target, rationale: 'explicit exception' });
-  await until(() => local.messages.filter(m => m.family === 'error').length === 2);
-  expect(local.messages.at(-1)!.payload).toEqual({ code: 'FORBIDDEN_FAMILY' });
+  const nonOperator = await raw(); await until(() => nonOperator.messages.some(m => m.family === 'hello'));
+  nonOperator.send('task.rule.override', { ...target, rationale: 'explicit exception' });
+  await until(() => nonOperator.messages.some(m => m.family === 'error'));
+  expect(nonOperator.messages.at(-1)!.payload).toEqual({ code: 'FORBIDDEN_FAMILY' });
 
   const operatorToken = 'b'.repeat(64);
   writeFileSync(path.join(dir, OPERATOR_CREDENTIAL_FILE), JSON.stringify({ principal: 'human', token: operatorToken }), { mode: 0o600 });
@@ -145,7 +146,10 @@ it('pins operator assessments and override decisions to exact rule versions, act
   const override = await assess({ verdict: 'valid_override', supersedes: corrected.id, overrideDecisionId: decision.id });
   expect(override.id).toBeDefined();
   expect(p.project('task')).toMatchObject({
-    sources: expect.arrayContaining([{ id: versionA, hash: 'A' }, { id: versionB, hash: 'B' }].map(expect.objectContaining)),
+    sources: expect.arrayContaining([
+      expect.objectContaining({ id: versionA, hash: 'A' }),
+      expect.objectContaining({ id: versionB, hash: 'B' }),
+    ]),
     compliance: expect.arrayContaining([
       expect.objectContaining({ id: override.id, sourceVersionId: versionA, execution: 'run-1', brief_revision: 'r1', exposureId: exposureA, actionId: actionA, submittedBy: 'human', assessor: 'peer', verdict: 'valid_override' }),
       expect.objectContaining({ id: rerun.id, sourceVersionId: versionB, execution: 'run-2', brief_revision: 'r2', verdict: 'compliant' }),
