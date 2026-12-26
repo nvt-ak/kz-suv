@@ -12,6 +12,8 @@ import {
   stopProcess,
 } from "./lifecycle/control.js";
 import { exitCodeForLogs, readLogs } from "./commands/logs.js";
+import { createHttpAuditBackend, serveAuditMcp } from "./mcp/audit.js";
+import { readAuditExperiment } from "./commands/audit-experiment.js";
 
 const USAGE = `kz-suv runtime (KZ-05 lifecycle bootstrap)
 
@@ -25,6 +27,8 @@ Commands:
   stop      Stop the daemon owned by this data directory
   config    Print the effective, redacted configuration
   logs      Print recent daemon log lines (redacted on read)
+  audit-mcp Serve read-only audit tools over MCP stdio (JSON-RPC)
+  audit-experiment Evaluate matched checkpoint evidence from JSON on stdin
 
 Options:
   --data-dir <path>        Data root (default: $KZ_SUV_DATA_DIR or ~/.local/share/kz-suv)
@@ -124,7 +128,11 @@ function nodeVersionMismatch(context: Context): string | null {
   );
 }
 
-async function runDaemonChild(context: Context, recoveryFile?: string, automaticRestart = false): Promise<number> {
+async function runDaemonChild(
+  context: Context,
+  recoveryFile?: string,
+  automaticRestart = false,
+): Promise<number> {
   ensureDataLayout([
     context.paths.dataDir,
     context.paths.logsDir,
@@ -141,7 +149,13 @@ async function runDaemonChild(context: Context, recoveryFile?: string, automatic
 
   let handle: DaemonHandle;
   try {
-    handle = startDaemon({ context, logger, loggerOwnership: "daemon", recoveryFile, automaticRestart });
+    handle = startDaemon({
+      context,
+      logger,
+      loggerOwnership: "daemon",
+      recoveryFile,
+      automaticRestart,
+    });
   } catch (error) {
     if (error instanceof OwnershipError) {
       logger.error(
@@ -232,11 +246,25 @@ async function main(argv: readonly string[]): Promise<number> {
     "stop",
     "config",
     "logs",
+    "audit-mcp",
+    "audit-experiment",
     "__daemon",
   ]);
   if (!known.has(command)) {
     process.stderr.write(`unknown command: ${command}\n\n${USAGE}`);
     return EXIT.config;
+  }
+
+  if (command === "audit-experiment") {
+    try {
+      process.stdout.write(
+        `${JSON.stringify(await readAuditExperiment(process.stdin))}\n`,
+      );
+      return EXIT.ok;
+    } catch {
+      process.stderr.write("Invalid audit experiment input\n");
+      return EXIT.config;
+    }
   }
 
   let context: Context;
@@ -276,15 +304,35 @@ async function main(argv: readonly string[]): Promise<number> {
 
   const json = flags.has("--json");
   const recoveryFile = flags.get("--recovery-file");
-  if ((command === "recover" && !recoveryFile) || (command !== "recover" && command !== "__daemon" && recoveryFile !== undefined) ||
-      (flags.has("--automatic-restart") && command !== "__daemon")) {
-    process.stderr.write("invalid recovery flags: --recovery-file is for recover; --automatic-restart is internal\n");
+  if (
+    (command === "recover" && !recoveryFile) ||
+    (command !== "recover" &&
+      command !== "__daemon" &&
+      recoveryFile !== undefined) ||
+    (flags.has("--automatic-restart") && command !== "__daemon")
+  ) {
+    process.stderr.write(
+      "invalid recovery flags: --recovery-file is for recover; --automatic-restart is internal\n",
+    );
     return EXIT.config;
   }
 
   switch (command) {
+    case "audit-mcp":
+      try {
+        await serveAuditMcp(createHttpAuditBackend(context.paths.runtimeDir));
+        return EXIT.ok;
+      } catch {
+        process.stderr.write("Audit transport unavailable\n");
+        return EXIT.error;
+      }
+
     case "__daemon":
-      return runDaemonChild(context, recoveryFile, flags.has("--automatic-restart"));
+      return runDaemonChild(
+        context,
+        recoveryFile,
+        flags.has("--automatic-restart"),
+      );
 
     case "start":
     case "restart":
@@ -296,8 +344,11 @@ async function main(argv: readonly string[]): Promise<number> {
           return exitCodeForStop(stopped);
         }
       }
-      const result = await startProcess({ context, ...(command === "recover" ? { recoveryFile } : {}),
-        ...(command === "restart" ? { automaticRestart: true } : {}) });
+      const result = await startProcess({
+        context,
+        ...(command === "recover" ? { recoveryFile } : {}),
+        ...(command === "restart" ? { automaticRestart: true } : {}),
+      });
       if (result.kind === "started") {
         if (json)
           printJson({ status: "ready", pid: result.pid, state: result.state });

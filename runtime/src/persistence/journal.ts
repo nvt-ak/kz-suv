@@ -1,5 +1,7 @@
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { OmpContinuation } from "./omp-continuation.js";
+import { taskEvidenceDossier } from "./task-evidence.js";
+import { runAuditQuery } from "./audit-query.js";
 import { checkoutCandidate } from "./workspaces.js";
 import { resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -23,7 +25,10 @@ import { QualityLedger } from "./quality.js";
 import { ExecutionProvenance } from "./execution-provenance.js";
 import { AuditLedger } from "./audit.js";
 import { WorkflowRecovery } from "./recovery.js";
-import { observationCoverage, TransportRecovery } from "../observation/recovery.js";
+import {
+  observationCoverage,
+  TransportRecovery,
+} from "../observation/recovery.js";
 import type { MachineTarget } from "../observation/herdr.js";
 import type { NativeIdentity } from "../provider/omp-native.js";
 
@@ -80,26 +85,70 @@ export interface CommandAttempt {
 
 export type ObservedOmpEvent =
   | {
-      kind: "session"; sessionId: string; epoch: string; sequence: number; observedAt: string;
-      cwd: string; terminalId?: string; pid?: number; run?: number; instructions?: { path: string; hash: string; scope?: string }[];
+      kind: "session";
+      sessionId: string;
+      epoch: string;
+      sequence: number;
+      observedAt: string;
+      cwd: string;
+      terminalId?: string;
+      pid?: number;
+      run?: number;
+      instructions?: { path: string; hash: string; scope?: string }[];
     }
   | {
-      kind: "tool"; sessionId: string; epoch: string; sequence: number; observedAt: string;
-      toolCallId: string; toolName: string; startedAt: string; endedAt: string;
-      outcome: "success" | "failure" | "uncertain"; run?: number; audit?: ToolAudit;
+      kind: "tool";
+      sessionId: string;
+      epoch: string;
+      sequence: number;
+      observedAt: string;
+      toolCallId: string;
+      toolName: string;
+      startedAt: string;
+      endedAt: string;
+      outcome: "success" | "failure" | "uncertain";
+      run?: number;
+      audit?: ToolAudit;
       candidate?: string;
-      instruction?: { path: string; scope: string; hash: string; coverage: "observed" | "partial" };
-    }
-  | {
-      kind: "usage"; sessionId: string; epoch: string; sequence: number; observedAt: string;
-      sampleId: string; usageSequence: number; run?: number;
-      provider?: string; model?: string; timestamp?: number; responseId?: string; costTotal?: number;
-      usage: {
-        input?: number; output?: number; cacheRead?: number; cacheWrite?: number;
-        totalTokens?: number; reasoningTokens?: number; tokensMissing?: boolean;
+      instruction?: {
+        path: string;
+        scope: string;
+        hash: string;
+        coverage: "observed" | "partial";
       };
     }
-  | { kind: "turn_end"; sessionId: string; epoch: string; sequence: number; observedAt: string; run: number };
+  | {
+      kind: "usage";
+      sessionId: string;
+      epoch: string;
+      sequence: number;
+      observedAt: string;
+      sampleId: string;
+      usageSequence: number;
+      run?: number;
+      provider?: string;
+      model?: string;
+      timestamp?: number;
+      responseId?: string;
+      costTotal?: number;
+      usage: {
+        input?: number;
+        output?: number;
+        cacheRead?: number;
+        cacheWrite?: number;
+        totalTokens?: number;
+        reasoningTokens?: number;
+        tokensMissing?: boolean;
+      };
+    }
+  | {
+      kind: "turn_end";
+      sessionId: string;
+      epoch: string;
+      sequence: number;
+      observedAt: string;
+      run: number;
+    };
 
 /** Owns its SQLite connection; all durable ingestion writes use one transaction. */
 export class Journal {
@@ -208,10 +257,21 @@ export class Journal {
     let inserted = false;
     try {
       const existing = this.db
-        .prepare(verifyReplay ? "SELECT payload,observed_at FROM events WHERE event_id = ?" : "SELECT event_id FROM events WHERE event_id = ?")
+        .prepare(
+          verifyReplay
+            ? "SELECT payload,observed_at FROM events WHERE event_id = ?"
+            : "SELECT event_id FROM events WHERE event_id = ?",
+        )
         .get(event.id);
-      if (existing && verifyReplay && (existing.observed_at !== event.observedAt ||
-        !isDeepStrictEqual(JSON.parse(String(existing.payload)), JSON.parse(JSON.stringify(event.payload)))))
+      if (
+        existing &&
+        verifyReplay &&
+        (existing.observed_at !== event.observedAt ||
+          !isDeepStrictEqual(
+            JSON.parse(String(existing.payload)),
+            JSON.parse(JSON.stringify(event.payload)),
+          ))
+      )
         throw new Error("Conflicting OMP event replay");
       if (!existing) {
         this.persist(event, snapshot);
@@ -557,22 +617,56 @@ export class Journal {
 
   /** Persist only the native identity already verified against the owned App/Core terminal. */
   registerDispatchCoordinator(input: {
-    room: string; member: string; session: string; terminal: string; machine: string;
+    room: string;
+    member: string;
+    session: string;
+    terminal: string;
+    machine: string;
     identity: NativeIdentity;
   }): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
-      const room = this.db.prepare("SELECT lifecycle FROM rooms WHERE id=?").get(input.room);
-      const terminal = this.db.prepare("SELECT external_id FROM terminal_sessions WHERE id=?").get(input.terminal);
-      if (room?.lifecycle !== "active" || terminal?.external_id !== input.identity.terminal ||
-          !input.identity.sessionId.trim() || !Number.isInteger(input.identity.pid) || input.identity.pid <= 0 ||
-          !input.identity.cwd.trim() || !input.member.trim())
+      const room = this.db
+        .prepare("SELECT lifecycle FROM rooms WHERE id=?")
+        .get(input.room);
+      const terminal = this.db
+        .prepare("SELECT external_id FROM terminal_sessions WHERE id=?")
+        .get(input.terminal);
+      if (
+        room?.lifecycle !== "active" ||
+        terminal?.external_id !== input.identity.terminal ||
+        !input.identity.sessionId.trim() ||
+        !Number.isInteger(input.identity.pid) ||
+        input.identity.pid <= 0 ||
+        !input.identity.cwd.trim() ||
+        !input.member.trim()
+      )
         throw new Error("Verified active OMP room and terminal required");
       const evidence = JSON.stringify(input.identity);
-      this.db.prepare(`INSERT INTO provider_sessions(id,terminal_session_id,provider,native_id,machine_id,identity_evidence)
-        VALUES(?,?,'omp',?,?,?)`).run(input.session, input.terminal, input.identity.sessionId, input.machine, evidence);
-      this.db.prepare(`INSERT INTO room_members(id,room_id,provider_session_id,actual_identity,role,attached_at)
-        VALUES(?,?,?,?, 'coordinator',?)`).run(input.member, input.room, input.session, input.identity.sessionId, new Date().toISOString());
+      this.db
+        .prepare(
+          `INSERT INTO provider_sessions(id,terminal_session_id,provider,native_id,machine_id,identity_evidence)
+        VALUES(?,?,'omp',?,?,?)`,
+        )
+        .run(
+          input.session,
+          input.terminal,
+          input.identity.sessionId,
+          input.machine,
+          evidence,
+        );
+      this.db
+        .prepare(
+          `INSERT INTO room_members(id,room_id,provider_session_id,actual_identity,role,attached_at)
+        VALUES(?,?,?,?, 'coordinator',?)`,
+        )
+        .run(
+          input.member,
+          input.room,
+          input.session,
+          input.identity.sessionId,
+          new Date().toISOString(),
+        );
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -581,12 +675,29 @@ export class Journal {
   }
 
   /** A provider turn is evidence of execution, not candidate acceptance or task completion. */
-  recordDispatchTurnEnd(task: string, revision: string, attemptId: string, evidence: string): void {
-    this.db.prepare(`INSERT INTO task_progress(task_id,revision,state,evidence,created_at)
+  recordDispatchTurnEnd(
+    task: string,
+    revision: string,
+    attemptId: string,
+    evidence: string,
+  ): void {
+    this.db
+      .prepare(
+        `INSERT INTO task_progress(task_id,revision,state,evidence,created_at)
       SELECT id,brief_revision,'turn_ended',?,? FROM tasks
       WHERE id=? AND brief_revision=? AND NOT EXISTS (
         SELECT 1 FROM task_progress WHERE task_id=? AND revision=? AND state='turn_ended' AND evidence=?
-      )`).run(`${attemptId}: ${evidence}`, new Date().toISOString(), task, revision, task, revision, `${attemptId}: ${evidence}`);
+      )`,
+      )
+      .run(
+        `${attemptId}: ${evidence}`,
+        new Date().toISOString(),
+        task,
+        revision,
+        task,
+        revision,
+        `${attemptId}: ${evidence}`,
+      );
   }
 
   blockDispatchTask(task: string): void {
@@ -597,38 +708,82 @@ export class Journal {
   }
 
   /** First OMP input creates an unassigned task, never a dispatch grant or owned session. */
-  intakeOmpTask(sessionId: string, prompt: string, terminalId?: string): { taskId: string } {
+  intakeOmpTask(
+    sessionId: string,
+    prompt: string,
+    terminalId?: string,
+  ): { taskId: string } {
     const key = createHash("sha256").update(sessionId).digest("hex");
     const revision = "r1";
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const existing = this.db
-        .prepare("SELECT task_id AS taskId FROM task_contracts WHERE json_extract(contract,'$.source') LIKE ? ESCAPE '\\'")
+        .prepare(
+          "SELECT task_id AS taskId FROM task_contracts WHERE json_extract(contract,'$.source') LIKE ? ESCAPE '\\'",
+        )
         .get(`omp-input:${key}%`) as { taskId: string } | undefined;
       let taskId = existing?.taskId;
       if (!taskId) {
         let candidate = Date.now();
-        while (this.db.prepare("SELECT 1 FROM tasks WHERE id=?").get(`KZ-OMP-${candidate}`)) candidate++;
+        while (
+          this.db
+            .prepare("SELECT 1 FROM tasks WHERE id=?")
+            .get(`KZ-OMP-${candidate}`)
+        )
+          candidate++;
         taskId = `KZ-OMP-${candidate}`;
       }
       const workflow = `workflow:${taskId}`;
       const room = `room:${taskId}`;
       if (!existing) {
         const contract: TaskContract = {
-          task: taskId, workflow, room, revision, objective: redactText(prompt),
+          task: taskId,
+          workflow,
+          room,
+          revision,
+          objective: redactText(prompt),
           scope: "Unverified OMP user input; scope not reviewed",
-          constraints: "No coordinator, ownership, dispatch grant or Human approval inferred",
-          dependencies: [], artifacts: [], acceptance: "Not specified",
-          completion: "Not specified", capabilities: [], retryLimit: 0,
-          author: "unverified OMP input", source: `omp-input:${key}${terminalId ? ";terminal observed" : ""}`,
+          constraints:
+            "No coordinator, ownership, dispatch grant or Human approval inferred",
+          dependencies: [],
+          artifacts: [],
+          acceptance: "Not specified",
+          completion: "Not specified",
+          capabilities: [],
+          retryLimit: 0,
+          author: "unverified OMP input",
+          source: `omp-input:${key}${terminalId ? ";terminal observed" : ""}`,
         };
-        this.db.prepare("INSERT INTO workflows VALUES(?,?,?)").run(workflow, "intake", revision);
-        this.db.prepare("INSERT INTO tasks VALUES(?,?,?,?,?)").run(taskId, workflow, "intake", revision, null);
-        this.db.prepare("INSERT INTO rooms(id,task_id,lifecycle) VALUES(?,?,?)").run(room, taskId, "created");
-        this.db.prepare("INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)")
-          .run(taskId, revision, JSON.stringify(contract), new Date().toISOString());
-        this.db.prepare("INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)")
-          .run(taskId, revision, "intake", "First OMP input; identity and authority unverified", new Date().toISOString());
+        this.db
+          .prepare("INSERT INTO workflows VALUES(?,?,?)")
+          .run(workflow, "intake", revision);
+        this.db
+          .prepare("INSERT INTO tasks VALUES(?,?,?,?,?)")
+          .run(taskId, workflow, "intake", revision, null);
+        this.db
+          .prepare("INSERT INTO rooms(id,task_id,lifecycle) VALUES(?,?,?)")
+          .run(room, taskId, "created");
+        this.db
+          .prepare(
+            "INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)",
+          )
+          .run(
+            taskId,
+            revision,
+            JSON.stringify(contract),
+            new Date().toISOString(),
+          );
+        this.db
+          .prepare(
+            "INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)",
+          )
+          .run(
+            taskId,
+            revision,
+            "intake",
+            "First OMP input; identity and authority unverified",
+            new Date().toISOString(),
+          );
       }
       this.db.exec("COMMIT");
       return { taskId };
@@ -654,7 +809,9 @@ export class Journal {
 
   private recordObservedTimeFact(fact: TimeFact): void {
     const existing = this.db
-      .prepare("SELECT 1 FROM task_time_facts WHERE task_id=? AND dimension=? AND evidence=? LIMIT 1")
+      .prepare(
+        "SELECT 1 FROM task_time_facts WHERE task_id=? AND dimension=? AND evidence=? LIMIT 1",
+      )
       .get(fact.task, fact.dimension, fact.evidence);
     if (existing) return;
     this.timeHealth.recordTime(fact);
@@ -678,7 +835,8 @@ export class Journal {
         let payload: Record<string, unknown>;
         try {
           const parsed: unknown = JSON.parse(String(row.payload));
-          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            continue;
           payload = parsed as Record<string, unknown>;
         } catch {
           continue;
@@ -718,7 +876,9 @@ export class Journal {
         if (
           typeof startedAt !== "string" ||
           typeof endedAt !== "string" ||
-          (outcome !== "success" && outcome !== "failure" && outcome !== "uncertain")
+          (outcome !== "success" &&
+            outcome !== "failure" &&
+            outcome !== "uncertain")
         )
           continue;
         const start = canonicalInstant(startedAt);
@@ -727,10 +887,12 @@ export class Journal {
         const key = createHash("sha256").update(sessionId).digest("hex");
         const assignment = `observed-session:${key}`;
         const run = typeof payload.run === "number" ? payload.run : undefined;
-        const execution = run !== undefined
-          ? `observed:${sessionId}:${epoch}:run:${run}`
-          : `observed:${sessionId}:${epoch}`;
-        const executionCoverage = outcome === "uncertain" ? "partial" : "observed";
+        const execution =
+          run !== undefined
+            ? `observed:${sessionId}:${epoch}:run:${run}`
+            : `observed:${sessionId}:${epoch}`;
+        const executionCoverage =
+          outcome === "uncertain" ? "partial" : "observed";
         this.recordObservedTimeFact({
           task: taskId,
           revision,
@@ -770,24 +932,40 @@ export class Journal {
    * Records partial execution evidence from an interactive OMP session attached to its
    * unverified intake task. Never creates coordinator, ownership, grant or acceptance.
    */
-  observeOmpSession(input: ObservedOmpEvent, principal?: string): { recorded: boolean; taskId: string } {
+  observeOmpSession(
+    input: ObservedOmpEvent,
+    principal?: string,
+  ): { recorded: boolean; taskId: string } {
     const key = createHash("sha256").update(input.sessionId).digest("hex");
     const run = "run" in input ? input.run : undefined;
-    const binding = run === undefined ? undefined : this.ompContinuation.get(input.sessionId, input.epoch, run);
-    if (binding ? binding.principal !== principal : this.ompContinuation.ownsEpoch(input.sessionId, input.epoch))
+    const binding =
+      run === undefined
+        ? undefined
+        : this.ompContinuation.get(input.sessionId, input.epoch, run);
+    if (
+      binding
+        ? binding.principal !== principal
+        : this.ompContinuation.ownsEpoch(input.sessionId, input.epoch)
+    )
       throw new Error("OMP execution binding required");
-    const task = binding ? { id: binding.task_id, brief_revision: binding.revision } : this.db
-      .prepare(`SELECT t.id,c.revision AS brief_revision FROM task_contracts c JOIN tasks t ON t.id=c.task_id
-        WHERE json_extract(c.contract,'$.source') LIKE ? ESCAPE '\\' ORDER BY c.created_at DESC LIMIT 1`)
-      .get(`omp-input:${key}%`) as { id: string; brief_revision: string | null } | undefined;
+    const task = binding
+      ? { id: binding.task_id, brief_revision: binding.revision }
+      : (this.db
+          .prepare(
+            `SELECT t.id,c.revision AS brief_revision FROM task_contracts c JOIN tasks t ON t.id=c.task_id
+        WHERE json_extract(c.contract,'$.source') LIKE ? ESCAPE '\\' ORDER BY c.created_at DESC LIMIT 1`,
+          )
+          .get(`omp-input:${key}%`) as
+          | { id: string; brief_revision: string | null }
+          | undefined);
     if (!task) throw new Error("Observed OMP intake task required");
     const taskId = task.id;
     const revision = task.brief_revision ?? "r1";
     const assignment = binding?.id ?? `observed-session:${key}`;
     const sessionExecution = `observed:${input.sessionId}:${input.epoch}`;
-    const execution = binding?.execution ?? (run !== undefined
-      ? `${sessionExecution}:run:${run}`
-      : sessionExecution);
+    const execution =
+      binding?.execution ??
+      (run !== undefined ? `${sessionExecution}:run:${run}` : sessionExecution);
     const eventIdentity = `omp-observed:${input.sessionId}:${input.epoch}:${input.sequence}`;
     const aggregateId = `omp-observed:${input.sessionId}:${input.epoch}`;
     const payload = {
@@ -803,7 +981,9 @@ export class Journal {
             cwd: input.cwd,
             terminalId: input.terminalId,
             pid: input.pid,
-            instructions: input.instructions?.map(({ path: file, hash, scope }) => ({ path: file, hash, scope })),
+            instructions: input.instructions?.map(
+              ({ path: file, hash, scope }) => ({ path: file, hash, scope }),
+            ),
           }
         : input.kind === "tool"
           ? {
@@ -814,10 +994,16 @@ export class Journal {
               outcome: input.outcome,
               run,
               audit: input.audit,
-                ...(binding && input.candidate ? { candidate: input.candidate } : {}),
+              ...(binding && input.candidate
+                ? { candidate: input.candidate }
+                : {}),
               instruction: input.instruction
-                ? { path: input.instruction.path, scope: input.instruction.scope,
-                    hash: input.instruction.hash, coverage: input.instruction.coverage }
+                ? {
+                    path: input.instruction.path,
+                    scope: input.instruction.scope,
+                    hash: input.instruction.hash,
+                    coverage: input.instruction.coverage,
+                  }
                 : undefined,
             }
           : input.kind === "usage"
@@ -846,169 +1032,270 @@ export class Journal {
       payloadVersion: 1,
       payload,
     };
-    const result = this.ingest(event, { version: input.sequence, state: payload }, undefined, undefined, () => {
-      if (input.kind === "session") {
-        this.db.prepare(`INSERT INTO task_progress(task_id,revision,state,evidence,created_at)
+    const result = this.ingest(
+      event,
+      { version: input.sequence, state: payload },
+      undefined,
+      undefined,
+      () => {
+        if (input.kind === "session") {
+          this.db
+            .prepare(
+              `INSERT INTO task_progress(task_id,revision,state,evidence,created_at)
           SELECT ?,?,?,?,? WHERE NOT EXISTS (
             SELECT 1 FROM task_progress WHERE task_id=? AND revision=? AND state='observed_session'
-          )`).run(
-          taskId, revision, "observed_session",
-          `Interactive OMP session observed in ${input.cwd}; coverage partial; no coordinator, grant or Human approval inferred`,
-          input.observedAt, taskId, revision,
-        );
-        for (const pin of input.instructions ?? [])
-          this.recordObservedInstructionSource({ task: taskId, briefRevision: revision, assignment, execution,
-            evidence: eventIdentity, observedAt: input.observedAt }, pin.path, pin.scope ?? input.cwd, pin.hash);
-        const observedAt = canonicalInstant(input.observedAt);
-        this.recordObservedTimeFact({
-          task: taskId,
-          revision,
-          dimension: "elapsed",
-          startAt: observedAt,
-          source: "omp-observed-v1",
-          evidence: eventIdentity,
-          observedAt,
-          coverage: "partial",
-        });
-        return;
-      }
-      if (input.kind === "tool") {
-        const subject = `${eventIdentity}:${input.toolCallId}`;
-        const identity = {
-          task: taskId, briefRevision: revision, assignment, execution,
-          source: "omp-observed-v1", sourceIdentity: subject, evidence: eventIdentity,
-          observedAt: input.observedAt, occurredAt: input.startedAt, coverage: "observed" as const,
-        };
-        this.executionProvenance.record({
-          ...identity, kind: "call", subject, tool: input.toolName, operation: "tool_execution",
-          ...(input.audit ? { audit: input.audit } : {}),
-        });
-        this.executionProvenance.record({
-          ...identity, kind: "attempt", subject: `${subject}:1`, call: subject, attempt: 1,
-          startedAt: input.startedAt, endedAt: input.endedAt, outcome: input.outcome,
-          attribution: "unknown", nativeCorrelation: input.toolCallId,
-        });
-        if (input.instruction) {
-          const source = this.recordObservedInstructionSource(identity, input.instruction.path,
-            input.instruction.scope, input.instruction.hash);
-          const exposureSubject = `${subject}:loaded`;
-          if (!this.executionProvenance.currentRecord("exposure", exposureSubject))
-            this.executionProvenance.record({
-              ...identity, kind: "exposure", subject: exposureSubject,
-              instruction: source.subject, sourceVersionId: source.id, level: "loaded",
-              coverage: input.instruction.coverage,
-            });
+          )`,
+            )
+            .run(
+              taskId,
+              revision,
+              "observed_session",
+              `Interactive OMP session observed in ${input.cwd}; coverage partial; no coordinator, grant or Human approval inferred`,
+              input.observedAt,
+              taskId,
+              revision,
+            );
+          for (const pin of input.instructions ?? [])
+            this.recordObservedInstructionSource(
+              {
+                task: taskId,
+                briefRevision: revision,
+                assignment,
+                execution,
+                evidence: eventIdentity,
+                observedAt: input.observedAt,
+              },
+              pin.path,
+              pin.scope ?? input.cwd,
+              pin.hash,
+            );
+          const observedAt = canonicalInstant(input.observedAt);
+          this.recordObservedTimeFact({
+            task: taskId,
+            revision,
+            dimension: "elapsed",
+            startAt: observedAt,
+            source: "omp-observed-v1",
+            evidence: eventIdentity,
+            observedAt,
+            coverage: "partial",
+          });
+          return;
         }
-        const startAt = canonicalInstant(input.startedAt);
-        const endAt = canonicalInstant(input.endedAt);
-        const observedAt = laterInstant(canonicalInstant(input.observedAt), endAt);
-        const executionCoverage = input.outcome === "uncertain" ? "partial" : "observed";
-        this.recordObservedTimeFact({
-          task: taskId,
-          revision,
-          assignment,
-          execution,
-          dimension: "execution",
-          startAt,
-          endAt,
-          source: "omp-observed-v1",
-          evidence: eventIdentity,
-          observedAt,
-          coverage: executionCoverage,
-        });
-        if (executionCoverage === "observed")
+        if (input.kind === "tool") {
+          const subject = `${eventIdentity}:${input.toolCallId}`;
+          const identity = {
+            task: taskId,
+            briefRevision: revision,
+            assignment,
+            execution,
+            source: "omp-observed-v1",
+            sourceIdentity: subject,
+            evidence: eventIdentity,
+            observedAt: input.observedAt,
+            occurredAt: input.startedAt,
+            coverage: "observed" as const,
+          };
+          this.executionProvenance.record({
+            ...identity,
+            kind: "call",
+            subject,
+            tool: input.toolName,
+            operation: "tool_execution",
+            ...(input.audit ? { audit: input.audit } : {}),
+          });
+          this.executionProvenance.record({
+            ...identity,
+            kind: "attempt",
+            subject: `${subject}:1`,
+            call: subject,
+            attempt: 1,
+            startedAt: input.startedAt,
+            endedAt: input.endedAt,
+            outcome: input.outcome,
+            attribution: "unknown",
+            nativeCorrelation: input.toolCallId,
+          });
+          if (input.instruction) {
+            const source = this.recordObservedInstructionSource(
+              identity,
+              input.instruction.path,
+              input.instruction.scope,
+              input.instruction.hash,
+            );
+            const exposureSubject = `${subject}:loaded`;
+            if (
+              !this.executionProvenance.currentRecord(
+                "exposure",
+                exposureSubject,
+              )
+            )
+              this.executionProvenance.record({
+                ...identity,
+                kind: "exposure",
+                subject: exposureSubject,
+                instruction: source.subject,
+                sourceVersionId: source.id,
+                level: "loaded",
+                coverage: input.instruction.coverage,
+              });
+          }
+          const startAt = canonicalInstant(input.startedAt);
+          const endAt = canonicalInstant(input.endedAt);
+          const observedAt = laterInstant(
+            canonicalInstant(input.observedAt),
+            endAt,
+          );
+          const executionCoverage =
+            input.outcome === "uncertain" ? "partial" : "observed";
           this.recordObservedTimeFact({
             task: taskId,
             revision,
             assignment,
             execution,
-            dimension: "effort",
+            dimension: "execution",
             startAt,
             endAt,
             source: "omp-observed-v1",
             evidence: eventIdentity,
             observedAt,
-            coverage: "observed",
+            coverage: executionCoverage,
           });
-        return;
-      }
-      if (input.kind === "usage") {
-        const missing = input.usage.tokensMissing === true;
-        const evidence = `${eventIdentity}:usage`;
-        const occurredAt = input.timestamp !== undefined
-          ? new Date(input.timestamp).toISOString()
-          : undefined;
-        const cost = input.costTotal !== undefined && input.provider && input.model &&
-          input.timestamp !== undefined && !missing &&
-          input.usage.input !== undefined && input.usage.output !== undefined
-          ? {
-              kind: "estimate" as const,
-              amountMicros: Math.round(input.costTotal * 1e6),
-              currency: "USD",
-              model: `${input.provider}/${input.model}`,
-              priceRevision: "not reported by OMP",
-              effectiveAt: new Date(input.timestamp).toISOString(),
-              method: "OMP usage.cost.total: server-reported when available, otherwise OMP model pricing",
+          if (executionCoverage === "observed")
+            this.recordObservedTimeFact({
+              task: taskId,
+              revision,
+              assignment,
+              execution,
+              dimension: "effort",
+              startAt,
+              endAt,
+              source: "omp-observed-v1",
+              evidence: eventIdentity,
+              observedAt,
+              coverage: "observed",
+            });
+          return;
+        }
+        if (input.kind === "usage") {
+          const missing = input.usage.tokensMissing === true;
+          const evidence = `${eventIdentity}:usage`;
+          const occurredAt =
+            input.timestamp !== undefined
+              ? new Date(input.timestamp).toISOString()
+              : undefined;
+          const cost =
+            input.costTotal !== undefined &&
+            input.provider &&
+            input.model &&
+            input.timestamp !== undefined &&
+            !missing &&
+            input.usage.input !== undefined &&
+            input.usage.output !== undefined
+              ? {
+                  kind: "estimate" as const,
+                  amountMicros: Math.round(input.costTotal * 1e6),
+                  currency: "USD",
+                  model: `${input.provider}/${input.model}`,
+                  priceRevision: "not reported by OMP",
+                  effectiveAt: new Date(input.timestamp).toISOString(),
+                  method:
+                    "OMP usage.cost.total: server-reported when available, otherwise OMP model pricing",
+                  evidence,
+                }
+              : undefined;
+          const sample: UsageSample = {
+            schemaVersion: 1,
+            provider: "omp",
+            nativeSession: input.sessionId,
+            sourceSample: `observed:${input.epoch}:${input.sampleId}`,
+            epoch: input.epoch,
+            sequence: input.usageSequence,
+            observedAt: input.observedAt,
+            ...(occurredAt ? { occurredAt } : {}),
+            semantics: "delta",
+            counters: {
+              input: missing ? null : (input.usage.input ?? null),
+              output: missing ? null : (input.usage.output ?? null),
+              reasoning: missing ? null : (input.usage.reasoningTokens ?? null),
+              cacheRead: missing ? null : (input.usage.cacheRead ?? null),
+              cacheWrite: missing ? null : (input.usage.cacheWrite ?? null),
+            },
+            tokenContract: {
+              cache: "disjoint",
+              reasoning: "included-in-output",
+              evidence:
+                "OMP 19.8.6 Usage contract: input excludes cache; reasoningTokens included in output",
+            },
+            ...(cost ? { cost } : {}),
+            attribution: {
+              taskId,
+              assignmentId: assignment,
+              executionId: execution,
+              briefRevision: revision,
               evidence,
-            }
-          : undefined;
-        const sample: UsageSample = {
-          schemaVersion: 1,
-          provider: "omp",
-          nativeSession: input.sessionId,
-          sourceSample: `observed:${input.epoch}:${input.sampleId}`,
-          epoch: input.epoch,
-          sequence: input.usageSequence,
-          observedAt: input.observedAt,
-          ...(occurredAt ? { occurredAt } : {}),
-          semantics: "delta",
-          counters: {
-            input: missing ? null : (input.usage.input ?? null),
-            output: missing ? null : (input.usage.output ?? null),
-            reasoning: missing ? null : (input.usage.reasoningTokens ?? null),
-            cacheRead: missing ? null : (input.usage.cacheRead ?? null),
-            cacheWrite: missing ? null : (input.usage.cacheWrite ?? null),
-          },
-          tokenContract: {
-            cache: "disjoint",
-            reasoning: "included-in-output",
-            evidence: "OMP 19.8.6 Usage contract: input excludes cache; reasoningTokens included in output",
-          },
-          ...(cost ? { cost } : {}),
-          attribution: {
-            taskId, assignmentId: assignment, executionId: execution,
-            briefRevision: revision, evidence,
-          },
-          evidence,
-          coverage: "partial",
-        };
-        this.usage.record(sample);
-        return;
-      }
-      this.recordDispatchTurnEnd(
-        taskId,
-        revision,
-        execution,
-        "OMP interactive turn ended; coverage partial; not acceptance",
-      );
-    }, true);
+            },
+            evidence,
+            coverage: "partial",
+          };
+          this.usage.record(sample);
+          return;
+        }
+        this.recordDispatchTurnEnd(
+          taskId,
+          revision,
+          execution,
+          "OMP interactive turn ended; coverage partial; not acceptance",
+        );
+      },
+      true,
+    );
     return { recorded: result.inserted, taskId };
   }
 
   private recordObservedInstructionSource(
-    identity: { task: string; briefRevision: string; assignment: string; execution: string; evidence: string; observedAt: string },
-    file: string, scope: string, hash: string,
+    identity: {
+      task: string;
+      briefRevision: string;
+      assignment: string;
+      execution: string;
+      evidence: string;
+      observedAt: string;
+    },
+    file: string,
+    scope: string,
+    hash: string,
   ): { subject: string; id: string } {
-    const subject = `instruction:${createHash("sha256").update(JSON.stringify([identity.task, file, scope])).digest("hex")}`;
+    const subject = `instruction:${createHash("sha256")
+      .update(JSON.stringify([identity.task, file, scope]))
+      .digest("hex")}`;
     const sourceIdentity = `${subject}:${hash}`;
-    const existing = this.db.prepare("SELECT id FROM execution_provenance WHERE kind='source' AND source='omp-observed-v1' AND source_identity=?")
+    const existing = this.db
+      .prepare(
+        "SELECT id FROM execution_provenance WHERE kind='source' AND source='omp-observed-v1' AND source_identity=?",
+      )
       .get(sourceIdentity) as { id: string } | undefined;
-    const { task, briefRevision, assignment, execution, evidence, observedAt } = identity;
-    const id = existing?.id ?? this.executionProvenance.record({
-      kind: "source", subject, sourceIdentity, instructionKind: "rule", reference: file, hash, scope,
-      task, briefRevision, assignment, execution, source: "omp-observed-v1",
-      evidence, observedAt, coverage: "partial",
-    });
+    const { task, briefRevision, assignment, execution, evidence, observedAt } =
+      identity;
+    const id =
+      existing?.id ??
+      this.executionProvenance.record({
+        kind: "source",
+        subject,
+        sourceIdentity,
+        instructionKind: "rule",
+        reference: file,
+        hash,
+        scope,
+        task,
+        briefRevision,
+        assignment,
+        execution,
+        source: "omp-observed-v1",
+        evidence,
+        observedAt,
+        coverage: "partial",
+      });
     return { subject, id };
   }
 
@@ -1033,12 +1320,34 @@ export class Journal {
         .prepare("INSERT INTO rooms(id,task_id,lifecycle) VALUES(?,?,?)")
         .run(room, task, "active");
       if (contract) {
-        if (contract.task !== task || contract.workflow !== workflow || contract.room !== room || contract.revision !== revision)
+        if (
+          contract.task !== task ||
+          contract.workflow !== workflow ||
+          contract.room !== room ||
+          contract.revision !== revision
+        )
           throw new Error("Provision contract does not match task");
-        this.db.prepare("INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)")
-          .run(task, revision, JSON.stringify(contract), new Date().toISOString());
-        this.db.prepare("INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)")
-          .run(task, revision, "registered", contract.source, new Date().toISOString());
+        this.db
+          .prepare(
+            "INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)",
+          )
+          .run(
+            task,
+            revision,
+            JSON.stringify(contract),
+            new Date().toISOString(),
+          );
+        this.db
+          .prepare(
+            "INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)",
+          )
+          .run(
+            task,
+            revision,
+            "registered",
+            contract.source,
+            new Date().toISOString(),
+          );
       }
       this.db.exec("COMMIT");
     } catch (error) {
@@ -1051,20 +1360,61 @@ export class Journal {
     return backupDatabase(this.db, destination);
   }
 
-  confirmOmpBrief(task: string, expectedRevision: string, brief: Pick<TaskContract, "revision" | "objective" | "scope" | "acceptance" | "completion">, actor: string, ref: string, reason: string): void {
+  confirmOmpBrief(
+    task: string,
+    expectedRevision: string,
+    brief: Pick<
+      TaskContract,
+      "revision" | "objective" | "scope" | "acceptance" | "completion"
+    >,
+    actor: string,
+    ref: string,
+    reason: string,
+  ): void {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const current = this.workflow.current(task);
-      const state = this.db.prepare("SELECT state FROM tasks WHERE id=?").get(task);
-      if (state?.state !== "intake" || current.revision !== expectedRevision ||
-        !current.source.startsWith("omp-input:") || brief.revision === expectedRevision)
+      const state = this.db
+        .prepare("SELECT state FROM tasks WHERE id=?")
+        .get(task);
+      if (
+        state?.state !== "intake" ||
+        current.revision !== expectedRevision ||
+        !current.source.startsWith("omp-input:") ||
+        brief.revision === expectedRevision
+      )
         throw new Error("Unverified OMP intake and fresh revision required");
-      this.db.prepare("INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)")
-        .run(task, brief.revision, JSON.stringify({ ...current, ...brief, author: actor,
-          constraints: "Confirmed for audited interactive continuation only; no dispatch grant", source: ref }), new Date().toISOString());
-      this.db.prepare("UPDATE tasks SET state='active',brief_revision=? WHERE id=?").run(brief.revision, task);
-      this.db.prepare("INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)")
-        .run(task, brief.revision, "brief_confirmed", JSON.stringify({ reason, authority: actor, evidenceRef: ref }), new Date().toISOString());
+      this.db
+        .prepare(
+          "INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)",
+        )
+        .run(
+          task,
+          brief.revision,
+          JSON.stringify({
+            ...current,
+            ...brief,
+            author: actor,
+            constraints:
+              "Confirmed for audited interactive continuation only; no dispatch grant",
+            source: ref,
+          }),
+          new Date().toISOString(),
+        );
+      this.db
+        .prepare("UPDATE tasks SET state='active',brief_revision=? WHERE id=?")
+        .run(brief.revision, task);
+      this.db
+        .prepare(
+          "INSERT INTO task_progress(task_id,revision,state,evidence,created_at) VALUES(?,?,?,?,?)",
+        )
+        .run(
+          task,
+          brief.revision,
+          "brief_confirmed",
+          JSON.stringify({ reason, authority: actor, evidenceRef: ref }),
+          new Date().toISOString(),
+        );
       this.db.exec("COMMIT");
     } catch (error) {
       this.db.exec("ROLLBACK");
@@ -1072,12 +1422,22 @@ export class Journal {
     }
   }
 
-  private resolveOmpCandidate(input: { task: string; revision: string; candidate: string;
-    execution: string; checkRef: string }, actor: string) {
+  private resolveOmpCandidate(
+    input: {
+      task: string;
+      revision: string;
+      candidate: string;
+      execution: string;
+      checkRef: string;
+    },
+    actor: string,
+  ) {
     const current = this.workflow.current(input.task);
     if (current.author !== actor || current.revision !== input.revision)
       throw new Error("Current brief authority required");
-    const check = this.db.prepare(`SELECT journal_sequence, json_extract(payload,'$.audit.checkScope.path') AS scope
+    const check = this.db
+      .prepare(
+        `SELECT journal_sequence, json_extract(payload,'$.audit.checkScope.path') AS scope
       FROM events WHERE event_id=? AND source_id='omp-observed-v1'
       AND json_extract(payload,'$.execution')=? AND json_extract(payload,'$.taskId')=?
       AND json_extract(payload,'$.revision')=? AND json_extract(payload,'$.kind')='observed_tool'
@@ -1086,60 +1446,156 @@ export class Journal {
       AND json_extract(payload,'$.audit.exitCode')=0 AND json_array_length(payload,'$.audit.checks')>0
       AND coalesce(json_extract(payload,'$.audit.background'),0)=0
       AND json_extract(payload,'$.audit.checkScope.location') IN ('cwd','repo')
-      AND json_extract(payload,'$.candidate')=?`).get(input.checkRef, input.execution, input.task, input.revision, input.candidate);
-    const turn = this.db.prepare(`SELECT event_id FROM events WHERE source_id='omp-observed-v1'
+      AND json_extract(payload,'$.candidate')=?`,
+      )
+      .get(
+        input.checkRef,
+        input.execution,
+        input.task,
+        input.revision,
+        input.candidate,
+      );
+    const turn = this.db
+      .prepare(
+        `SELECT event_id FROM events WHERE source_id='omp-observed-v1'
       AND json_extract(payload,'$.execution')=? AND json_extract(payload,'$.taskId')=?
       AND json_extract(payload,'$.revision')=? AND json_extract(payload,'$.kind')='observed_turn_end'
-      AND journal_sequence>? ORDER BY journal_sequence LIMIT 1`).get(input.execution, input.task, input.revision, check?.journal_sequence ?? 0);
-    const session = this.db.prepare(`SELECT json_extract(payload,'$.cwd') AS cwd FROM events
+      AND journal_sequence>? ORDER BY journal_sequence LIMIT 1`,
+      )
+      .get(
+        input.execution,
+        input.task,
+        input.revision,
+        check?.journal_sequence ?? 0,
+      );
+    const session = this.db
+      .prepare(
+        `SELECT json_extract(payload,'$.cwd') AS cwd FROM events
       WHERE source_id='omp-observed-v1' AND json_extract(payload,'$.execution')=?
-      AND json_extract(payload,'$.kind')='observed_session' ORDER BY journal_sequence LIMIT 1`).get(input.execution);
-    if (typeof check?.scope !== "string" || typeof session?.cwd !== "string" || !turn ||
+      AND json_extract(payload,'$.kind')='observed_session' ORDER BY journal_sequence LIMIT 1`,
+      )
+      .get(input.execution);
+    if (
+      typeof check?.scope !== "string" ||
+      typeof session?.cwd !== "string" ||
+      !turn ||
       !this.ompContinuation.isCurrent(input.task, input.execution) ||
-      checkoutCandidate(resolve(session.cwd, check.scope)) !== input.candidate)
-      throw new Error("Current checked candidate, completed turn and unchanged checkout required");
+      checkoutCandidate(resolve(session.cwd, check.scope)) !== input.candidate
+    )
+      throw new Error(
+        "Current checked candidate, completed turn and unchanged checkout required",
+      );
     return String(turn.event_id);
   }
 
-  approveOmpCandidate(input: { task: string; revision: string; candidate: string;
-    execution: string; checkRef: string; evidenceRef: string }, actor: string): void {
+  approveOmpCandidate(
+    input: {
+      task: string;
+      revision: string;
+      candidate: string;
+      execution: string;
+      checkRef: string;
+      evidenceRef: string;
+    },
+    actor: string,
+  ): void {
     this.resolveOmpCandidate(input, actor);
     this.workflow.recordCandidateHumanApproval({ ...input, actor, omp: input });
   }
 
-  acceptOmpCandidate(input: { task: string; revision: string; candidate: string;
-    execution: string; checkRef: string; evidenceRef: string }, actor: string): void {
+  acceptOmpCandidate(
+    input: {
+      task: string;
+      revision: string;
+      candidate: string;
+      execution: string;
+      checkRef: string;
+      evidenceRef: string;
+    },
+    actor: string,
+  ): void {
     const turn = this.resolveOmpCandidate(input, actor);
-    this.workflow.acceptCandidateEvidence({ task: input.task, revision: input.revision, candidate: input.candidate,
-      actor, artifactIdentity: input.candidate, execution: input.execution, checks: [
+    this.workflow.acceptCandidateEvidence({
+      task: input.task,
+      revision: input.revision,
+      candidate: input.candidate,
+      actor,
+      artifactIdentity: input.candidate,
+      execution: input.execution,
+      checks: [
         { stage: "turn_ended", evidenceRef: turn },
         { stage: "result_received", evidenceRef: input.evidenceRef },
-        { stage: "artifact_verified", evidenceRef: `artifact:${input.candidate}` },
+        {
+          stage: "artifact_verified",
+          evidenceRef: `artifact:${input.candidate}`,
+        },
         { stage: "technical_accepted", evidenceRef: input.checkRef },
         { stage: "human_accepted", evidenceRef: input.evidenceRef },
-      ] });
+      ],
+    });
+  }
+
+  auditQuery(actor: string, input: unknown): unknown {
+    return runAuditQuery(this.db, actor, input, (task, revision) => {
+      const selected = revision ?? this.workflow.current(task).revision;
+      if (
+        !this.db
+          .prepare(
+            "SELECT 1 FROM task_contracts WHERE task_id=? AND revision=?",
+          )
+          .get(task, selected)
+      )
+        throw new Error("Task evidence unavailable");
+      return {
+        ...taskEvidenceDossier(this.db, task, selected, revision !== undefined),
+        ...(revision === undefined
+          ? { normalizedTaskUsage: this.usage.rebuild().tasks[task] ?? null }
+          : {}),
+      };
+    });
   }
 
   ompTaskEvidence(task: string, actor: string) {
     const contract = this.workflow.current(task);
-    if (contract.author !== actor && !contract.source.startsWith("omp-input:")) throw new Error("Task evidence authority required");
+    if (contract.author !== actor && !contract.source.startsWith("omp-input:"))
+      throw new Error("Task evidence authority required");
     const executions = this.ompContinuation.project(task);
     return {
-      task, revision: contract.revision, brief: contract, executions,
-      sources: this.db.prepare(`SELECT DISTINCT lifetime AS session, connection_epoch AS epoch
+      task,
+      revision: contract.revision,
+      brief: contract,
+      executions,
+      dossier: taskEvidenceDossier(this.db, task, contract.revision),
+      sources: this.db
+        .prepare(
+          `SELECT DISTINCT lifetime AS session, connection_epoch AS epoch
         FROM events WHERE source_id='omp-observed-v1' AND json_extract(payload,'$.taskId')=?
-        AND json_extract(payload,'$.kind')='observed_session'`).all(task),
-      checks: this.db.prepare(`SELECT event_id AS evidenceRef, json_extract(payload,'$.revision') AS revision,
+        AND json_extract(payload,'$.kind')='observed_session'`,
+        )
+        .all(task),
+      checks: this.db
+        .prepare(
+          `SELECT event_id AS evidenceRef, json_extract(payload,'$.revision') AS revision,
         json_extract(payload,'$.candidate') AS candidate, json_extract(payload,'$.execution') AS execution
         FROM events WHERE source_id='omp-observed-v1' AND json_extract(payload,'$.taskId')=?
-        AND json_extract(payload,'$.candidate') IS NOT NULL ORDER BY journal_sequence`).all(task),
-      coverage: executions.some(row => row.execution) ? "partial" : "unknown",
+        AND json_extract(payload,'$.candidate') IS NOT NULL ORDER BY journal_sequence`,
+        )
+        .all(task),
+      coverage: executions.some((row) => row.execution) ? "partial" : "unknown",
       usage: this.usage.rebuild().tasks[task] ?? null,
       provenance: this.executionProvenance.project(task),
-      decisions: this.db.prepare(`SELECT revision,state,evidence,created_at FROM task_progress
-        WHERE task_id=? AND state IN ('brief_confirmed','revised','human_approval_recorded') ORDER BY sequence`).all(task),
-      acceptance: this.db.prepare(`SELECT revision,candidate,stage,actor,evidence,created_at,invalidated
-        FROM task_acceptance WHERE task_id=? ORDER BY sequence`).all(task),
+      decisions: this.db
+        .prepare(
+          `SELECT revision,state,evidence,created_at FROM task_progress
+        WHERE task_id=? AND state IN ('brief_confirmed','revised','human_approval_recorded') ORDER BY sequence`,
+        )
+        .all(task),
+      acceptance: this.db
+        .prepare(
+          `SELECT revision,candidate,stage,actor,evidence,created_at,invalidated
+        FROM task_acceptance WHERE task_id=? ORDER BY sequence`,
+        )
+        .all(task),
     };
   }
 
@@ -1177,15 +1633,19 @@ export class Journal {
           `SELECT g.id,g.revision,g.task_id,g.resource,g.action,g.candidate,g.plan_revision,g.task_revision,g.issuer,g.expires_at,g.revoked_at,a.actor AS approval_actor,a.expires_at AS approval_expires_at FROM policy_grants g LEFT JOIN policy_approvals a ON a.grant_sequence=g.sequence ORDER BY g.sequence DESC LIMIT 256`,
         )
         .all();
-      const contractHistoryOmitted = Boolean(this.db.prepare(
-        `SELECT 1 FROM (
+      const contractHistoryOmitted = Boolean(
+        this.db
+          .prepare(
+            `SELECT 1 FROM (
           SELECT ROW_NUMBER() OVER (PARTITION BY t.id ORDER BY
             CASE WHEN c.revision=t.brief_revision THEN 0 ELSE 1 END,
             c.created_at DESC,c.revision DESC) AS position
           FROM (${VISIBLE_TASKS}) t
           JOIN task_contracts c ON c.task_id=t.id
         ) WHERE position>2 LIMIT 1`,
-      ).get());
+          )
+          .get(),
+      );
       const details = this.db
         .prepare(
           `WITH visible_tasks AS (${VISIBLE_TASKS}), ranked AS (
@@ -1363,7 +1823,9 @@ export class Journal {
             ).n > USAGE_SAMPLE_LIMIT,
         },
       };
-      const observations = [...this.transports].map((transport) => transport.snapshot());
+      const observations = [...this.transports].map((transport) =>
+        transport.snapshot(),
+      );
       return {
         version: 1,
         cursor,
