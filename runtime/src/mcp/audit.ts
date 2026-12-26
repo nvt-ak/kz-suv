@@ -270,23 +270,19 @@ function readOrigin(runtimeDir: string): string {
 }
 
 /** http.request never follows redirects, resolves no hostnames, and bounds response bytes/time. */
-function post(
+function postAudit(
   origin: string,
-  route: string,
-  headers: Record<string, string>,
+  token: string,
   body: unknown,
-): Promise<{ body: Record<string, unknown>; cookie: string | undefined }> {
-  const { promise, resolve, reject } = Promise.withResolvers<{
-    body: Record<string, unknown>;
-    cookie: string | undefined;
-  }>();
+): Promise<Record<string, unknown>> {
+  const { promise, resolve, reject } = Promise.withResolvers<Record<string, unknown>>();
   const data = JSON.stringify(body);
   const req = request(
-    `${origin}${route}`,
+    `${origin}/v1/audit-query`,
     {
       method: "POST",
       headers: {
-        ...headers,
+        authorization: `Bearer ${token}`,
         origin,
         "content-type": "application/json",
         "content-length": String(Buffer.byteLength(data)),
@@ -318,12 +314,7 @@ function post(
             Buffer.concat(chunks, size).toString("utf8"),
           );
           if (!object(body)) throw new Error("Invalid response");
-          resolve({
-            body,
-            cookie: res.headers["set-cookie"]
-              ?.find((cookie) => /^kz_session=[a-f0-9]{64};/.test(cookie))
-              ?.split(";")[0],
-          });
+          resolve(body);
         } catch {
           reject(new Error("Invalid response"));
         }
@@ -349,34 +340,9 @@ export function createHttpAuditBackend(runtimeDir: string): AuditBackend {
           path.join(runtimeDir, OPERATOR_CREDENTIAL_FILE),
         );
         if (!operator) throw new Error("Missing operator");
-        const session = await post(
-          origin,
-          "/v1/session",
-          { authorization: `Bearer ${operator.token}` },
-          {},
-        );
-        if (
-          !session.cookie ||
-          typeof session.body.csrf !== "string" ||
-          !/^[a-f0-9]{64}$/.test(session.body.csrf)
-        )
-          throw new Error("Invalid session");
-        const result = await post(
-          origin,
-          "/v1/audit-query",
-          { cookie: session.cookie, "x-csrf-token": session.body.csrf },
-          { name, arguments: args },
-        );
-        // Never return session material, even if an endpoint accidentally reflects it.
-        const serialized = JSON.stringify(redactValue(result.body));
-        const clean = [
-          operator.token,
-          session.body.csrf,
-          session.cookie.slice("kz_session=".length),
-        ].reduce(
-          (text, secret) => text.split(secret).join("[REDACTED]"),
-          serialized,
-        );
+        const result = await postAudit(origin, operator.token, { name, arguments: args });
+        // Never return the bearer, even if an endpoint accidentally reflects it.
+        const clean = JSON.stringify(redactValue(result)).replaceAll(operator.token, "[REDACTED]");
         return JSON.parse(clean) as Record<string, unknown>;
       } catch {
         throw new Error("Audit query unavailable");

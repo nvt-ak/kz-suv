@@ -221,6 +221,13 @@ export class WebGateway {
     return JSON.parse(content);
   }
 
+  private authenticateOperator(req: IncomingMessage) {
+    const credential = req.headers.authorization;
+    if (typeof credential !== "string" || !/^Bearer [a-f0-9]{64}$/.test(credential)) return;
+    const operator = readOperator(path.join(this.runtimeDir, OPERATOR_CREDENTIAL_FILE));
+    if (operator && timingSafeEqual(Buffer.from(credential.slice(7)), Buffer.from(operator.token))) return operator;
+  }
+
   private async handle(
     req: IncomingMessage,
     res: ServerResponse,
@@ -250,25 +257,28 @@ export class WebGateway {
           "dashboard.js",
           "text/javascript; charset=utf-8",
         );
+      // MCP audit is read-only and uses an explicit bearer, never a browser session.
+      if (method === "POST" && req.url === "/v1/audit-query") {
+        if (req.headers.origin !== origin || req.headers["content-type"] !== "application/json")
+          return this.send(res, 403, { error: "FORBIDDEN" });
+        const operator = this.authenticateOperator(req);
+        if (!operator) return this.send(res, 401, { error: "UNAUTHORIZED" });
+        try {
+          return this.send(res, 200, this.journal.auditQuery(operator.principal, await this.body(req)));
+        } catch (error) {
+          return error instanceof z.ZodError || error instanceof SyntaxError
+            ? this.send(res, 400, { error: "INVALID_INPUT" })
+            : this.send(res, 403, { error: "AUDIT_REQUEST_REFUSED" });
+        }
+      }
       if (method === "POST" && req.url === "/v1/session") {
         if (
           req.headers.origin !== origin ||
           req.headers["content-type"] !== "application/json"
         )
           return this.send(res, 403, { error: "FORBIDDEN" });
-        const operator = readOperator(
-          path.join(this.runtimeDir, OPERATOR_CREDENTIAL_FILE),
-        );
-        const credential = req.headers.authorization;
-        if (
-          !operator ||
-          typeof credential !== "string" ||
-          !/^Bearer [a-f0-9]{64}$/.test(credential) ||
-          !timingSafeEqual(
-            Buffer.from(credential.slice(7)),
-            Buffer.from(operator.token),
-          )
-        )
+        const operator = this.authenticateOperator(req);
+        if (!operator)
           return this.send(res, 401, { error: "UNAUTHORIZED" });
         const sessionId = randomBytes(32).toString("hex"),
           csrf = randomBytes(32).toString("hex");
@@ -305,25 +315,6 @@ export class WebGateway {
         this.sessions.delete(cookie!);
         this.saveSessions();
         return this.send(res, 401, { error: "UNAUTHORIZED" });
-      }
-      if (method === "POST" && req.url === "/v1/audit-query") {
-        if (
-          req.headers.origin !== origin ||
-          req.headers["x-csrf-token"] !== session.csrf ||
-          req.headers["content-type"] !== "application/json"
-        )
-          return this.send(res, 403, { error: "FORBIDDEN" });
-        try {
-          return this.send(
-            res,
-            200,
-            this.journal.auditQuery(session.actor, await this.body(req)),
-          );
-        } catch (error) {
-          return error instanceof z.ZodError || error instanceof SyntaxError
-            ? this.send(res, 400, { error: "INVALID_INPUT" })
-            : this.send(res, 403, { error: "AUDIT_REQUEST_REFUSED" });
-        }
       }
       if (
         method === "GET" &&

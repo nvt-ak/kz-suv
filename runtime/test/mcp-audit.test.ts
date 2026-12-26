@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { PassThrough, Readable, Writable } from "node:stream";
 import { createServer } from "node:http";
 import type { RequestListener, Server } from "node:http";
-import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createHttpAuditBackend, MAX_FRAME_BYTES, MCP_VERSIONS, serveAuditMcp } from "../src/mcp/audit.js";
@@ -141,8 +141,31 @@ describe("authenticated loopback audit backend", () => {
     try {
       register("mine", "operator"); register("other", "different"); register("baseline", "operator");
       gateway = await WebGateway.start(journal, directory, 0);
+      const origin = `http://127.0.0.1:${gateway.port}`;
+      const operatorFile = path.join(directory, "policy.operator.json");
+      const sessionFile = path.join(directory, "web.sessions.json");
       const backend = createHttpAuditBackend(directory);
       const result = await backend.query("get_task_evidence", { task_id: "mine", revision: "r1" });
+      expect(() => readFileSync(sessionFile)).toThrow(expect.objectContaining({ code: "ENOENT" }));
+      const browser = await fetch(`${origin}/v1/session`, { method: "POST", headers: {
+        origin, authorization: `Bearer ${"a".repeat(64)}`, "content-type": "application/json",
+      }, body: "{}" });
+      expect(browser.status).toBe(200);
+      const browserSession = await browser.json() as { csrf: string };
+      const cookie = browser.headers.get("set-cookie")!.split(";")[0]!;
+      const before = readFileSync(sessionFile);
+      await Promise.all(Array.from({ length: 8 }, () => backend.query("get_task_evidence", { task_id: "mine" })));
+      expect(readFileSync(sessionFile)).toEqual(before);
+      const audit = (headers: Record<string, string>) => fetch(`${origin}/v1/audit-query`, {
+        method: "POST", headers: { origin, "content-type": "application/json", ...headers },
+        body: JSON.stringify({ name: "get_task_evidence", arguments: { task_id: "mine" } }),
+      });
+      expect((await audit({ cookie, "x-csrf-token": browserSession.csrf })).status).toBe(401);
+      expect((await audit({ origin: "http://localhost", authorization: `Bearer ${"a".repeat(64)}` })).status).toBe(403);
+      writeFileSync(operatorFile, JSON.stringify({ principal: "operator", token: "d".repeat(64) }));
+      expect((await audit({ authorization: `Bearer ${"a".repeat(64)}` })).status).toBe(401);
+      await expect(backend.query("get_task_evidence", { task_id: "mine" })).resolves.toMatchObject({ version: 1 });
+      expect(readFileSync(sessionFile)).toEqual(before);
       expect(result).toMatchObject({ version: 1, executions: { count: 0, coverage: "unknown" } });
       expect(JSON.stringify(result)).not.toContain("Private objective");
       await expect(backend.query("get_task_evidence", { task_id: "other" })).rejects.toThrow("Audit query unavailable");
@@ -151,7 +174,7 @@ describe("authenticated loopback audit backend", () => {
     } finally { await gateway?.close(); journal.close(); }
   });
 
-  it("uses browser session, cookie and standard CSRF, never exposing credentials", async () => {
+  it("sends one bearer-authenticated audit request and redacts reflected credentials", async () => {
     const seen: unknown[] = [];
     const setup = await fixture((req, res) => {
       const body: Buffer[] = [];
@@ -159,17 +182,13 @@ describe("authenticated loopback audit backend", () => {
       req.on("end", () => {
         seen.push({ method: req.method, url: req.url, headers: req.headers, body: JSON.parse(Buffer.concat(body).toString()) });
         res.setHeader("Content-Type", "application/json");
-        if (req.url === "/v1/session") {
-          res.setHeader("Set-Cookie", `kz_session=${"b".repeat(64)}; HttpOnly; SameSite=Strict; Path=/v1`);
-          res.end(JSON.stringify({ csrf: "c".repeat(64), actor: "operator" }));
-        } else res.end(JSON.stringify({ coverage: "partial", reflection: "a".repeat(64) }));
+        res.end(JSON.stringify({ coverage: "partial", reflection: "a".repeat(64) }));
       });
     });
     const result = await createHttpAuditBackend(setup.directory).query("get_task_evidence", { task_id: "t" });
     expect(seen).toEqual([
-      expect.objectContaining({ method: "POST", url: "/v1/session", headers: expect.objectContaining({ origin: setup.origin, authorization: `Bearer ${"a".repeat(64)}` }) }),
       expect.objectContaining({ method: "POST", url: "/v1/audit-query", body: { name: "get_task_evidence", arguments: { task_id: "t" } }, headers: expect.objectContaining({
-        origin: setup.origin, cookie: `kz_session=${"b".repeat(64)}`, "x-csrf-token": "c".repeat(64), "content-type": "application/json",
+        origin: setup.origin, authorization: `Bearer ${"a".repeat(64)}`, "content-type": "application/json",
       }) }),
     ]);
     expect(result.coverage).toBe("partial");
