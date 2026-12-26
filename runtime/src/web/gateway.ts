@@ -8,10 +8,21 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypt
 import { closeSync, constants, fstatSync, openSync, renameSync, writeFileSync, unlinkSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import type { Journal } from "../persistence/journal.js";
+import { redactText } from "../logging/redact.js";
 import { readOperator, OPERATOR_CREDENTIAL_FILE } from "../ipc/gateway.js";
 import path from "node:path";
 
 const host = "127.0.0.1";
+const auditId = z.string().trim().min(1).max(128);
+const auditText = z.string().trim().min(1).max(2048);
+const candidateSchema = z.strictObject({
+  revision: auditId, candidate: z.string().regex(/^sha256:[a-f0-9]{64}$/),
+  execution: auditId, checkRef: auditText,
+});
+const correctionSchema = z.strictObject({
+  expectedRevision: auditId, revision: auditId, objective: auditText, scope: auditText,
+  acceptance: auditText, completion: auditText, reason: auditText,
+});
 const scopeSchema = z.strictObject({
   id: z.string().min(1).max(128),
   revision: z.string().min(1).max(128),
@@ -266,6 +277,56 @@ export class WebGateway {
           if (error instanceof Error && error.message === "Unknown task")
             return this.send(res, 404, { error: "NOT_FOUND" });
           throw error;
+        }
+      }
+      const auditRoute = /^\/v1\/tasks\/([A-Za-z0-9._-]{1,128})\/omp-audit(?:\/(confirm|correction|approve|accept|revoke))?$/.exec(req.url);
+      if (auditRoute) {
+        const task = auditRoute[1]!;
+        try {
+          if (method === "GET" && !auditRoute[2])
+            return this.send(res, 200, this.journal.ompTaskEvidence(task, session.actor));
+          if (method !== "POST" || process.env.KZ_SUV_OMP_CONTINUATION !== "1" ||
+            req.headers.origin !== origin || req.headers["x-csrf-token"] !== session.csrf ||
+            req.headers["content-type"] !== "application/json")
+            return this.send(res, 403, { error: "FORBIDDEN" });
+          const body = await this.body(req);
+          const current = this.journal.workflow.current(task);
+          const action = auditRoute[2];
+          if (action !== "confirm" && current.author !== session.actor)
+            return this.send(res, 403, { error: "FORBIDDEN" });
+          if (action === "revoke") {
+            const parsed = z.strictObject({ linkId: auditId }).safeParse(body);
+            if (!parsed.success) return this.send(res, 400, { error: "INVALID_INPUT" });
+            this.journal.ompContinuation.revoke(parsed.data.linkId, session.actor, task);
+            return this.send(res, 200, { revoked: true });
+          }
+          if (action === "approve" || action === "accept") {
+            const parsed = candidateSchema.safeParse(body);
+            if (!parsed.success) return this.send(res, 400, { error: "INVALID_INPUT" });
+            const input = { ...parsed.data, task, evidenceRef: `human-${action}:${randomUUID()}` };
+            if (action === "approve") this.journal.approveOmpCandidate(input, session.actor);
+            else this.journal.acceptOmpCandidate(input, session.actor);
+            return this.send(res, 200, { evidenceRef: input.evidenceRef });
+          }
+          if (action !== "confirm" && action !== "correction")
+            return this.send(res, 404, { error: "NOT_FOUND" });
+          if (action === "correction" && !/^human-(confirm|correction):/.test(current.source))
+            return this.send(res, 403, { error: "FORBIDDEN" });
+          const parsed = correctionSchema.safeParse(body);
+          if (!parsed.success) return this.send(res, 400, { error: "INVALID_INPUT" });
+          const change = parsed.data;
+          if (change.expectedRevision !== current.revision)
+            return this.send(res, 409, { error: "STALE_BRIEF" });
+          const ref = `human-${action}:${randomUUID()}`;
+          const brief = { revision: change.revision, objective: redactText(change.objective),
+            scope: redactText(change.scope), acceptance: redactText(change.acceptance), completion: redactText(change.completion) };
+          const reason = redactText(change.reason);
+          if (action === "confirm") this.journal.confirmOmpBrief(task, change.expectedRevision, brief, session.actor, ref, reason);
+          else this.journal.workflow.revise(task, change.revision, { ...current, ...brief, source: ref },
+            reason, session.actor, ref);
+          return this.send(res, 200, { revision: change.revision, evidenceRef: ref });
+        } catch {
+          return this.send(res, 403, { error: "AUDIT_REQUEST_REFUSED" });
         }
       }
       if (method === "GET" && req.url === "/v1/session")

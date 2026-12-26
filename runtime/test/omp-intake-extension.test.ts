@@ -1,4 +1,10 @@
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { createConnection } from "node:net";
+import type { Envelope } from "../src/ipc/protocol.js";
+import { envelope, Frames } from "../src/ipc/protocol.js";
+import { LocalClient } from "../src/ipc/client.js";
+import { WebGateway } from "../src/web/gateway.js";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
@@ -33,12 +39,148 @@ function startExtension(options: { cwd?: string } = {}) {
   let session = "session-one";
   const cwd = options.cwd ?? dir;
   const context = { sessionManager: { getSessionId: () => session, getCwd: () => cwd }, ui: { notify: (message: string) => { notifications.push(message); } }, isIdle: () => true, hasPendingMessages: () => false };
-  activate({ on: (event, handler) => handlers.set(event, handler) });
+  let command: ((args: string) => Promise<void>) | undefined;
+  const sent: string[] = [];
+  activate({ on: (event, handler) => handlers.set(event, handler),
+    registerCommand: (_name, { handler }) => { command = args => handler(args, context); },
+    sendUserMessage: prompt => { sent.push(prompt); },
+  });
   const input = (text: string, source: string = "interactive") => handlers.get("input")!({ text, source }, context);
   const emit = (event: string, payload: unknown = {}) => handlers.get(event)?.(payload, context);
   const shutdown = () => handlers.get("session_shutdown")?.({}, context);
-  return { input, notifications, emit, shutdown, setSession: (id: string) => { session = id; } };
+  return { input, notifications, emit, shutdown, sent, resume: (args: object) => command!(JSON.stringify(args)),
+    setSession: (id: string) => { session = id; } };
 }
+
+it("audits two OMP sessions across correction, lost receipt and candidate replacement", async () => {
+  const repo = path.join(realpathSync(dir), "checkout");
+  mkdirSync(repo);
+  const git = (...args: string[]) => execFileSync("git", ["-c", "core.hooksPath=/dev/null", ...args], { cwd: repo });
+  git("init", "-q");
+  writeFileSync(path.join(repo, "output.txt"), "initial");
+  writeFileSync(path.join(repo, "package.json"), JSON.stringify({ scripts: {
+    test: "node -e \"if (!require('node:fs').readFileSync('output.txt', 'utf8').trim()) process.exit(1)\"",
+  } }));
+  git("add", "output.txt", "package.json");
+  git("-c", "user.name=Audit", "-c", "user.email=audit@example.test", "commit", "-qm", "Initial");
+  const web = await WebGateway.start(journal, dir);
+  const operatorToken = "b".repeat(64);
+  const base = `http://127.0.0.1:${web.port}`;
+  const ext = startExtension({ cwd: repo });
+  try {
+    const login = await fetch(`${base}/v1/session`, { method: "POST", headers: {
+      origin: base, authorization: `Bearer ${operatorToken}`, "content-type": "application/json",
+    } });
+    expect(login.status).toBe(200);
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!;
+    const { csrf } = await login.json();
+    ext.input("Initial request");
+    const task = await vi.waitFor(() => {
+      const row = journal.db.prepare("SELECT id FROM tasks").get();
+      expect(row?.id).toBeDefined();
+      return String(row!.id);
+    });
+    const route = `${base}/v1/tasks/${task}/omp-audit`;
+    const get = async () => {
+      const response = await fetch(route, { headers: { cookie } });
+      expect(response.status).toBe(200);
+      return await response.json() as {
+        coverage: string;
+        executions: { target_session: string; target_epoch: string; run: number }[];
+        checks: { revision: string; execution: string; candidate: string; evidenceRef: string }[];
+        acceptance: { stage: string; candidate: string; revision: string }[];
+      };
+    };
+    const post = (action: string, body: object, csrfToken = csrf) => fetch(`${route}/${action}`, {
+      method: "POST", headers: { cookie, origin: base, "content-type": "application/json", "x-csrf-token": csrfToken },
+      body: JSON.stringify(body),
+    });
+    const brief = { expectedRevision: "r1", revision: "r2", objective: "Deliver result", scope: "Checkout", acceptance: "Passing check", completion: "Review result", reason: "Confirm intent" };
+    await vi.waitFor(() => expect(journal.ompTaskEvidence(task, "operator").sources).toHaveLength(1));
+    expect((await get()).coverage).toBe("unknown");
+    expect((await post("confirm", brief)).status).toBe(403);
+    vi.stubEnv("KZ_SUV_OMP_CONTINUATION", "1");
+    expect((await post("confirm", brief, "invalid")).status).toBe(403);
+    expect((await post("confirm", brief)).status).toBe(200);
+    await ext.resume({ taskId: task, revision: "r2", evidence: "Confirmed brief", prompt: "Work on C1" });
+    expect(ext.sent).toEqual(["Work on C1"]);
+    const check = () => {
+      ext.emit("agent_start");
+      ext.emit("tool_execution_start", { toolCallId: "check", toolName: "bash", args: { command: "npm test" } });
+      const output = execFileSync("npm", ["test"], { cwd: repo, encoding: "utf8" });
+      ext.emit("tool_execution_end", { toolCallId: "check", isError: false, result: { content: [{ text: `${output}\n[exit code 0]` }] } });
+      ext.emit("agent_end");
+    };
+    check();
+    const checked = async (count: number) => vi.waitFor(async () => {
+      const report = await get();
+      expect(report.checks).toHaveLength(count);
+      const { revision, execution, candidate, evidenceRef: checkRef } = report.checks.at(-1)!;
+      const end = journal.db.prepare("SELECT 1 FROM events WHERE json_extract(payload,'$.kind')='observed_turn_end' AND json_extract(payload,'$.execution')=?").get(execution!);
+      expect(end).toBeDefined();
+      return { revision, execution, candidate, checkRef };
+    });
+    const c1 = await checked(1);
+    expect((await post("approve", c1)).status).toBe(200);
+    const first = (await get()).executions[0]!;
+    expect((await post("correction", brief)).status).toBe(409);
+    expect((await post("correction", { ...brief, expectedRevision: "r2", revision: "r3", reason: "Correct scope" })).status).toBe(200);
+    expect((await post("accept", c1)).status).toBe(403);
+    ext.setSession("session-two");
+    await ext.resume({ taskId: task, revision: "r3", evidence: "Corrected brief", prompt: "Work on C2",
+      sourceSession: first.target_session, sourceEpoch: first.target_epoch });
+    expect(ext.sent).toEqual(["Work on C1", "Work on C2"]);
+    writeFileSync(path.join(repo, "output.txt"), "corrected candidate");
+    check();
+    const c2 = await checked(2);
+    expect(c2.candidate).not.toBe(c1.candidate);
+    expect((await post("approve", { ...c2, checkRef: c1.checkRef })).status).toBe(403);
+    expect((await post("accept", c2)).status).toBe(403);
+    expect((await post("approve", c2)).status).toBe(200);
+    writeFileSync(path.join(repo, "output.txt"), "edited after check");
+    expect((await post("accept", c2)).status).toBe(403);
+    writeFileSync(path.join(repo, "output.txt"), "corrected candidate");
+    expect((await post("accept", c2)).status).toBe(200);
+
+    const late = { kind: "usage", sessionId: first.target_session, epoch: first.target_epoch,
+      sequence: 90, run: first.run, observedAt: new Date().toISOString(), sampleId: "late", usageSequence: 1,
+      responseId: "provider-id", usage: { input: 3, output: 5 },
+    };
+    const lost = createConnection(socket);
+    try {
+      const hello = Promise.withResolvers<void>();
+      lost.once("error", hello.reject);
+      const frames = new Frames(65536);
+      lost.on("data", chunk => frames.push(chunk, value => {
+        if ((value as Envelope).family === "hello") { lost.pause(); hello.resolve(); }
+      }));
+      const wire = (family: Envelope["family"], payload: object) =>
+        lost.write(JSON.stringify(envelope(family, payload, { clientId: "lost-receipt", component: "test" })) + "\n");
+      wire("hello", { token: operatorToken, versions: [1] });
+      await hello.promise;
+      wire("task.observe", late);
+      await vi.waitFor(() => expect(journal.usage.rebuild().tasks[task]?.samples).toBe(1));
+    } finally { lost.destroy(); }
+    const result = Promise.withResolvers<Envelope>();
+    const replay = new LocalClient(socket, "replay", message => {
+      if (message.family === "command.result" || message.family === "error") result.resolve(message);
+    });
+    try {
+      await replay.open({ operatorToken });
+      replay.send("task.observe", late);
+      expect((await result.promise).payload).toMatchObject({ recorded: false, taskId: task });
+    } finally { replay.close(); }
+    expect(journal.usage.rebuild().tasks[task]).toMatchObject({ samples: 1, counters: { input: 3, output: 5 } });
+    const usage = journal.db.prepare("SELECT record FROM usage_samples").get();
+    expect(JSON.parse(String(usage?.record)).attribution).toMatchObject({ briefRevision: "r2", executionId: c1.execution });
+    expect((await get()).acceptance.filter(row => row.stage === "human_accepted")).toEqual([
+      expect.objectContaining({ candidate: c2.candidate, revision: "r3" }),
+    ]);
+  } finally {
+    await ext.shutdown();
+    await web.close();
+  }
+});
 
 it("intakes first interactive prompt once, ignoring extension messages and subsequent prompts", async () => {
   const ext = startExtension();

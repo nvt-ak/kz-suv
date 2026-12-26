@@ -32,11 +32,14 @@ type ToolAttempt = Identity & { kind: "attempt"; subject: string; call: string; 
  retryOf?: string; commandAttempt?: string; nativeCorrelation?: string };
 type InstructionSource = Identity & { kind: "source"; subject: string; instructionKind: "skill" | "rule";
  reference: string; revision?: string; hash?: string; scope: string; precedence?: string; overrideEvidence?: string };
-type Exposure = Identity & { kind: "exposure"; subject: string; instruction: string; level: "available" | "loaded" };
+type Exposure = Identity & { kind: "exposure"; subject: string; instruction: string; sourceVersionId: string;
+ level: "available" | "loaded" | "context_injected" };
 type Claim = Identity & { kind: "claim"; subject: string; instruction: string; action: string };
 type Compliance = Identity & { kind: "compliance"; subject: string; instruction: string; obligation: string;
  action: string; assessor: string; rationale: string; decision: "confirmed" | "disputed" | "dismissed";
- verdict: "compliant" | "violation" | "unresolved" | "valid_override"; precedenceEvidence?: string };
+ verdict: "compliant" | "violation" | "unresolved" | "valid_override";
+ sourceVersionId: string; exposureId: string; actionId: string; submittedBy: string;
+ precedenceExposureId?: string; overrideDecisionId?: string };
 type Effectiveness = Identity & { kind: "effectiveness"; subject: string; instruction: string;
  outcome: string; assessor: string; method: string; sampleSize: number; cohort: string;
  verdict: "unknown" | "association" | "verified_prevention" | "verified_detection" | "rework" | "overhead";
@@ -44,8 +47,9 @@ type Effectiveness = Identity & { kind: "effectiveness"; subject: string; instru
 type Interpretation = Identity & { kind: "interpretation"; subject: string; call: string;
  assessor: string; rationale: string; verdict: "correct" | "misinterpreted" | "unresolved" };
 export type ProvenanceRecord = ToolCall | ToolAttempt | InstructionSource | Exposure | Claim | Compliance | Effectiveness | Interpretation;
-export type ComplianceAssessment = Pick<Compliance, "instruction" | "obligation" | "action" | "assessor" | "rationale" | "decision" | "verdict" | "evidence"> &
- { task: string; precedenceEvidence?: string | undefined; supersedes?: string | undefined };
+type ReviewTarget = { task: string; exposureId: string; actionId: string; obligation: string };
+export type ComplianceAssessment = ReviewTarget & Pick<Compliance, "action" | "assessor" | "rationale" | "decision" | "verdict" | "evidence"> &
+ { precedenceExposureId?: string | undefined; overrideDecisionId?: string | undefined; supersedes?: string | undefined };
 type Row = { id: string; kind: ProvenanceRecord["kind"]; subject: string; supersedes: string | null;
  task: string | null; brief_revision: string | null; assignment: string | null; execution: string | null;
  candidate: string | null; source: string; source_identity: string | null; evidence: string; observed_at: string;
@@ -59,7 +63,12 @@ export class ExecutionProvenance {
   for (const s of [v.subject, v.source, v.evidence, v.observedAt]) need(s);
   if (v.kind === "call") { need(v.tool); need(v.operation); }
   if (v.kind === "source") { need(v.reference); need(v.scope); if (!v.revision && !v.hash) throw new Error("Instruction revision or hash required"); }
-  if (v.kind === "exposure" || v.kind === "claim" || v.kind === "compliance" || v.kind === "effectiveness") {
+  if (v.kind === "exposure" || v.kind === "compliance") {
+   const version = this.row("source", v.sourceVersionId);
+   if (!version || version.subject !== v.instruction || version.task !== v.task)
+    throw new Error("Instruction source version not recorded for task");
+  }
+  if (v.kind === "claim" || v.kind === "effectiveness") {
    need(v.instruction);
    if (!this.current("source",v.instruction)) throw new Error("Instruction source not recorded");
   }
@@ -78,8 +87,8 @@ export class ExecutionProvenance {
   }
   if (v.kind === "compliance") {
    for (const s of [v.obligation,v.action,v.assessor,v.rationale]) need(s);
-   if (v.verdict === "valid_override" && !v.precedenceEvidence) throw new Error("Override evidence required");
-   if (v.verdict === "violation" && !v.precedenceEvidence) throw new Error("Precedence evidence required");
+   if (v.verdict === "valid_override" && !v.overrideDecisionId) throw new Error("Override decision required");
+   if (v.verdict === "violation" && !v.precedenceExposureId) throw new Error("Precedence exposure required");
   }
   if (v.kind === "effectiveness") {
    for (const s of [v.outcome,v.assessor,v.method,v.cohort,v.rationale,v.uncertainty]) need(s);
@@ -96,22 +105,71 @@ export class ExecutionProvenance {
   return id;
  }
 
- /** Records an operator-attested assessment; identity comes from retained exposure, never from the caller. */
- assess({ task, supersedes, precedenceEvidence, ...assessment }: ComplianceAssessment, principal: string): string {
-  const exposure = this.db.prepare(`SELECT brief_revision,assignment,execution FROM execution_provenance r
-   WHERE kind='exposure' AND task=? AND json_extract(data,'$.instruction')=?
-   AND NOT EXISTS(SELECT 1 FROM execution_provenance next WHERE next.supersedes=r.id)
-   ORDER BY rowid DESC LIMIT 1`).get(task,assessment.instruction) as Pick<Row,"brief_revision"|"assignment"|"execution">|undefined;
-  if (!exposure) throw new Error("Instruction exposure not recorded for task");
-  // One current assessment per obligation: a changed verdict must supersede it, not sit beside it.
-  const subject = `compliance:${createHash("sha256").update(JSON.stringify([task,assessment.instruction,assessment.obligation])).digest("hex")}`;
-  if (!supersedes && this.current("compliance",subject)) throw new Error("Obligation already assessed; correction must supersede it");
-  return this.record({ ...assessment, kind: "compliance", subject, task,
-   ...(exposure.brief_revision ? { briefRevision: exposure.brief_revision } : {}),
-   ...(exposure.assignment ? { assignment: exposure.assignment } : {}),
-   ...(exposure.execution ? { execution: exposure.execution } : {}),
-   ...(precedenceEvidence ? { precedenceEvidence } : {}), ...(supersedes ? { supersedes } : {}),
-   source: `operator:${principal}`, observedAt: new Date().toISOString(), coverage: "partial" });
+ private row(kind: Row["kind"], id: string): Row | undefined {
+  return this.db.prepare("SELECT * FROM execution_provenance WHERE kind=? AND id=?").get(kind, id) as Row | undefined;
+ }
+
+ private sameExecution(a: Row, b: Row): boolean {
+  return a.task === b.task && a.brief_revision === b.brief_revision && a.assignment === b.assignment && a.execution === b.execution;
+ }
+
+ private delivered(id: string, task: string) {
+  const row = this.row("exposure", id);
+  if (!row || row.task !== task || !row.brief_revision || !row.execution || row.coverage !== "observed")
+   throw new Error("Complete instruction exposure not recorded for task");
+  const data = JSON.parse(row.data) as Exposure;
+  const version = data.sourceVersionId && this.row("source", data.sourceVersionId);
+  if (!version || version.task !== task || version.subject !== data.instruction ||
+      (data.level !== "loaded" && data.level !== "context_injected"))
+   throw new Error("Version-pinned instruction delivery required");
+  return { row, data, revision: row.brief_revision, execution: row.execution };
+ }
+
+ private review(target: ReviewTarget) {
+  const exposure = this.delivered(target.exposureId, target.task);
+  const action = this.row("attempt", target.actionId);
+  if (!action || action.coverage !== "observed" || !this.sameExecution(exposure.row, action))
+   throw new Error("Observed action must belong to the same execution and brief revision");
+  return exposure;
+ }
+
+ private overrideScope(target: ReviewTarget): string {
+  return JSON.stringify([target.exposureId, target.actionId, target.obligation]);
+ }
+
+ /** Explicit authority decision, separate from submission of a review. */
+ authorizeOverride(target: ReviewTarget & { rationale: string }, principal: string): string {
+  const { revision } = this.review(target);
+  const id = randomUUID();
+  this.db.prepare(`INSERT INTO approvals(id,task_id,actor_identity,action,scope,revision,granted_at)
+   VALUES (?,?,?,'rule.override',?,?,?)`).run(id, target.task, principal,
+     JSON.stringify({ target: this.overrideScope(target), rationale: target.rationale }), revision, new Date().toISOString());
+  return id;
+ }
+
+ /** Records a submitted assessment; a named reviewer is not an authenticated identity. */
+ assess(input: ComplianceAssessment, principal: string): string {
+  const { task, supersedes, precedenceExposureId, overrideDecisionId, ...assessment } = input;
+  const { row, data, revision, execution } = this.review(input);
+  if (precedenceExposureId) {
+   const precedence = this.delivered(precedenceExposureId, task);
+   if (!this.sameExecution(row, precedence.row) || precedence.data.instruction === data.instruction)
+    throw new Error("Precedence evidence must reference a different instruction in the same execution");
+  }
+  if (overrideDecisionId && !this.db.prepare(`SELECT 1 FROM approvals WHERE id=? AND task_id=?
+   AND revision=? AND action='rule.override' AND json_extract(scope,'$.target')=? AND revoked_at IS NULL`)
+   .get(overrideDecisionId, task, revision, this.overrideScope(input))) throw new Error("Scoped override decision required");
+  const subject = `compliance:${createHash("sha256").update(JSON.stringify([
+   task, revision, row.assignment, execution, data.sourceVersionId, assessment.obligation,
+  ])).digest("hex")}`;
+  const current = this.currentRecord("compliance", subject);
+  if (supersedes ? current?.id !== supersedes || current.data.exposureId !== assessment.exposureId || current.data.actionId !== assessment.actionId : current)
+   throw new Error("Assessment correction must target the current verdict and its original evidence");
+  return this.record({ ...assessment, kind: "compliance", subject, task, briefRevision: revision, execution,
+   instruction: data.instruction, sourceVersionId: data.sourceVersionId, submittedBy: principal,
+   ...(row.assignment ? { assignment: row.assignment } : {}),
+   ...(precedenceExposureId ? { precedenceExposureId } : {}), ...(overrideDecisionId ? { overrideDecisionId } : {}),
+   ...(supersedes ? { supersedes } : {}), source: `operator:${principal}`, observedAt: new Date().toISOString(), coverage: "partial" });
  }
 
  currentRecord(kind: Row["kind"], subject: string): { id: string; data: Record<string, unknown> } | undefined {
@@ -126,8 +184,8 @@ export class ExecutionProvenance {
  }
 
  project(task: string) {
-  const rows = this.db.prepare(`SELECT * FROM execution_provenance r WHERE r.task=? AND NOT EXISTS
-   (SELECT 1 FROM execution_provenance next WHERE next.supersedes=r.id)`).all(task) as unknown as Row[];
+  const rows = this.db.prepare(`SELECT * FROM execution_provenance r WHERE r.task=? AND (r.kind='source' OR NOT EXISTS
+   (SELECT 1 FROM execution_provenance next WHERE next.supersedes=r.id))`).all(task) as unknown as Row[];
   const byKind = <K extends ProvenanceRecord["kind"]>(kind: K) => rows.filter(r => r.kind === kind).map(r => ({...r,...JSON.parse(r.data) as Extract<ProvenanceRecord,{kind:K}>}));
   const calls = byKind("call"), attempts = byKind("attempt"), sources = byKind("source");
   const exposures = byKind("exposure"), claims = byKind("claim"), compliance = byKind("compliance");

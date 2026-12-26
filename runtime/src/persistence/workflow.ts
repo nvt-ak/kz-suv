@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { randomUUID } from "node:crypto";
 import type { Policy } from "./policy.js";
 
 const required = (value: string): string => {
@@ -255,9 +256,11 @@ export class WorkflowEngine {
     contract: TaskContract,
     reason: string,
     authority: string,
+    evidenceRef?: string,
   ): void {
     required(reason);
     required(authority);
+    if (evidenceRef !== undefined) required(evidenceRef);
     if (contract.task !== task || contract.revision !== revision)
       throw new Error("Revision identity mismatch");
     this.validate(contract);
@@ -282,7 +285,12 @@ export class WorkflowEngine {
           "INSERT INTO task_contracts(task_id,revision,contract,created_at) VALUES(?,?,?,?)",
         )
         .run(task, revision, JSON.stringify(contract), stamp());
-      this.checkpoint(task, revision, "revised", `${reason}: ${authority}`);
+      this.checkpoint(
+        task,
+        revision,
+        "revised",
+        JSON.stringify({ reason, authority, ...(evidenceRef ? { evidenceRef } : {}) }),
+      );
     });
   }
 
@@ -295,6 +303,89 @@ export class WorkflowEngine {
       .get(task);
     if (!row) throw new Error("Unknown workflow task");
     return JSON.parse(String(row.contract)) as TaskContract;
+  }
+
+  /** Record an authenticated web Human approval scoped to the current review plan. */
+  recordCandidateHumanApproval(input: {
+    task: string;
+    revision: string;
+    candidate: string;
+    actor: string;
+    evidenceRef: string;
+    omp?: { execution: string; checkRef: string };
+  }): void {
+    required(input.task);
+    required(input.revision);
+    required(input.candidate);
+    required(input.actor);
+    required(input.evidenceRef);
+    this.transaction(() => {
+      const current = this.current(input.task);
+      if (current.revision !== input.revision) throw new Error("Stale approval revision");
+      if (input.omp && !this.policy.currentPlan(input.task, input.revision)) {
+        if (current.author !== input.actor || !/^human-(confirm|correction):/.test(current.source))
+          throw new Error("Confirmed standalone OMP brief required");
+        const prior = this.db.prepare("SELECT source FROM policy_plans WHERE task_id=? ORDER BY sequence DESC LIMIT 1").get(input.task);
+        if (prior && prior.source !== "standalone OMP") throw new Error("Explicit review plan required");
+        if (prior) this.db.prepare(`INSERT INTO approvals VALUES(?,?,?,?,?,?,?,NULL)`).run(
+          randomUUID(), input.task, input.actor, "review.plan.change", input.candidate, input.revision, stamp());
+        this.policy.recordPlan({ taskId: input.task, revision: input.revision, candidate: input.candidate,
+          author: current.author, source: "standalone OMP", reason: "Operator review of standalone OMP result",
+          authorityEvidence: input.actor, obligations: [] });
+      }
+      const planSequence = this.policy.currentPlanSequence(input.task, input.revision, input.candidate);
+      if (planSequence === undefined) throw new Error("Current candidate review plan required for Human approval");
+      const scope = JSON.stringify([input.candidate, planSequence, input.omp?.execution, input.omp?.checkRef]);
+      this.db.prepare("INSERT INTO approvals(id,task_id,actor_identity,action,scope,revision,granted_at,revoked_at) VALUES(?,?,?,?,?,?,?,NULL)").run(
+        input.evidenceRef, input.task, input.actor, "task.accept", input.omp ? scope : `${input.candidate}:${planSequence}`, input.revision, stamp(),
+      );
+      this.checkpoint(input.task, input.revision, "human_approval_recorded", JSON.stringify({ candidate: input.candidate, planSequence, evidenceRef: input.evidenceRef }));
+    });
+  }
+
+  /** Record the audited OMP verification chain against an immutable candidate artifact. */
+  acceptCandidateEvidence(input: {
+    task: string;
+    revision: string;
+    candidate: string;
+    artifactIdentity: string;
+    actor: string;
+    checks: ReadonlyArray<{ stage: Stage; evidenceRef: string }>;
+    execution?: string;
+  }): void {
+    required(input.task);
+    required(input.revision);
+    required(input.candidate);
+    required(input.artifactIdentity);
+    required(input.actor);
+    const stages: Stage[] = ["turn_ended", "result_received", "artifact_verified", "technical_accepted", "human_accepted"];
+    if (input.checks.length !== stages.length || input.checks.some((check, index) => check.stage !== stages[index]))
+      throw new Error("Complete ordered candidate verification chain required");
+    for (const check of input.checks) required(check.evidenceRef);
+    const artifactCheck = input.checks.find((check) => check.stage === "artifact_verified");
+    if (!artifactCheck || !/^artifact:(?:sha256:)?[a-f0-9]{64}$/i.test(artifactCheck.evidenceRef))
+      throw new Error("Artifact verification requires immutable SHA-256 evidence reference");
+    if (input.artifactIdentity.toLowerCase() !== `sha256:${artifactCheck.evidenceRef.replace(/^artifact:(?:sha256:)?/i, "").toLowerCase()}`)
+      throw new Error("Artifact identity does not match verification evidence");
+
+    this.transaction(() => {
+      const current = this.current(input.task);
+      if (current.revision !== input.revision) throw new Error("Stale acceptance revision");
+      const plan = this.policy.currentPlan(input.task, input.revision);
+      if (plan?.candidate !== input.candidate) throw new Error("Candidate/review plan mismatch");
+      if (!plan || (plan.acceptingLead ? plan.acceptingLead !== input.actor : input.actor !== current.author) || !this.policy.reviewsPassed(input.task, input.revision, input.candidate))
+        throw new Error("Required review or accepting Lead missing");
+      const planSequence = this.policy.currentPlanSequence(input.task, input.revision, input.candidate);
+      const scope = input.execution ? JSON.stringify([input.candidate, planSequence, input.execution, input.checks[3]!.evidenceRef]) : `${input.candidate}:${planSequence}`;
+      const approval = this.db.prepare(`SELECT id FROM approvals WHERE task_id=? AND actor_identity=? AND action='task.accept' AND scope=? AND revision=? AND revoked_at IS NULL ORDER BY granted_at DESC LIMIT 1`).get(input.task, input.actor, scope, input.revision);
+      if (!approval) throw new Error("Authenticated Human acceptance approval required");
+      for (const check of input.checks) {
+        const evidenceRef = input.execution && check.stage === "human_accepted" ? approval.id : check.evidenceRef;
+        const evidence = JSON.stringify({ artifactIdentity: input.artifactIdentity, evidenceRef });
+        this.db.prepare("INSERT INTO task_acceptance(task_id,revision,candidate,stage,actor,evidence,created_at,plan_sequence) VALUES(?,?,?,?,?,?,?,?)").run(input.task, input.revision, input.candidate, check.stage, input.actor, evidence, stamp(), planSequence ?? null);
+        this.checkpoint(input.task, input.revision, check.stage, evidence);
+      }
+    });
   }
 
   hasAcknowledgment(task: string, revision: string, actor: string): boolean {

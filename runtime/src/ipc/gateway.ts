@@ -288,7 +288,11 @@ export class Gateway {
                     ? [
                         "task.intake",
                         "task.observe",
+                        "task.continue",
+                        "task.continue.revoke",
+                        "task.execution.begin",
                         "task.assess",
+                        "task.rule.override",
                         "policy.stop",
                         "policy.stop.query",
                         ...(this.provision ? ["task.provision"] : []),
@@ -319,6 +323,32 @@ export class Gateway {
               send("command.result", this.journal.intakeOmpTask(request.sessionId, request.prompt, request.terminalId), msg.messageId);
               break;
             }
+            case "task.continue":
+            case "task.continue.revoke":
+            case "task.execution.begin": {
+              if (!operatorPrincipal || process.env.KZ_SUV_OMP_CONTINUATION !== "1") {
+                send("error", { code: "CONTINUATION_DISABLED_OR_FORBIDDEN" }, msg.messageId);
+                break;
+              }
+              try {
+                const ledger = this.journal.ompContinuation;
+                let result: object;
+                if (msg.family === "task.continue") {
+                  const request = payloadSchemas[msg.family].parse(msg.payload);
+                  result = { linkId: ledger.activate({ ...request, evidence: redactValue(request.evidence) as string }, operatorPrincipal) };
+                } else if (msg.family === "task.continue.revoke") {
+                  ledger.revoke(payloadSchemas[msg.family].parse(msg.payload).linkId, operatorPrincipal);
+                  result = { revoked: true };
+                } else {
+                  const binding = ledger.begin(payloadSchemas[msg.family].parse(msg.payload), operatorPrincipal);
+                  result = { execution: binding.execution, taskId: binding.task_id, revision: binding.revision };
+                }
+                send("command.result", result, msg.messageId);
+              } catch {
+                send("error", { code: "CONTINUATION_REFUSED" }, msg.messageId);
+              }
+              break;
+            }
             case "task.observe": {
               if (!operatorPrincipal) {
                 fail("FORBIDDEN_FAMILY", msg.messageId);
@@ -330,21 +360,24 @@ export class Gateway {
                 break;
               }
               try {
-                const result = this.journal.observeOmpSession(parsed.data);
+                const result = this.journal.observeOmpSession(parsed.data, operatorPrincipal);
                 send("command.result", { ...result, status: "recorded" }, msg.messageId);
               } catch (error) {
                 send("error", { code: "OBSERVATION_REFUSED", message: String(error) }, msg.messageId);
               }
               break;
             }
-            case "task.assess": {
+            case "task.assess":
+            case "task.rule.override": {
               if (!operatorPrincipal) {
                 fail("FORBIDDEN_FAMILY", msg.messageId);
                 break;
               }
-              const request = payloadSchemas["task.assess"].parse(msg.payload);
               try {
-                const id = this.journal.executionProvenance.assess(request, operatorPrincipal);
+                const ledger = this.journal.executionProvenance;
+                const id = msg.family === "task.assess"
+                  ? ledger.assess(payloadSchemas["task.assess"].parse(msg.payload), operatorPrincipal)
+                  : ledger.authorizeOverride(payloadSchemas["task.rule.override"].parse(msg.payload), operatorPrincipal);
                 send("command.result", { id, status: "recorded" }, msg.messageId);
               } catch (error) {
                 send("error", { code: "ASSESSMENT_REFUSED", message: String(error) }, msg.messageId);

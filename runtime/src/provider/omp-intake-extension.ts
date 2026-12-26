@@ -6,6 +6,7 @@ import { defaultDataDir, resolvePaths } from "../config/paths.js";
 import { LocalClient } from "../ipc/client.js";
 import { OPERATOR_CREDENTIAL_FILE, readOperator } from "../ipc/gateway.js";
 import type { ToolAudit } from "../persistence/execution-audit.js";
+import { checkoutCandidate } from "../persistence/workspaces.js";
 import { classifyToolCall, completeToolAudit, findRepoRoot, type AuditScope } from "./tool-audit.js";
 
 type Context = {
@@ -19,6 +20,8 @@ type Context = {
 };
 
 type Extension = {
+  registerCommand?(name: string, command: { description: string; handler(args: string, ctx: Context): Promise<void> }): void;
+  sendUserMessage?(text: string, options: { attribution: "agent" }): void | Promise<void>;
   on(
     event:
       | "input"
@@ -50,6 +53,7 @@ type ObservedEvent = ObservedBase &
     | {
         kind: "session";
         cwd: string;
+        run?: number;
         terminalId?: string;
         pid?: number;
         instructions?: { path: string; hash: string; scope?: string }[];
@@ -63,6 +67,7 @@ type ObservedEvent = ObservedBase &
         outcome: "success" | "failure" | "uncertain";
         run?: number;
         audit?: ToolAudit;
+        candidate?: string;
         instruction?: {
           path: string;
           scope: string;
@@ -97,6 +102,8 @@ type RunningTool = {
   toolName: string;
   startedAt: string;
   audit: ToolAudit;
+  candidate?: string;
+  candidateCwd?: string;
   run?: number;
   instruction?: InstructionPin;
 };
@@ -111,6 +118,7 @@ type SessionState = {
   usageSequence: number;
   run: number;
   activeRun: number;
+  admitted: boolean;
   cwd: string;
   auditScope: AuditScope;
   instructions: InstructionPin[];
@@ -506,6 +514,29 @@ type ObserveResponse =
   | { ok: true }
   | { ok: false; retryable: boolean; code?: string; message?: string };
 
+async function continuationRequest(family: "task.continue" | "task.execution.begin" | "task.continue.revoke", payload: object): Promise<Record<string, unknown>> {
+  const connection = connectionConfig();
+  if (!connection) throw new Error("Dashboard unavailable");
+  const reply = Promise.withResolvers<Record<string, unknown> | undefined>();
+  let correlation: string | undefined;
+  const client = new LocalClient(connection.socketPath, `omp-continuation-${randomUUID()}`, (msg) => {
+    if (msg.correlationId !== correlation) return;
+    if (msg.family === "command.result" || msg.family === "error")
+      reply.resolve(msg.family === "command.result" ? msg.payload as Record<string, unknown> : undefined);
+  });
+  const timer = setTimeout(() => reply.resolve(undefined), 5000);
+  try {
+    await client.open({ operatorToken: connection.token });
+    correlation = client.send(family, payload);
+    const result = await reply.promise;
+    if (!result) throw new Error("Dashboard admission refused or unavailable");
+    return result;
+  } finally {
+    clearTimeout(timer);
+    client.close();
+  }
+}
+
 async function sendObservedBatch(
   events: ObservedEvent[],
   token: string,
@@ -687,32 +718,18 @@ export default function activate(pi: Extension): void {
     return state;
   };
 
-  pi.on("input", (event, ctx) => {
-    if (process.env.KZ16_NATIVE_SOCKET) return;
-    if (
-      !event ||
-      typeof event !== "object" ||
-      !("source" in event) ||
-      (event.source !== "interactive" && event.source !== "rpc") ||
-      !("text" in event) ||
-      typeof event.text !== "string"
-    )
-      return;
-    const sessionId = ctx.sessionManager.getSessionId();
-    const text = event.text.trim();
-    if (!sessionId || !text) return;
-    let state = states.get(sessionId);
-    if (!state) {
+  const createState = (sessionId: string, text: string, ctx: Context, epoch = randomUUID(), admitted = false): SessionState => {
       const cwd = path.resolve(
         ctx.sessionManager.getCwd?.() ?? process.cwd(),
       );
       const instructions = discoverContextFiles(cwd);
-      state = {
+      const state: SessionState = {
         sessionId,
         prompt: text,
-        success: false,
+        success: admitted,
         pending: false,
-        epoch: randomUUID(),
+        epoch,
+        admitted,
         sequence: 0,
         usageSequence: 0,
         run: 0,
@@ -734,6 +751,7 @@ export default function activate(pi: Extension): void {
       enqueue(state, {
         kind: "session",
         cwd,
+        ...(admitted ? { run: 1 } : {}),
         ...(process.env.HC_TERMINAL_ID &&
         process.env.HC_TERMINAL_ID.length <= 128
           ? { terminalId: process.env.HC_TERMINAL_ID }
@@ -749,7 +767,60 @@ export default function activate(pi: Extension): void {
             }
           : {}),
       });
-    }
+      return state;
+  };
+
+  const admitting = new Set<string>();
+  pi.registerCommand?.("kz-suv-continue", {
+    description: "Run one audited OMP turn. JSON: taskId, revision, evidence, prompt; for resume also sourceSession, sourceEpoch.",
+    async handler(args, ctx) {
+      const sessionId = ctx.sessionManager.getSessionId();
+      if (process.env.KZ16_NATIVE_SOCKET || !pi.sendUserMessage || !sessionId || !ctx.isIdle() || ctx.hasPendingMessages() || admitting.has(sessionId)) return;
+      const existing = states.get(sessionId);
+      if (existing && (existing.queue.length || existing.activeRun || existing.pending || existing.flushing)) {
+        ctx.ui.notify("Wait for pending OMP telemetry before starting an audited turn", "warn");
+        return;
+      }
+      admitting.add(sessionId);
+      let linkId: string | undefined;
+      try {
+        const { taskId, revision, evidence, prompt, sourceSession, sourceEpoch } = JSON.parse(args);
+        if (typeof prompt !== "string" || !prompt.trim() || (sourceSession === undefined) !== (sourceEpoch === undefined))
+          throw new Error("Invalid continuation input");
+        const epoch = randomUUID();
+        if (!sourceEpoch && !existing?.epoch) throw new Error("Observed source session required");
+        const link = await continuationRequest("task.continue", {
+          taskId, revision, evidence, targetSession: sessionId, targetEpoch: epoch,
+          sourceSession: sourceSession ?? sessionId, sourceEpoch: sourceEpoch ?? existing?.epoch,
+        });
+        if (typeof link.linkId !== "string") throw new Error("Invalid admission reply");
+        linkId = link.linkId;
+        await continuationRequest("task.execution.begin", { sessionId, epoch, run: 1, linkId });
+        if (ctx.sessionManager.getSessionId() !== sessionId || !ctx.isIdle() || ctx.hasPendingMessages())
+          throw new Error("OMP session changed during admission");
+        createState(sessionId, "", ctx, epoch, true);
+        ctx.ui.notify(`Dashboard execution admitted: ${sessionId} / ${epoch} / ${linkId}`, "info");
+        linkId = undefined; // From this point delivery can be uncertain; keep the binding.
+        await pi.sendUserMessage(prompt, { attribution: "agent" });
+      } catch {
+        if (linkId) await continuationRequest("task.continue.revoke", { linkId }).catch(() => {});
+        ctx.ui.notify("Audited OMP continuation failed; check Dashboard admission before retrying", "warn");
+      } finally {
+        admitting.delete(sessionId);
+      }
+    },
+  });
+
+  pi.on("input", (event, ctx) => {
+    if (process.env.KZ16_NATIVE_SOCKET) return;
+    if (!event || typeof event !== "object" || !("source" in event) ||
+      (event.source !== "interactive" && event.source !== "rpc") || !("text" in event) || typeof event.text !== "string") return;
+    const sessionId = ctx.sessionManager.getSessionId();
+    const text = event.text.trim();
+    if (!sessionId || !text || admitting.has(sessionId)) return;
+    const existing = states.get(sessionId);
+    if (existing?.admitted) return;
+    const state = existing ?? createState(sessionId, text, ctx);
     if (state.success || state.pending) return;
     state.pending = true;
     const pendingState = state;
@@ -769,7 +840,7 @@ export default function activate(pi: Extension): void {
 
   pi.on("agent_start", (_event, ctx) => {
     const state = currentSessionState(ctx);
-    if (!state) return;
+    if (!state || (state.admitted && state.run > 0)) return;
     state.run++;
     state.activeRun = state.run;
   });
@@ -807,7 +878,7 @@ export default function activate(pi: Extension): void {
 
   pi.on("tool_execution_start", (event, ctx) => {
     const state = currentSessionState(ctx);
-    if (!state || !event || typeof event !== "object") return;
+    if (!state || (state.admitted && !state.activeRun) || !event || typeof event !== "object") return;
     const { toolCallId, toolName, args } = event as {
       toolCallId?: unknown;
       toolName?: unknown;
@@ -825,16 +896,32 @@ export default function activate(pi: Extension): void {
             }
           })()
         : undefined;
-    const pin = target
-      ? state.instructions.find(
-          ({ path: file }) =>
-            target === file || target.startsWith(`${file}:`),
-        )
+    const known = target
+      ? state.instructions.find(({ path: file }) => target === file || target.startsWith(`${file}:`))
       : undefined;
+    let pin: InstructionPin | undefined;
+    if (known) {
+      try {
+        if (statSync(known.path).size <= MAX_INSTRUCTION_BYTES) {
+          const bytes = readFileSync(known.path);
+          if (bytes.length) pin = { ...known, hash: sha256(bytes) };
+        }
+      } catch { /* No stable read pin for this call. */ }
+    }
+    const audit = classifyToolCall(toolName, args, state.auditScope);
+    let candidate: string | undefined;
+    let candidateCwd: string | undefined;
+    if (state.admitted && audit.effect === "none" && audit.conclusive && audit.checkScope && audit.checkScope.location !== "outside") {
+      try {
+        candidateCwd = path.resolve(state.cwd, audit.checkScope.path);
+        candidate = checkoutCandidate(candidateCwd);
+      } catch { /* An unreadable checkout cannot provide candidate evidence. */ }
+    }
     state.runningTools.set(boundedId(toolCallId), {
       toolName: boundedId(toolName),
       startedAt: new Date().toISOString(),
-      audit: classifyToolCall(toolName, args, state.auditScope),
+      audit,
+      ...(candidate && candidateCwd ? { candidate, candidateCwd } : {}),
       ...(state.activeRun > 0 ? { run: state.activeRun } : {}),
       ...(pin ? { instruction: pin } : {}),
     });
@@ -857,6 +944,13 @@ export default function activate(pi: Extension): void {
       running.instruction && !isError
         ? loadedCoverage(running.instruction, result)
         : undefined;
+    const audit = completeToolAudit(running.audit, result);
+    let candidate: string | undefined;
+    if (!isError && audit.exitCode === 0 && !audit.background && running.candidateCwd) {
+      try {
+        if (checkoutCandidate(running.candidateCwd) === running.candidate) candidate = running.candidate;
+      } catch { /* Keep the tool event without candidate evidence. */ }
+    }
     enqueue(state, {
       kind: "tool",
       toolCallId: id,
@@ -864,7 +958,8 @@ export default function activate(pi: Extension): void {
       startedAt: running.startedAt,
       endedAt: new Date().toISOString(),
       outcome: isError ? "failure" : "success",
-      audit: completeToolAudit(running.audit, result),
+      audit,
+      ...(candidate ? { candidate } : {}),
       ...(running.run ? { run: running.run } : {}),
       ...(running.instruction && coverage
         ? {

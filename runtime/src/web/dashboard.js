@@ -359,6 +359,17 @@ const evidence = (record) =>
   `${record.source || "source unknown"} · ${record.evidence || "evidence unknown"} · ${record.observed_at || record.observedAt || "time unknown"} · ${record.coverage || "coverage unknown"}`;
 const listPages = {};
 /** With `scope`, lists longer than a page get their own pager. */
+const instructionLabel = (sources, record) => {
+  const version = record.sourceVersionId && sources?.find((source) => source.id === record.sourceVersionId);
+  return version ? `${version.reference} · ${version.hash || version.revision}` : `${record.instruction} · version unknown`;
+};
+const describeExposure = (sources, r) => `${instructionLabel(sources, r)} · ${
+  r.level === "available" ? "available only" : r.level === "context_injected" ? "context injection observed" :
+  r.coverage === "observed" ? "full tool result observed" : "partial tool result"}${r.execution ? ` · ${r.execution}` : ""}`;
+const describeAssessment = (sources, r) => `${instructionLabel(sources, r)} · ${r.obligation} · ${r.decision}/${r.verdict}` +
+  (r.submittedBy ? ` · submitted by ${r.submittedBy} · reviewer named: ${r.assessor} · ${r.execution} · action ${r.actionId}` : ` · legacy assessment · reviewer named: ${r.assessor}`) +
+  ` · ${r.rationale}${r.precedenceExposureId ? ` · precedence exposure ${r.precedenceExposureId}` : ""}${r.overrideDecisionId ? ` · override decision ${r.overrideDecisionId}` : ""}`;
+const instructionEvidenceNote = `<p class="muted">A tool result does not establish context injection. A claim or compliance assessment does not establish that a rule influenced an action.</p>`;
 const list = (records, label, describe, scope) => {
   if (!records?.length)
     return empty(`No ${label} retained; source completeness unknown.`);
@@ -631,7 +642,7 @@ function renderProvenance(task) {
 
   const content = `<div class="task-provenance-scroll">
     ${p.calls?.length || p.attempts?.length ? `<h3>Tool calls by run</h3>${renderToolRuns(p, filter === "unresolved")}` : ""}
-    ${p.sources?.length || p.exposures?.length || p.claims?.length || p.compliance?.length || p.effectiveness?.length || p.interpretations?.length ? `<h3>Instruction sources / exposure / assessment</h3>${list(sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(exposures, "exposures", (r) => `${r.instruction} · ${r.level}`)}${list(claims, "claims", (r) => `${r.instruction} · ${r.action}`)}${list(compliance, "compliance decisions", (r) => `${r.obligation} · ${r.action} · ${r.decision} by ${r.assessor}: ${r.rationale}${r.precedenceEvidence ? ` · precedence: ${r.precedenceEvidence}` : ""} · ${r.instruction}`)}${list(effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${num(r.sampleSize)}`)}${list(interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}: ${r.rationale}`)}` : ""}
+    ${p.sources?.length || p.exposures?.length || p.claims?.length || p.compliance?.length || p.effectiveness?.length || p.interpretations?.length ? `<h3>Instruction sources / exposure / assessment</h3>${instructionEvidenceNote}${list(sources, "sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`)}${list(exposures, "exposures", (r) => describeExposure(p.sources, r))}${list(claims, "claims of rule use", (r) => `${r.instruction} · ${r.action}`)}${list(compliance, "compliance assessments", (r) => describeAssessment(p.sources, r))}${list(effectiveness, "effectiveness assessments", (r) => `${r.instruction} · ${r.verdict} · sample ${num(r.sampleSize)}`)}${list(interpretations, "interpretations", (r) => `${r.call} · ${r.verdict} · ${r.assessor}: ${r.rationale}`)}` : ""}
   </div>`;
   return `${auditSummary(p.audit)}${summary}${filterBar}${content}`;
 }
@@ -980,15 +991,16 @@ function renderProvenanceDetails(taskId, provenance, index) {
       <h4>Instruction sources</h4>
       ${list(provenance.sources, "instruction sources", (r) => `${r.instructionKind} · ${r.reference} · ${r.revision || r.hash} · ${r.scope}`, taskId)}
       <h4>Exposure</h4>
-      ${list(provenance.exposures, "exposures", (r) => `${r.instruction} · ${r.level}`, taskId)}
-      <h4>Claims</h4>
-      ${list(provenance.claims, "claims", (r) => `${r.instruction} · ${r.action}`, taskId)}
+      ${instructionEvidenceNote}
+      ${list(provenance.exposures, "exposures", (r) => describeExposure(provenance.sources, r), taskId)}
+      <h4>Claims of rule use</h4>
+      ${list(provenance.claims, "claims of rule use", (r) => `${r.instruction} · ${r.action}`, taskId)}
     </article>
   </div>
   <div class="quality-details-grid">
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Compliance assessments</h3><span class="quality-count">${num(Array.isArray(provenance.compliance) ? provenance.compliance.length : 0)}</span></header>
-      ${list(provenance.compliance, "compliance assessments", (r) => `${r.instruction} · ${r.obligation} · ${r.verdict} · ${r.assessor}`, taskId)}
+      ${list(provenance.compliance, "compliance assessments", (r) => describeAssessment(provenance.sources, r), taskId)}
     </article>
     <article class="quality-card quality-detail">
       <header class="quality-detail-head"><h3>Effectiveness assessments</h3><span class="quality-count">${num(Array.isArray(provenance.effectiveness) ? provenance.effectiveness.length : 0)}</span></header>

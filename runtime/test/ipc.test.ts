@@ -74,41 +74,84 @@ it('does not ACK when durable acceptance cannot commit', async () => {
   db.exec('ROLLBACK'); db.close();
   expect(c.messages.some(m => m.family === 'command.ack')).toBe(false);
 });
-it('records operator compliance assessments only for delivered instructions and keeps one current verdict per obligation', async () => {
+it('pins operator assessments and override decisions to exact rule versions, actions and executions', async () => {
   journal.createDispatchTask('workflow', 'task', 'room', 'r1', 'lead');
   const p = journal.executionProvenance;
-  const base = { task: 'task', briefRevision: 'r1', source: 'bridge', evidence: 'trace', observedAt: new Date().toISOString(), coverage: 'observed' as const };
-  for (const subject of ['guide', 'undelivered']) p.record({ ...base, kind: 'source', subject, instructionKind: 'rule', reference: `${subject}.md`, hash: 'h', scope: '/work' });
-  p.record({ ...base, kind: 'exposure', subject: 'guide:available', instruction: 'guide', level: 'available', assignment: 'grant', execution: 'run-1' });
-  const payload = { task: 'task', instruction: 'guide', obligation: 'Do not edit files', action: 'Only read files', assessor: 'peer', evidence: 'session:12', rationale: 'No write call', decision: 'confirmed', verdict: 'compliant' };
+  const base = { task: 'task', source: 'bridge', evidence: 'trace', observedAt: new Date().toISOString(), coverage: 'observed' as const };
+  const v1 = { ...base, briefRevision: 'r1', assignment: 'grant', execution: 'run-1' };
+  const v2 = { ...base, briefRevision: 'r2', assignment: 'grant', execution: 'run-2' };
+  const source = (subject: string, hash: string, supersedes?: string) => p.record({ ...base, kind: 'source', subject,
+    instructionKind: 'rule', reference: `${subject}.md`, hash, scope: '/work', ...(supersedes ? { supersedes } : {}) });
+  const expose = (scope: typeof v1, subject: string, sourceVersionId: string, level: 'available' | 'loaded', coverage: 'observed' | 'partial' = 'observed', instruction = 'guide') =>
+    p.record({ ...scope, kind: 'exposure', subject, instruction, sourceVersionId, level, coverage });
+  const action = (scope: typeof v1, subject: string) => {
+    p.record({ ...scope, kind: 'call', subject, tool: 'read', operation: 'tool_execution' });
+    return p.record({ ...scope, kind: 'attempt', subject: `${subject}:1`, call: subject, attempt: 1, outcome: 'success' });
+  };
+  const versionA = source('guide', 'A');
+  const available = expose(v1, 'available', versionA, 'available');
+  const partial = expose(v1, 'partial', versionA, 'loaded', 'partial');
+  const legacy = expose(v1, 'legacy', versionA, 'loaded');
+  journal.db.prepare("UPDATE execution_provenance SET data=json_remove(data,'$.sourceVersionId') WHERE id=?").run(legacy);
+  const exposureA = expose(v1, 'full-a', versionA, 'loaded');
+  const actionA = action(v1, 'read-a');
+  const precedenceExposureId = expose(v1, 'precedence', source('higher', 'H'), 'loaded', 'observed', 'higher');
+  const versionB = source('guide', 'B', versionA);
+  expect(() => expose(v2, 'wrong rule', versionB, 'loaded', 'observed', 'higher')).toThrow(/source version/);
+  const exposureB = expose(v2, 'full-b', versionB, 'loaded');
+  const actionB = action(v2, 'read-b');
+  const target = { task: 'task', exposureId: exposureA, actionId: actionA, obligation: 'Do not edit files' };
+  const payload = { ...target, action: 'Only read files', assessor: 'peer', evidence: 'session:12', rationale: 'No write call', decision: 'confirmed', verdict: 'compliant' };
 
   const local = await raw(); await until(() => local.messages.some(m => m.family === 'hello'));
   local.send('task.assess', payload);
   await until(() => local.messages.some(m => m.family === 'error'));
   expect(local.messages.at(-1)!.payload).toEqual({ code: 'FORBIDDEN_FAMILY' });
-  expect(p.project('task').compliance).toEqual([]);
+  local.send('task.rule.override', { ...target, rationale: 'explicit exception' });
+  await until(() => local.messages.filter(m => m.family === 'error').length === 2);
+  expect(local.messages.at(-1)!.payload).toEqual({ code: 'FORBIDDEN_FAMILY' });
 
   const operatorToken = 'b'.repeat(64);
   writeFileSync(path.join(dir, OPERATOR_CREDENTIAL_FILE), JSON.stringify({ principal: 'human', token: operatorToken }), { mode: 0o600 });
   await gateway.close(); gateway = new Gateway(socketPath, journal, limits); await gateway.start();
   const c = await raw(operatorToken); await until(() => c.messages.some(m => m.family === 'hello'));
   const replies = () => c.messages.filter(m => m.family === 'command.result' || m.family === 'error');
-  const assess = async (change: object) => {
+  const request = async (family: 'task.assess' | 'task.rule.override', input: object) => {
     const seen = replies().length;
-    c.send('task.assess', { ...payload, ...change });
+    c.send(family, input);
     await until(() => replies().length > seen);
     return replies().at(-1)!.payload as { id?: string; code?: string; message?: string };
   };
-  const first = await assess({});
-  expect(p.project('task').compliance).toMatchObject([{ id: first.id, verdict: 'compliant', assessor: 'peer', source: 'operator:human', brief_revision: 'r1', assignment: 'grant', execution: 'run-1' }]);
-  expect(await assess({ verdict: 'unresolved' })).toMatchObject({ code: 'ASSESSMENT_REFUSED', message: expect.stringContaining('already assessed') });
-  expect(await assess({ instruction: 'undelivered' })).toMatchObject({ code: 'ASSESSMENT_REFUSED', message: expect.stringContaining('exposure not recorded') });
-  expect(await assess({ task: 'other' })).toMatchObject({ code: 'ASSESSMENT_REFUSED' });
-  expect(await assess({ verdict: 'violation', supersedes: first.id })).toMatchObject({ code: 'ASSESSMENT_REFUSED', message: expect.stringContaining('Precedence') });
-  const corrected = await assess({ verdict: 'violation', precedenceEvidence: 'brief r1', supersedes: first.id });
-  expect(p.project('task').compliance).toMatchObject([{ id: corrected.id, supersedes: first.id, verdict: 'violation' }]);
-  expect(await assess({ supersedes: first.id })).toMatchObject({ code: 'ASSESSMENT_REFUSED' });
-  expect(p.project('task').compliance).toHaveLength(1);
+  const assess = (change: object = {}) => request('task.assess', { ...payload, ...change });
+  const refused = { code: 'ASSESSMENT_REFUSED' };
+  for (const exposureId of [available, partial, legacy, 'missing']) expect(await assess({ exposureId })).toMatchObject(refused);
+  expect(await assess({ actionId: actionB })).toMatchObject(refused);
+  expect(await assess({ submittedBy: 'spoofed' })).toMatchObject(refused);
+  expect(await assess({ verdict: 'valid_override' })).toMatchObject(refused);
+  expect(await assess({ verdict: 'violation', precedenceExposureId: exposureB })).toMatchObject(refused);
+  const first = await assess();
+  expect(first.id).toBeDefined();
+  const rerun = await assess({ exposureId: exposureB, actionId: actionB });
+  expect(rerun.id).toBeDefined();
+  expect(await assess()).toMatchObject(refused);
+  expect(await assess({ exposureId: exposureB, actionId: actionB, supersedes: first.id })).toMatchObject(refused);
+  expect(await assess({ verdict: 'violation', supersedes: first.id })).toMatchObject(refused);
+  const corrected = await assess({ verdict: 'violation', precedenceExposureId, supersedes: first.id });
+  expect(corrected.id).toBeDefined();
+  expect(await assess({ supersedes: first.id })).toMatchObject(refused);
+  const decision = await request('task.rule.override', { ...target, rationale: 'explicit exception' });
+  expect(decision.id).toBeDefined();
+  expect(await assess({ verdict: 'valid_override', exposureId: exposureB, actionId: actionB, supersedes: rerun.id, overrideDecisionId: decision.id })).toMatchObject(refused);
+  const override = await assess({ verdict: 'valid_override', supersedes: corrected.id, overrideDecisionId: decision.id });
+  expect(override.id).toBeDefined();
+  expect(p.project('task')).toMatchObject({
+    sources: expect.arrayContaining([{ id: versionA, hash: 'A' }, { id: versionB, hash: 'B' }].map(expect.objectContaining)),
+    compliance: expect.arrayContaining([
+      expect.objectContaining({ id: override.id, sourceVersionId: versionA, execution: 'run-1', brief_revision: 'r1', exposureId: exposureA, actionId: actionA, submittedBy: 'human', assessor: 'peer', verdict: 'valid_override' }),
+      expect.objectContaining({ id: rerun.id, sourceVersionId: versionB, execution: 'run-2', brief_revision: 'r2', verdict: 'compliant' }),
+    ]),
+  });
+  expect(p.project('task').compliance).toHaveLength(2);
 });
 it('records first OMP prompt once for operator only without dispatch authority, across reconnect and later prompts', async () => {
   const payload = { sessionId: 'session-one', terminalId: 't1zh', prompt: 'Review deployment safety with token=supersecret' };

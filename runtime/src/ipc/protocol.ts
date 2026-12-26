@@ -30,7 +30,11 @@ export const envelopeSchema = z.strictObject({
     "task.provision",
     "task.intake",
     "task.observe",
+    "task.continue",
+    "task.continue.revoke",
+    "task.execution.begin",
     "task.assess",
+    "task.rule.override",
     "command.ack",
     "command.result",
     "heartbeat",
@@ -102,11 +106,20 @@ export const payloadSchemas = {
     prompt: z.string().trim().min(1).max(32768),
     terminalId: id.optional(),
   }),
+  "task.continue": z.strictObject({
+    taskId: id, revision: id, sourceSession: id, sourceEpoch: id,
+    targetSession: id, targetEpoch: id, evidence: statement,
+  }),
+  "task.continue.revoke": z.strictObject({ linkId: id }),
+  "task.execution.begin": z.strictObject({
+    sessionId: id, epoch: id, run: z.number().int().positive().safe(), linkId: id,
+  }),
   "task.observe": z.discriminatedUnion("kind", [
     z.strictObject({
       ...observedBase,
       kind: z.literal("session"),
       cwd: statement,
+      run: z.number().int().positive().safe().optional(),
       terminalId: id.optional(),
       pid: z.number().int().positive().safe().optional(),
       instructions: z.array(z.strictObject({
@@ -125,6 +138,7 @@ export const payloadSchemas = {
       outcome: z.enum(["success", "failure", "uncertain"]),
       run: z.number().int().positive().safe().optional(),
       audit: observedAudit.optional(),
+      candidate: z.string().regex(/^sha256:[a-f0-9]{64}$/).optional(),
       instruction: observedInstruction.extend({
         coverage: z.enum(["observed", "partial"]),
       }).optional(),
@@ -150,7 +164,8 @@ export const payloadSchemas = {
   ]),
   "task.assess": z.strictObject({
     task: id,
-    instruction: statement,
+    exposureId: id,
+    actionId: id,
     obligation: statement,
     action: statement,
     assessor: z.string().trim().min(1).max(128),
@@ -158,8 +173,16 @@ export const payloadSchemas = {
     rationale: statement,
     decision: z.enum(["confirmed", "disputed", "dismissed"]),
     verdict: z.enum(["compliant", "violation", "unresolved", "valid_override"]),
-    precedenceEvidence: statement.optional(),
+    precedenceExposureId: id.optional(),
+    overrideDecisionId: id.optional(),
     supersedes: id.optional(),
+  }),
+  "task.rule.override": z.strictObject({
+    task: id,
+    exposureId: id,
+    actionId: id,
+    obligation: statement,
+    rationale: statement,
   }),
   "command.submit": z.strictObject({
     idempotencyKey: id,

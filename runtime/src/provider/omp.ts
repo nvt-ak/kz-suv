@@ -108,7 +108,7 @@ export class OmpBridge {
   private readonly seenMessages = new Set<string>();
   private dispatchAvailable = false;
   private sentAttempt?: string;
-  private instructions: readonly DispatchInstruction[] = [];
+  private instructionVersions = new Map<string, string>();
 
   constructor(
     private readonly journal: Journal,
@@ -179,7 +179,12 @@ export class OmpBridge {
     this.assertTarget();
     const attemptId = `KZ-OMP-${command.id}`;
     const payload = { contract: this.contract!, attemptId, text };
-    this.instructions = instructions;
+    this.instructionVersions = new Map(instructions.map(({ subject, path, hash }) => {
+      const version = this.journal.executionProvenance.currentRecord("source", subject);
+      if (!version || version.data.hash !== hash || version.data.reference !== path)
+        throw new Error("OMP dispatch instruction version missing or mismatched");
+      return [subject, version.id];
+    }));
     const nativePayload = { ...payload, instructions };
     const request = this.native
       ? {
@@ -533,11 +538,12 @@ export class OmpBridge {
         observedAt: new Date().toISOString(),
       });
       // The accepted text names each pinned file; that offers it without proving it was read.
-      for (const { subject } of this.instructions)
+      for (const [subject, sourceVersionId] of this.instructionVersions)
         this.journal.executionProvenance.record({
           kind: "exposure",
           subject: `${subject}:available`,
           instruction: subject,
+          sourceVersionId,
           level: "available",
           task: this.target.grant.taskId,
           briefRevision: this.target.taskRevision,
@@ -564,10 +570,10 @@ export class OmpBridge {
       if (call.attemptId !== this.sentAttempt)
         throw new Error("OMP native tool attempt mismatch");
       const loaded = call.instruction?.subject;
-      if (loaded && !this.instructions.some((pin) => pin.subject === loaded))
-        throw new Error("OMP native tool instruction mismatch");
+      const sourceVersionId = loaded ? this.instructionVersions.get(loaded) : undefined;
+      if (loaded && !sourceVersionId) throw new Error("OMP native tool instruction mismatch");
       this.assertTarget();
-      this.recordTool(call);
+      this.recordTool(call, sourceVersionId);
       return;
     }
     if (
@@ -628,7 +634,7 @@ export class OmpBridge {
     return `omp:${this.epoch}`;
   }
 
-  private recordTool(call: z.infer<typeof nativeTool>): void {
+  private recordTool(call: z.infer<typeof nativeTool>, sourceVersionId: string | undefined): void {
     const { attemptId, toolCallId, toolName, startedAt, endedAt, outcome, instruction, audit } = call;
     const evidence = `${this.aggregateId}:${this.sequence + 1}`;
     // Providers may reuse call IDs; the journal sequence keeps each execution distinct.
@@ -667,12 +673,13 @@ export class OmpBridge {
         attribution: "unknown",
         nativeCorrelation: toolCallId,
       });
-      if (instruction)
+      if (instruction && sourceVersionId)
         provenance.record({
           ...identity,
           kind: "exposure",
           subject: `${subject}:loaded`,
           instruction: instruction.subject,
+          sourceVersionId,
           level: "loaded",
           coverage: instruction.coverage,
         });

@@ -18,6 +18,7 @@ import { TIME_HEALTH_SCHEMA } from "./time-health.js";
 import { QUALITY_SCHEMA } from "./quality.js";
 import { EXECUTION_PROVENANCE_SCHEMA } from "./execution-provenance.js";
 import { AUDIT_SCHEMA } from "./audit.js";
+import { OMP_CONTINUATION_SCHEMA } from "./omp-continuation.js";
 
 const INITIAL_SCHEMA = `
 CREATE TABLE events (
@@ -78,6 +79,7 @@ const MIGRATIONS = [
   QUALITY_SCHEMA,
   EXECUTION_PROVENANCE_SCHEMA,
   AUDIT_SCHEMA,
+  OMP_CONTINUATION_SCHEMA,
 ];
 
 /** Preserve existing journals before upgrading; never overwrite an older recovery copy. */

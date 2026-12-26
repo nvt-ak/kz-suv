@@ -97,6 +97,12 @@ export function inspectRepository(input: RepositoryPreparation, code: boolean): 
   return { repository, cwd, commonDirectory, head, branch, status, fingerprint: hash.digest("hex"), dedicated };
 }
 
+/** Identity of the observed checkout contents, not a claim about which tests ran. */
+export function checkoutCandidate(cwd: string): string {
+  const root = realpathSync(text(cwd, ["rev-parse", "--show-toplevel"]));
+  return `sha256:${inspectRepository({ repository: root, cwd: root, base: "HEAD" }, false).fingerprint}`;
+}
+
 export function pinRepositories(pins: RepositoryPin[]): string {
   return createHash("sha256").update(JSON.stringify(pins)).digest("hex");
 }
