@@ -14,6 +14,7 @@ import {
 import { exitCodeForLogs, readLogs } from "./commands/logs.js";
 import { createHttpAuditBackend, serveAuditMcp } from "./mcp/audit.js";
 import { readAuditExperiment } from "./commands/audit-experiment.js";
+import { runSetupCommand } from "./commands/setup-cli.js";
 
 const USAGE = `kz-suv runtime (KZ-05 lifecycle bootstrap)
 
@@ -29,9 +30,14 @@ Commands:
   logs      Print recent daemon log lines (redacted on read)
   audit-mcp Serve read-only audit tools over MCP stdio (JSON-RPC)
   audit-experiment Evaluate matched checkpoint evidence from JSON on stdin
+  setup     Merge portable agent guidance with reversible .bak backups
+  uninstall Remove setup-managed instructions; preserve daemon and data
 
 Options:
   --data-dir <path>        Data root (default: $KZ_SUV_DATA_DIR or ~/.local/share/kz-suv)
+  --scope <scope>          setup/uninstall: project or global (prompt if interactive)
+  --project <path>         setup/uninstall project directory (default: current directory)
+  --yes                   setup/uninstall: confirm changes without a prompt
   --recovery-file <path>   recover: owner-only reconciliation manifest (never for start)
   --config <path>          Config file (default: <data-dir>/kz-suv.config.json)
   --log-level <level>      trace|debug|info|warn|error|fatal
@@ -64,11 +70,14 @@ const VALUE_FLAGS: Record<string, true> = {
   "--stop-timeout-ms": true,
   "--lines": true,
   "--recovery-file": true,
+  "--scope": true,
+  "--project": true,
 };
 
 /** Flags that stand alone. Anything else is rejected, so removed options fail loudly. */
 const BOOLEAN_FLAGS: Record<string, true> = {
   "--follow": true,
+  "--yes": true,
   "--json": true,
   "--automatic-restart": true,
   "--help": true,
@@ -248,10 +257,17 @@ async function main(argv: readonly string[]): Promise<number> {
     "logs",
     "audit-mcp",
     "audit-experiment",
+    "setup",
+    "uninstall",
     "__daemon",
   ]);
   if (!known.has(command)) {
     process.stderr.write(`unknown command: ${command}\n\n${USAGE}`);
+    return EXIT.config;
+  }
+
+  if (command !== "setup" && command !== "uninstall" && ["--scope", "--project", "--yes"].some(flag => flags.has(flag))) {
+    process.stderr.write("--scope, --project and --yes are only valid with setup/uninstall\n");
     return EXIT.config;
   }
 
@@ -282,6 +298,10 @@ async function main(argv: readonly string[]): Promise<number> {
   if (mismatch !== null && command !== "__daemon") {
     process.stderr.write(`${mismatch}\n`);
     return EXIT.nodeMismatch;
+  }
+
+  if (command === "setup" || command === "uninstall") {
+    return runSetupCommand(command, flags, context.paths.dataDir);
   }
 
   // Existing data/runtime paths must already be owner-only (plan §7). Validate

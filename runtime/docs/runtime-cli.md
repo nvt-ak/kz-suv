@@ -3,7 +3,7 @@
 Process lifecycle bootstrap for the kz-suv daemon: `start`, `status`, `stop`, `config`, `logs`.
 Node.js 24.15.0, TypeScript, Zod-validated configuration, Pino structured logs with redaction.
 
-This package owns **process lifecycle only**. Persistence, single-writer fencing beyond the local
+This package owns **process lifecycle only** (setup/uninstall only edit instruction files). Persistence, single-writer fencing beyond the local
 lock, local IPC, command ledger, provider adapters and dispatch belong to KZ-06/KZ-07/KZ-08 and are
 reported as `not_implemented`. `process: ready` never means dispatch-ready.
 
@@ -29,6 +29,8 @@ node dist/cli.js stop
 | `stop` | Sends `SIGTERM` to the lock owner only, after re-verifying `(pid, start time)`; waits for exit |
 | `config` | Prints the effective configuration (file + env + flags), redacted |
 | `logs` | Prints trailing log lines, re-redacted on read; `--follow` streams new lines |
+| `setup` | Not a lifecycle command. `setup --scope project\|global [--project <dir>] [--data-dir <path>] [--yes]` merges kz-suv guidance into `AGENTS.md`/`CLAUDE.md` (project) or `~/.agents/AGENTS.md`/`~/.claude/CLAUDE.md` (global). Prompts for scope and confirmation when interactive; non-TTY requires `--scope` and `--yes`. Existing files get exclusive `.bak` backups; repeat runs are idempotent; refuses on symlinked parents, non-regular files or tampered manifest/backup/block. Prints the `kz-suv-audit` MCP stdio entry. Does not start, stop, or change the daemon |
+| `uninstall` | Same flags as `setup`. Restores exact originals when unchanged; otherwise removes only the unchanged managed block and keeps external edits. Refuses tampered backups or block. Leaves daemon, data, credentials and the npm package untouched (`npm uninstall -g kz-suv` removes the package) |
 
 Exit codes: `0` ok · `1` error · `2` invalid configuration · `3` already running · `4` not running ·
 `5` stale lock · `6` refused (ownership/authority) · `7` Node version mismatch · `8` timeout.

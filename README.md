@@ -21,7 +21,22 @@ npm stop
 
 `start` khởi chạy daemon detached và đợi trạng thái process `ready`; trạng thái đó **không** xác nhận Core/provider dispatch hay workflow recovery. Browser đóng không dừng daemon. Nếu gặp stale lock/socket, **không** xóa hoặc ghi đè khi chưa xác minh chủ cũ đã ngừng và quyền sở hữu; xem [CLI lifecycle và recovery](runtime/docs/runtime-cli.md). Chưa có macOS service tự cài đặt hoặc bằng chứng supervision/restart lúc login được chấp nhận.
 
-Sau khi build, có thể cài CLI bằng `npm install -g .` trong `runtime`, rồi dùng `kz-suv start`, `kz-suv status`, `kz-suv logs` và `kz-suv stop`. Cài đặt CLI không tự start daemon; chạy `kz-suv` không có subcommand sẽ hiện help. Gỡ package bằng `npm uninstall -g kz-suv`.
+Sau khi build, có thể cài CLI bằng `npm install -g .` trong `runtime`, rồi dùng `kz-suv start`, `kz-suv status`, `kz-suv logs` và `kz-suv stop`. Cài đặt CLI không tự start daemon; chạy `kz-suv` không có subcommand sẽ hiện help.
+
+Setup hướng dẫn agent là bước riêng sau `npm install -g .`; npm **không** chạy hook postinstall. Chọn một phạm vi:
+
+```sh
+kz-suv setup --scope project [--project <dir>] [--data-dir <path>] [--yes]
+kz-suv setup --scope global [--data-dir <path>] [--yes]
+```
+
+- `project` ghi `AGENTS.md` và `CLAUDE.md` trong `--project` (mặc định thư mục hiện tại); `global` ghi `~/.agents/AGENTS.md` và `~/.claude/CLAUDE.md`. `--project` chỉ dùng với `project`.
+- Chạy tương tác sẽ hỏi phạm vi và xác nhận. Không có TTY thì phải truyền `--scope` và `--yes`. Không xác nhận thì không đổi file nào.
+- File đã có được sao lưu thành `.bak` bằng cách tạo độc quyền, không ghi đè backup sẵn có. Khối do kz-suv quản lý nằm giữa marker `<!-- kz-suv:start -->` và `<!-- kz-suv:end -->`. Chạy lại setup không tạo thêm khối.
+- Setup từ chối và không sửa gì khi thư mục cha là symlink, file không phải regular file, manifest/backup/khối đã bị chỉnh sửa, hoặc file đổi sau khi xác nhận.
+- Setup in một entry MCP stdio (`kz-suv-audit`) kèm data directory tuyệt đối đang hiệu lực. Xem [agent workflow](runtime/docs/agent-workflow.md) để biết chi tiết.
+- `kz-suv uninstall` nhận cùng flag. Nếu file chưa đổi, uninstall khôi phục bản gốc; nếu đã đổi, chỉ gỡ khối kz-suv còn nguyên và giữ các chỉnh sửa khác. Backup hoặc khối bị chỉnh sửa thì bị từ chối.
+- Uninstall **không** dừng daemon, không xóa data directory hay credential, và không gỡ package. Gỡ package riêng bằng `npm uninstall -g kz-suv`.
 
 ## Read-only Herdr observation
 

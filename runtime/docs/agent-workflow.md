@@ -22,9 +22,10 @@ Thiết lập tách khỏi các bước theo từng task.
 
 1. Node.js 24.15.0 và npm. Trong `runtime/`: `npm ci`, sau đó `npm run build`.
 2. Chọn data directory. Mặc định là `~/.local/share/kz-suv`; dùng `--data-dir <path>` trên mọi lệnh CLI hoặc đặt `KZ_SUV_DATA_DIR`. Không để hai daemon dùng chung một data directory.
-3. Khởi động daemon bằng `npm start` (hoặc `node dist/cli.js start`). Trạng thái `ready` chỉ có nghĩa là process đã chạy; không xác nhận Core/provider dispatch hay workflow recovery.
+3. Trước khi start, operator tự provision credential `<data-dir>/runtime/policy.operator.json`: regular file do UID hiện tại sở hữu, mode `0600`, JSON gồm `principal` và `token` (32 byte ngẫu nhiên, mã hóa lowercase hex, 64 ký tự). Không có credential mặc định; setup không tự sinh. Sau đó khởi động daemon bằng `npm start` (hoặc `node dist/cli.js start`). Trạng thái `ready` chỉ có nghĩa là process đã chạy; không xác nhận Core/provider dispatch hay workflow recovery.
 4. Kiểm tra bằng `npm run status` và `npm run logs -- --lines 50`. Dừng bằng `npm stop` khi xong.
 5. Tùy chọn: `npm install -g .` trong `runtime/` để có lệnh `kz-suv`.
+6. Tùy chọn, sau bước 5: `kz-suv setup --scope project|global` để merge hướng dẫn agent (xem [runtime CLI](runtime/docs/runtime-cli.md) và README). Setup không chạy tự động khi cài package.
 
 Nếu gặp lock hoặc socket cũ: không xóa. Xác minh chủ cũ đã dừng và bạn sở hữu data directory, rồi làm theo [runtime-cli.md](runtime-cli.md).
 
@@ -37,6 +38,18 @@ kz-suv audit-mcp --data-dir <data-dir>
 ```
 
 Hoặc khi chưa cài global: `node <repo>/runtime/dist/cli.js audit-mcp --data-dir <data-dir>`.
+
+Entry gợi ý, do `kz-suv setup` in ra (data directory là đường dẫn tuyệt đối đang hiệu lực; mặc định `~/.local/share/kz-suv`, ví dụ dưới đây dùng đường dẫn cụ thể):
+
+```json
+{
+  "kz-suv-audit": {
+    "type": "stdio",
+    "command": "kz-suv",
+    "args": ["audit-mcp", "--data-dir", "/Users/nvt/.local/share/kz-suv"]
+  }
+}
+```
 
 Quy tắc cho mục cấu hình client:
 
@@ -100,6 +113,7 @@ OMP extension cung cấp `/kz-suv-continue` để chạy một lượt có audit
 
 - Bắt buộc: `taskId`, `revision`, `evidence`, `prompt` (chuỗi không rỗng).
 - Chỉ khi resume: `sourceSession` và `sourceEpoch`. Phải cùng có mặt hoặc cùng vắng mặt.
+- Không truyền source: session hiện tại phải đã có observed epoch từ telemetry trước đó. Nếu không, extension từ chối với `Observed source session required`.
 
 Trước khi chạy, kiểm tra: session đang idle, không có message chờ, telemetry trước đã flush (extension từ chối khi còn pending), và guard flag ở mục 4 đã thỏa. Không gửi lại lượt có kết quả không chắc chắn; đối chiếu trước.
 
