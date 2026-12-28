@@ -38,6 +38,23 @@ function snapshot(file: string): Snapshot {
 }
 function same(a: Snapshot, b: Snapshot) { return a === null ? b === null : b !== null && a.mode === b.mode && a.bytes.equals(b.bytes); }
 function guidance(dataDir: string) {
+  return legacyGuidance(dataDir).replace("\n<!-- kz-suv:end -->", `
+
+### SLP task startup (every task, including a new task in the same session)
+These instructions are operating policy, not a runtime permission sandbox or a grant of authority. Human owns the objective, reserved decisions and final acceptance; Lead owns the brief, integration and technical acceptance; Peer owns assigned investigation, implementation or independent review. Supervisor does not replace independent Peer review.
+
+Before task actions, confirm the repository root and assigned cwd. Read the target project's applicable instructions, SLP policy, task record and current revision. In the kz-suv repository, read HC_OCHESTRATOR.md and its authoritative linked policies, docs/plans/brief-orchestration.md, and runtime/docs/agent-workflow.md from that repository root. These are repository-relative references, not paths relative to this installed instruction file. Outside that repository, use the target project's authoritative policy; if required policy or revision is unavailable, report the gap and stop only actions that depend on it. Never assume a global installation supplies those files.
+
+Preflight: use the data directory above explicitly with kz-suv status --data-dir <data-directory>; inspect relevant capability/flag evidence without changing flags or printing credentials. Process ready is not dispatch-ready. Intake registration, observed telemetry and instruction loading do not establish authorization or SLP compliance.
+
+Gate A — Before execution, record the Human request/provenance, outcome, scope/exclusions, task/revision (or explicitly unknown), owner/integration Lead, resource bounds, acceptance criteria, review obligation, reserved actions and fallback. Derive facts from available context; ask only for missing authority or a material Human decision. Do not invent approval, worker-launch authority or permission for Main implementation. When authorization is missing, stop the dependent action rather than silently changing scope or route.
+
+Gate B — Before delegated work, validate the authorized orchestration interface and intended live target, capability, cwd/permissions and required isolated worktree. Establish worker readiness, deliver once and obtain task/scope/revision acknowledgment. Follow the applicable routing policy; do not substitute another delegation tool or retry an uncertain delivery. Missing capability blocks its dependent action, not unrelated authorized read-only work.
+
+Gate C — Declare a proportionate review plan before work. Pin the candidate, retain actual scoped check results, obtain independent Peer review when required, and have the named Lead adjudicate findings. Author self-report or Supervisor review is not independent Peer review. Keep worker completion, passing checks, Lead technical acceptance and Human acceptance distinct; missing evidence stays pending.
+<!-- kz-suv:end -->`);
+}
+function legacyGuidance(dataDir: string) {
   return `<!-- kz-suv:start -->\n## kz-suv workflow\nSummary: Inspect evidence using the read-only kz-suv MCP tools and respect human authority.\n\nData directory: ${JSON.stringify(dataDir)}\n\nUse get_task_evidence, then get_task_evidence_details for relevant details. Keep task, revision, and execution identities distinct. Never fabricate evidence: unknown is not absent. Respect author and member authority; never approve or accept your own work. Continue an existing session only with KZ_SUV_OMP_CONTINUATION=1, operator authorization, and an observed source session epoch. Do not restart services or change credentials on your own.\n<!-- kz-suv:end -->\n`;
 }
 function parseManifest(bytes: Buffer, options: SetupOptions, targets: string[]): Manifest {
@@ -46,7 +63,7 @@ function parseManifest(bytes: Buffer, options: SetupOptions, targets: string[]):
   if (!value || value.version !== 1 || value.scope !== options.scope || typeof value.dataDir !== "string" || !Array.isArray(value.records) || value.records.length !== targets.length) throw new Error("Invalid setup manifest");
   for (let i = 0; i < targets.length; i++) {
     const r = value.records[i];
-    if (!r || r.path !== targets[i] || typeof r.existed !== "boolean" || !digest(r.installedHash) || typeof r.block !== "string" || (r.block !== guidance(value.dataDir) && r.block !== `\n${guidance(value.dataDir)}`) || (r.existed ? (!Number.isInteger(r.mode) || (r.mode as number) < 0 || (r.mode as number) > 0o7777 || !digest(r.originalHash) || r.backupHash !== r.originalHash) : (r.mode !== null || r.originalHash !== null || r.backupHash !== null))) throw new Error("Invalid setup manifest record");
+    if (!r || r.path !== targets[i] || typeof r.existed !== "boolean" || !digest(r.installedHash) || typeof r.block !== "string" || (![guidance(value.dataDir), legacyGuidance(value.dataDir)].some(block => r.block === block || r.block === `\n${block}`)) || (r.existed ? (!Number.isInteger(r.mode) || (r.mode as number) < 0 || (r.mode as number) > 0o7777 || !digest(r.originalHash) || r.backupHash !== r.originalHash) : (r.mode !== null || r.originalHash !== null || r.backupHash !== null))) throw new Error("Invalid setup manifest record");
   }
   return value;
 }
@@ -92,11 +109,21 @@ export function planSetup(options: SetupOptions): SetupPlan {
     if ((existing.mode & 0o077) !== 0) throw new Error("Setup manifest must be owner-only");
     const saved = parseManifest(existing.bytes, options, targets);
     if (saved.dataDir !== options.dataDir) throw new Error("Data directory changed; uninstall first");
+    const changes: Change[] = [];
     for (const r of saved.records) {
       const current = get(r.path), backup = get(`${r.path}.bak`);
       if (!current || hash(current.bytes) !== r.installedHash || (r.existed ? !backup || hash(backup.bytes) !== r.backupHash : backup !== null)) throw new Error("Existing installation has changed; uninstall first");
+      const block = `${r.block.startsWith("\n") ? "\n" : ""}${guidance(options.dataDir)}`;
+      if (r.block === block) continue;
+      const previous = Buffer.from(r.block), index = current.bytes.lastIndexOf(previous);
+      if (index < 0) throw new Error("Installed block missing; uninstall first");
+      const bytes = Buffer.concat([current.bytes.subarray(0, index), Buffer.from(block), current.bytes.subarray(index + previous.length)]);
+      changes.push({ path: r.path, before: current, after: { bytes, mode: current.mode } });
+      r.block = block;
+      r.installedHash = hash(bytes);
     }
-    return plan([], watched);
+    if (changes.length) changes.push({ path: manifest, before: existing, after: { bytes: Buffer.from(`${JSON.stringify(saved, null, 2)}\n`), mode: existing.mode } });
+    return plan(changes, watched);
   }
   const changes: Change[] = [], records: RecordEntry[] = [];
   for (const target of targets) {

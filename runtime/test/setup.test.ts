@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import type * as NodeFs from "node:fs";
 import path from "node:path";
@@ -54,6 +55,41 @@ it("refuses collisions, tampered backups, and modified blocks before writes", ()
   writeFileSync(`${files[1]}.bak`, "second"); writeFileSync(files[1], readFileSync(files[1], "utf8").replace("kz-suv workflow", "changed"));
   expect(() => planUninstall(options)).toThrow(/block/i); expect(readFileSync(files[0])).toEqual(installed);
 });
+it.each(["project", "global"] as const)("upgrades legacy %s guidance without losing original files or uninstall safety", (scope) => {
+  const { options, files, manifest } = fixture(scope);
+  mkdirSync(path.dirname(files[0]), { recursive: true });
+  writeFileSync(files[0], "Original rules\r\n");
+  chmodSync(files[0], 0o640);
+  planSetup(options).apply();
+  const saved = JSON.parse(readFileSync(manifest, "utf8"));
+  for (const record of saved.records) {
+    const current = readFileSync(record.path, "utf8");
+    const legacy = record.block.replace(/\n\n### SLP task startup[\s\S]*?(?=\n<!-- kz-suv:end -->)/, "");
+    const bytes = Buffer.from(current.replace(record.block, legacy));
+    writeFileSync(record.path, bytes);
+    record.block = legacy;
+    record.installedHash = createHash("sha256").update(bytes).digest("hex");
+  }
+  writeFileSync(manifest, JSON.stringify(saved));
+  planSetup(options).apply();
+  for (const file of files) {
+    const text = readFileSync(file, "utf8");
+    expect(text).toContain("Preflight:");
+    expect(text).toContain("HC_OCHESTRATOR.md");
+    expect(text).toContain("runtime/docs/agent-workflow.md");
+    expect(text).toContain("Gate A —");
+    expect(text).toContain("Gate B —");
+    expect(text).toContain("Gate C —");
+    expect(text).toContain("Never assume a global installation supplies those files");
+  }
+  expect(readFileSync(`${files[0]}.bak`, "utf8")).toBe("Original rules\r\n");
+  expect(statSync(files[0]).mode & 0o777).toBe(0o640);
+  expect(planSetup(options).files).toEqual([]);
+  planUninstall(options).apply();
+  expect(readFileSync(files[0], "utf8")).toBe("Original rules\r\n");
+  expect(existsSync(files[1])).toBe(false);
+});
+
 it("uses global paths and rejects unsafe symlinks", () => {
   const { options, files, root } = fixture("global");
   planSetup(options).apply(); expect(existsSync(files[0])).toBe(true); expect(existsSync(files[1])).toBe(true); planUninstall(options).apply();
