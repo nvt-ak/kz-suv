@@ -76,6 +76,7 @@ export const auditTools = Object.entries(auditArgumentSchemas).map(
     },
   }),
 );
+const requestMeta = z.record(z.string(), z.unknown()).optional();
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 const rpcError = (id: unknown, code: number, message: string) => ({
@@ -138,6 +139,7 @@ export async function serveAuditMcp(
       const parsed = z
         .strictObject({
           protocolVersion: z.string().max(128),
+          _meta: requestMeta,
           capabilities: z.record(z.string(), z.unknown()),
           clientInfo: z.object({
             name: z.string().max(256),
@@ -169,7 +171,7 @@ export async function serveAuditMcp(
       return;
     }
     if (value.method === "tools/list") {
-      if (!z.strictObject({}).safeParse(params).success) {
+      if (!z.strictObject({ _meta: requestMeta }).safeParse(params).success) {
         await fail(-32602, "Invalid params");
         return;
       }
@@ -189,6 +191,7 @@ export async function serveAuditMcp(
           ],
         ),
         arguments: z.record(z.string(), z.unknown()),
+        _meta: requestMeta,
       })
       .safeParse(params);
     if (!call.success) {

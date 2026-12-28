@@ -23,6 +23,22 @@ async function exchange(messages: unknown[], backend: AuditBackend) {
 }
 
 describe("read-only MCP stdio", () => {
+  it("accepts OMP progress metadata without forwarding it to the backend", async () => {
+    const query = vi.fn(() => ({ coverage: "unknown" }));
+    const initialize = init("2025-11-25");
+    const result = await exchange([
+      { ...initialize, params: { ...initialize.params, _meta: { progressToken: "init" }, capabilities: { roots: { listChanged: false } } } },
+      ready,
+      { jsonrpc: "2.0", id: 2, method: "tools/list", params: { _meta: { progressToken: 2 } } },
+      { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_task_evidence", arguments: { task_id: "t" }, _meta: { progressToken: "call", "client.example/key": true } } },
+      { jsonrpc: "2.0", id: 4, method: "tools/list", params: { _meta: "invalid" } },
+    ], { query });
+    expect(result[0].result.protocolVersion).toBe("2025-11-25");
+    expect(result[1].result.tools.map((tool: { name: string }) => tool.name)).toContain("get_task_evidence");
+    expect(result[2].result.structuredContent).toEqual({ coverage: "unknown" });
+    expect(query).toHaveBeenCalledExactlyOnceWith("get_task_evidence", { task_id: "t" });
+    expect(result[3].error.code).toBe(-32602);
+  });
   it.each(MCP_VERSIONS)("negotiates %s and lists strict read-only tools", async version => {
     const query = vi.fn();
     const result = await exchange([init(version), ready, { jsonrpc: "2.0", id: 2, method: "tools/list" }], { query });
