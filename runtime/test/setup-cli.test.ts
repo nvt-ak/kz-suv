@@ -20,6 +20,10 @@ it("requires confirmation and restores files after confirmed CLI setup/uninstall
   const installed = run("setup", "--scope", "project", "--yes");
   expect(installed.status, installed.stderr).toBe(0);
   expect(readFileSync(path.join(root, "AGENTS.md.bak"), "utf8")).toBe("Original rules\r\n");
+  const guidance = readFileSync(path.join(root, "AGENTS.md"), "utf8");
+  expect(guidance).toContain("SLP task startup (every task");
+  expect(guidance).toContain("Preflight:");
+  expect(guidance).toContain("Gate C —");
   expect(readFileSync(path.join(root, "CLAUDE.md"), "utf8")).toContain("kz-suv:start");
   const json = installed.stdout.slice(installed.stdout.indexOf("{\n"), installed.stdout.lastIndexOf("}\n") + 1);
   expect(JSON.parse(json)).toEqual({ "kz-suv-audit": { type: "stdio", command: "kz-suv", args: ["audit-mcp", "--data-dir", path.join(root, "data with spaces")] } });

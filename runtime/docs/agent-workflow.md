@@ -25,7 +25,7 @@ Thiết lập tách khỏi các bước theo từng task.
 3. Trước khi start, operator tự provision credential `<data-dir>/runtime/policy.operator.json`: regular file do UID hiện tại sở hữu, mode `0600`, JSON gồm `principal` và `token` (32 byte ngẫu nhiên, mã hóa lowercase hex, 64 ký tự). Không có credential mặc định; setup không tự sinh. Sau đó khởi động daemon bằng `npm start` (hoặc `node dist/cli.js start`). Trạng thái `ready` chỉ có nghĩa là process đã chạy; không xác nhận Core/provider dispatch hay workflow recovery.
 4. Kiểm tra bằng `npm run status` và `npm run logs -- --lines 50`. Dừng bằng `npm stop` khi xong.
 5. Tùy chọn: `npm install -g .` trong `runtime/` để có lệnh `kz-suv`.
-6. Tùy chọn, sau bước 5: `kz-suv setup --scope project|global` để merge hướng dẫn agent (xem [runtime CLI](runtime/docs/runtime-cli.md) và README). Setup không chạy tự động khi cài package.
+6. Tùy chọn, sau bước 5: `kz-suv setup --scope project|global` để merge hướng dẫn agent (xem [runtime CLI](runtime-cli.md) và README). Block có preflight mỗi task và Gate A/B/C tự chứa; policy chi tiết lấy từ repository đích, không giả định file policy tồn tại cạnh instruction global. Chạy lại setup để nâng cấp block cũ chưa bị sửa; nếu installation đã thay đổi, uninstall có kiểm tra trước rồi setup lại. Setup không chạy tự động khi cài package, không cấp authority và không tạo runtime enforcement.
 
 Nếu gặp lock hoặc socket cũ: không xóa. Xác minh chủ cũ đã dừng và bạn sở hữu data directory, rồi làm theo [runtime-cli.md](runtime-cli.md).
 
