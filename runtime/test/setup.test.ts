@@ -55,7 +55,10 @@ it("refuses collisions, tampered backups, and modified blocks before writes", ()
   writeFileSync(`${files[1]}.bak`, "second"); writeFileSync(files[1], readFileSync(files[1], "utf8").replace("kz-suv workflow", "changed"));
   expect(() => planUninstall(options)).toThrow(/block/i); expect(readFileSync(files[0])).toEqual(installed);
 });
-it.each(["project", "global"] as const)("upgrades legacy %s guidance without losing original files or uninstall safety", (scope) => {
+it.each([
+  ["project", "legacy"], ["global", "legacy"],
+  ["project", "previous-slp"], ["global", "previous-slp"],
+] as const)("upgrades %s %s guidance without losing original files or uninstall safety", (scope, version) => {
   const { options, files, manifest } = fixture(scope);
   mkdirSync(path.dirname(files[0]), { recursive: true });
   writeFileSync(files[0], "Original rules\r\n");
@@ -64,7 +67,9 @@ it.each(["project", "global"] as const)("upgrades legacy %s guidance without los
   const saved = JSON.parse(readFileSync(manifest, "utf8"));
   for (const record of saved.records) {
     const current = readFileSync(record.path, "utf8");
-    const legacy = record.block.replace(/\n\n### SLP task startup[\s\S]*?(?=\n<!-- kz-suv:end -->)/, "");
+    const legacy = version === "legacy"
+      ? record.block.replace(/\n\n### SLP task startup[\s\S]*?(?=\n<!-- kz-suv:end -->)/, "")
+      : record.block.replace(/Delegation routing —[\s\S]*?(?=Gate B — Before delegated work,)/, "");
     const bytes = Buffer.from(current.replace(record.block, legacy));
     writeFileSync(record.path, bytes);
     record.block = legacy;
@@ -79,6 +84,10 @@ it.each(["project", "global"] as const)("upgrades legacy %s guidance without los
     expect(text).toContain("runtime/docs/agent-workflow.md");
     expect(text).toContain("Gate A —");
     expect(text).toContain("Gate B —");
+    expect(text).toContain("do not ask the Human or Operator to launch each Peer again");
+    expect(text).toContain("use herdr-app for SLP orchestration");
+    expect(text).toContain("If the task explicitly requires a provision gateway, preserve that requirement");
+    expect(text).toContain("An existing intake/task ID cannot be reused");
     expect(text).toContain("Gate C —");
     expect(text).toContain("Never assume a global installation supplies those files");
   }

@@ -38,6 +38,16 @@ function snapshot(file: string): Snapshot {
 }
 function same(a: Snapshot, b: Snapshot) { return a === null ? b === null : b !== null && a.mode === b.mode && a.bytes.equals(b.bytes); }
 function guidance(dataDir: string) {
+  return previousSlpGuidance(dataDir).replace(
+    "Gate B — Before delegated work,",
+    `Delegation routing — A Human task grant that authorizes child assignments includes launch/reuse and coordination within its recorded limits; do not ask the Human or Operator to launch each Peer again. Follow the target project's selected interface. In the kz-suv repository, use herdr-app for SLP orchestration: resolve the intended session and owned target, validate capability, prepare the isolated worktree, launch/reuse the Peer, deliver the approved brief once and collect its acknowledgment. Do not substitute an internal subagent tool. Missing operator authentication for an optional IPC route does not by itself block an independently authorized herdr-app route. If the task explicitly requires a provision gateway, preserve that requirement; never bypass it to evade permissions. Escalate only the specific missing authority, capability or binding after permitted discovery, not routine launch work already covered by the grant.
+
+Provision identity — task.provision is a separate authenticated operation that creates a fresh task and subsequently registers its coordinator. An existing intake/task ID cannot be reused as the fresh provision task ID; duplicate task IDs are rejected atomically. Do not require an existing intake to become verified or have a coordinator before provision. For an uncertain prior provision or delivery, reconcile its receipt and idempotency identity before any new attempt. Delivery receipt is not Peer acknowledgment.
+
+Gate B — Before delegated work,`,
+  );
+}
+function previousSlpGuidance(dataDir: string) {
   return legacyGuidance(dataDir).replace("\n<!-- kz-suv:end -->", `
 
 ### SLP task startup (every task, including a new task in the same session)
@@ -63,7 +73,7 @@ function parseManifest(bytes: Buffer, options: SetupOptions, targets: string[]):
   if (!value || value.version !== 1 || value.scope !== options.scope || typeof value.dataDir !== "string" || !Array.isArray(value.records) || value.records.length !== targets.length) throw new Error("Invalid setup manifest");
   for (let i = 0; i < targets.length; i++) {
     const r = value.records[i];
-    if (!r || r.path !== targets[i] || typeof r.existed !== "boolean" || !digest(r.installedHash) || typeof r.block !== "string" || (![guidance(value.dataDir), legacyGuidance(value.dataDir)].some(block => r.block === block || r.block === `\n${block}`)) || (r.existed ? (!Number.isInteger(r.mode) || (r.mode as number) < 0 || (r.mode as number) > 0o7777 || !digest(r.originalHash) || r.backupHash !== r.originalHash) : (r.mode !== null || r.originalHash !== null || r.backupHash !== null))) throw new Error("Invalid setup manifest record");
+    if (!r || r.path !== targets[i] || typeof r.existed !== "boolean" || !digest(r.installedHash) || typeof r.block !== "string" || (![guidance(value.dataDir), previousSlpGuidance(value.dataDir), legacyGuidance(value.dataDir)].some(block => r.block === block || r.block === `\n${block}`)) || (r.existed ? (!Number.isInteger(r.mode) || (r.mode as number) < 0 || (r.mode as number) > 0o7777 || !digest(r.originalHash) || r.backupHash !== r.originalHash) : (r.mode !== null || r.originalHash !== null || r.backupHash !== null))) throw new Error("Invalid setup manifest record");
   }
   return value;
 }

@@ -70,6 +70,12 @@ Không in token, đường dẫn socket lộ thông tin riêng tư, hoặc telem
 
 ## 4. Guard capability và flag
 
+### Delegation và provision
+
+Grant của Human cho phép child assignments bao gồm launch/reuse và điều phối trong giới hạn đã ghi nhận; không yêu cầu Human hoặc Operator launch từng Peer lại. Trong repo kz-suv, dùng `herdr-app` theo policy SLP: xác minh session/target và capability, chuẩn bị worktree riêng, launch/reuse, gửi brief một lần và thu ACK. Thiếu operator trên một route IPC tùy chọn không tự chặn route `herdr-app` đã được cấp quyền độc lập. Nếu task bắt buộc provision qua gateway, không đổi route để né kiểm tra quyền.
+
+`task.provision` tạo task mới rồi đăng ký coordinator; không dùng lại ID intake/task đã tồn tại làm ID provision mới. Duplicate task ID bị từ chối atomically. Không yêu cầu intake có sẵn chuyển sang `verified` trước khi provision. Kết quả provision/delivery chưa rõ phải được đối chiếu receipt và identity trước khi thử lại; receipt không thay thế ACK của Peer.
+
 - Continuation qua OMP extension (`/kz-suv-continue`) chỉ được admit khi daemon khởi động với `KZ_SUV_OMP_CONTINUATION=1` **và** request đến từ principal operator. Thiếu một trong hai, gateway trả `CONTINUATION_DISABLED_OR_FORBIDDEN`. Agent không tự đặt flag này; đây là quyết định deployment của Human/Lead.
 - Biến môi trường `KZ16_NATIVE_SOCKET` khiến OMP extension bỏ qua lệnh audited.
 - Check pass trên code không bật flag nào. Đổi flag hoặc restart daemon đang chạy cần phân công rõ ràng.
