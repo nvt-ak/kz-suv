@@ -29,6 +29,10 @@ M7 không claim final dashboard complete; UI không auto-create room layout ho�
 - Herdr-app local discovery cho space `kz-suv` chỉ thấy Main `t1tb`/`pfd1f88cf53c2f8b9cfda15769c51812b`; không có related Peer review session/pane để kết thúc. `HERDR_ENV` rỗng nên không sử dụng Herdr CLI. Không đóng unrelated pane. Independent Peer review và named accepting Lead vẫn pending.
 - Invalidation: thay đổi code, schemas, gateway transport/auth, dependency revisions, actual browser/profile, provider/Core topology hoặc authority evidence phải kiểm tra lại phần liên quan. Isolated empty-db check không chứng minh backup restore/long-lived operation hay T23 populated output metadata.
 
+## Correction — 2026-12-28
+
+Việc receipt cũ nhắc `HERDR_ENV` chỉ liên quan CLI `herdr` riêng biệt, không phải prerequisite của `herdr-app` hay workflow SLP. Giữ nguyên phạm vi discovery App đã ghi trong receipt; correction này không bổ sung quan sát live, target binding hoặc independent review mới.
+
 ## Evidence và authority gate
 
 Đọc nguyên source sections và [coverage register](COVERAGE.md) trước khi implement; bullet task không thay thế contract nguồn. Ghi candidate/version, checks thực chạy, result, coverage/limits và invalidation conditions. Code changes chỉ trong dedicated verified task worktree theo [verification policy](../hc-ochestrator/verification-and-safety.md); một accountable writer mỗi scope. Review obligation lấy từ applicable requirements; giữ independent Peer và named accepting Lead khi yêu cầu, không tạo vai để lấp chỗ. Task này không phải grant launch/control/fault injection/external publication; thiếu authority chỉ chặn dependent actions. Không chọn route/provider capability chưa có evidence hoặc làm mock/stub để vượt acceptance.

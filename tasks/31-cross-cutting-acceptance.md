@@ -26,6 +26,10 @@ Verification của handback chỉ gồm bounded standalone Node check: local lin
 
 [Acceptance register](../docs/discovery/kz31-acceptance-register.md#current-receipt-reconciliation-2026-12-22) retains G01–G24, T01–T43, I01–I14 and §12 milestone exits while distinguishing baseline status from the post-baseline [E13–E30 evidence index](../docs/discovery/kz31-evidence.md#post-baseline-receipts-e13e30). The delta cites task-recorded candidate/check/verdict/limitations; it is **not** a newly executed integrated runtime check or a Peer/Lead acceptance of each changed task. In particular, KZ-22 Peer requests changes, KZ-17 Claude is static, KZ-18/19 are blocked and KZ-29 remains partial. Independent review for this new register delta is still open. `herdr-app ls` on this reconciliation showed only Main terminal `t1tb` in the `kz-suv` space, no related Peer pane; therefore there was no live KZ-31 Peer session/pane to end or close. The already-closed baseline Peer requires no further action. Do not close Main or unverified owners' resources. The separate `herdr` CLI was not used because `HERDR_ENV=1` was not present.
 
+## Correction — 2026-12-28
+
+Câu về `HERDR_ENV` trong receipt reconciliation chỉ nói tới CLI `herdr` riêng biệt; không đặt gate cho `herdr-app`. Evidence `herdr-app ls` đã ghi vẫn giữ nguyên phạm vi lịch sử, không trở thành binding hiện tại hoặc authority để launch/cleanup. Correction này không bổ sung kiểm tra live hay independent review.
+
 ## Acceptance
 
 Không đóng GAP chỉ từ docs/worker claims; no false Completed hoặc duplicate execution; cleanup authority riêng. Không chạy whole suite khi có scoped checks; không claim tests chưa chạy.
